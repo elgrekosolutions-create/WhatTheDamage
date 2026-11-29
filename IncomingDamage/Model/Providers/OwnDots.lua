@@ -15,10 +15,7 @@ ns.Estimator:Register({
             local dotShare = 1 - ns.Priors:DirectShare(d.spellID)
             local perTick = perCast * dotShare / totalTicks
             -- all whole ticks still to come (ticks at applied + k*interval): shrinks one tick at a time
-            local ticks = 0
-            for k = 1, totalTicks do
-                if d.applied + k * interval > ctx.now then ticks = ticks + 1 end
-            end
+            local ticks = ns.Util.RemainingTicks(d.applied, interval, totalTicks, ctx.now)
             local r, g, b, a, icon = ns.Colors:ForDot(d)
             ns.Estimator:Segment(out, perTick * ticks, conf, "dot:mine", d.name, r, g, b, a, icon, perTick / interval)
         end

@@ -42,24 +42,44 @@ function Estimator:Predict(unit)
     return segs
 end
 
+--- Total predicted damage (heal segments excluded) and total predicted healing.
 function Estimator:Total(segs)
-    local t = 0
-    for _, s in ipairs(segs) do t = t + s.amount end
-    return t
+    local dmg, heal = 0, 0
+    for _, s in ipairs(segs) do
+        if not s.hidden then -- shields are hidden: number only (see Net)
+            if s.heal then heal = heal + s.amount else dmg = dmg + s.amount end
+        end
+    end
+    return dmg, heal
+end
+
+--- Net periodic HP change: + HoTs (incl. overheal) + shields - DoTs. Casts and autos excluded.
+function Estimator:Net(segs)
+    local net = 0
+    for _, s in ipairs(segs) do
+        if s.kind == "hot" or s.kind == "shield" then
+            net = net + s.amount
+        elseif s.kind:sub(1, 3) == "dot" then
+            net = net - s.amount
+        end
+    end
+    return net
 end
 
 function Estimator:Segment(out, amount, conf, kind, label, r, g, b, a, icon, rate)
     -- damage is whole numbers; fractions only come from averaging and mean nothing to the player
     amount = amount and math.floor(amount + 0.5)
     if amount and amount > 0 then
-        out[#out + 1] = { amount = amount, confidence = conf, kind = kind, label = label,
+        local seg = { amount = amount, confidence = conf, kind = kind, label = label,
             r = r, g = g, b = b, a = a, icon = icon, rate = rate or 0 }
+        out[#out + 1] = seg
+        return seg
     end
 end
 
---- Sustained damage per second across segments (DoTs + autos; casts are one-off).
+--- Sustained damage per second across segments (DoTs + autos; casts are one-off). Heals excluded.
 function Estimator:Rate(segs)
     local t = 0
-    for _, s in ipairs(segs) do t = t + (s.rate or 0) end
+    for _, s in ipairs(segs) do if not s.heal then t = t + (s.rate or 0) end end
     return t
 end

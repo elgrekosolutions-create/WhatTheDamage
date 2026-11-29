@@ -94,6 +94,19 @@ local function learnTaken(sp, fightDuration)
 end
 
 --- Our own damage: meter total per spell / how many times we landed it this fight = per cast.
+--- Our healing: meter HealingDone total per spell / our casts of it = healing per cast.
+local function learnHeal(sp)
+    local S = ns.Secret
+    local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
+    if not id or not amount or amount <= 0 or not ns.Priors:OwnHot(id) then return end
+    local casts = ns.Casts:OwnCount(id)
+    if casts <= 0 then return end
+    local info = C_Spell.GetSpellInfo(id)
+    ns.Samples:Add("myheal:" .. id, amount / casts, 1, { name = info and info.name, kind = "myheal" })
+    ns.Log:Info("learn", "myheal:" .. id, info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
+        "total=" .. amount, "casts=" .. casts)
+end
+
 local function learnDone(sp)
     local S = ns.Secret
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
@@ -206,6 +219,7 @@ local function read(fightDuration)
             return r
         end)(),
         done = readType("DamageDone", sessionType, learnDone, fightDuration),
+        healed = readType("HealingDone", sessionType, learnHeal, fightDuration),
     }
     -- reset own cast counts only after the queued learnDone jobs have used them
     if fightDuration then ns.Util.Queue(function() ns.Casts:ResetOwnCounts() end) end

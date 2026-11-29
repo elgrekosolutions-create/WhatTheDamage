@@ -277,6 +277,7 @@ function UnitClassification(u) local x = U(u); return x and (x.classification or
 function UnitIsPlayer(u) local x = U(u); return x and x.isPlayer or false end
 function UnitClass(u) local x = U(u); if x and x.class then return x.class, x.class end end
 function UnitCanAttack(_, u) local x = U(u); return x and x.hostile or false end
+function UnitIsFriend(_, u) local x = U(u); return x ~= nil and not x.hostile end
 function UnitIsUnit(a, b) local x, y = U(a), U(b); return x ~= nil and x == y end
 function UnitThreatSituation(_, u)
     local x = U(u)
@@ -350,18 +351,29 @@ C_UnitAuras = {
         return list and list[i]
     end,
 }
-Enum = { DamageMeterType = { DamageTaken = 7, DamageDone = 0 }, DamageMeterSessionType = { Overall = 0, Current = 1 } }
+Enum = { DamageMeterType = { DamageTaken = 7, DamageDone = 0, HealingDone = 2 }, DamageMeterSessionType = { Overall = 0, Current = 1 } }
 M.meterSpells = {}
 M.meterDone = {}
 C_DamageMeter = {
     GetSessionDurationSeconds = function() return M.sessionDuration end,
     GetCombatSessionSourceFromType = function(_, dmType)
-        local list = dmType == Enum.DamageMeterType.DamageTaken and M.meterSpells or M.meterDone
+        local list = dmType == Enum.DamageMeterType.DamageTaken and M.meterSpells
+            or dmType == Enum.DamageMeterType.HealingDone and M.meterHealed or M.meterDone
         local total = 0
         for _, s in ipairs(list) do total = total + s.totalAmount end
         return { totalAmount = total, maxAmount = total, combatSpells = list }
     end,
 }
+
+--- Blizzard compact party frame member (protected) showing `unit`.
+function M.compactPartyFrame(i, unit)
+    local f = newFrame("Button", "CompactPartyFrameMember" .. i, UIParent)
+    f._protected = true
+    f.unit, f.displayedUnit = unit, unit
+    f.healthBar = newFrame("StatusBar", nil, f)
+    f.healthBar._protected = true
+    return f
+end
 
 --- Blizzard-style protected player frame (modern layout) for taint tests.
 function M.blizzardPlayerFrame()
@@ -405,6 +417,8 @@ function M.damage(token, amount)
     x.health = math.max(0, x.health - amount)
     M.fire("UNIT_HEALTH", token)
 end
+
+M.meterHealed = {}
 
 function M.setTarget(token)
     M.units.target = token and M.units[token] or nil

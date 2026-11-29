@@ -13,19 +13,11 @@ local function targetGUID()
     return ns.Secret.Str(UnitGUID("target"))
 end
 
---- One-way latency in seconds: the aura is applied this long after our cast finishes client-side.
-local function latency()
-    if not GetNetStats then return 0.1 end
-    local _, _, home, world = GetNetStats()
-    local ms = math.max(ns.Secret.Num(home) or 0, ns.Secret.Num(world) or 0)
-    return math.min(ms, 500) / 1000
-end
-
 ns:On("ID_CAST_LANDED", function(rec)
     if rec.unit ~= "player" or not rec.spellID or rec.targetsTarget ~= true then return end
     local parts = ns.Priors:OwnSpellParts(rec.spellID)
     if not (parts and parts.dot and parts.over) then return end
-    local applied = GetTime() + latency()
+    local applied = GetTime() + ns.Util.Latency()
     -- Early reapplication (classic-style): the DoT restarts with full duration and a new tick
     -- timer; the old application's unticked damage is lost. Keep the old one in `prev` so a
     -- resisted recast restores it instead of wiping a DoT that is still ticking.

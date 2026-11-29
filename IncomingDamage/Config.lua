@@ -39,6 +39,11 @@ local function migrate(db)
         if db.profile then db.profile.devMode = true end
         db.schema = 6
     end
+    if db.schema < 7 then
+        -- v7: party/raid frames implemented (our HoTs)
+        if db.profile and db.profile.units then db.profile.units.party = true; db.profile.units.raid = true end
+        db.schema = 7
+    end
 end
 
 ns:On("ADDON_LOADED", function(name)

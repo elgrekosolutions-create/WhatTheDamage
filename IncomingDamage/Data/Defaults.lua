@@ -3,7 +3,7 @@
 local _, ns = ...
 
 ns.Defaults = {
-    schema = 6,
+    schema = 7,
     profile = {
         enabled = true,
         devMode = false,        -- log button, auto probes, bar/perf log lines (Options > Developer)
@@ -13,8 +13,8 @@ ns.Defaults = {
             player = true,
             target = true,      -- your + allies' casts and DoTs on your target
             focus = false,
-            party = false,
-            raid = false,
+            party = true,       -- party frames: my HoTs
+            raid = true,        -- raid frames: my HoTs
             nameplates = true,  -- target's predictions also on the target's nameplate
         },
         sampleWindow = 20,      -- average of the last N hits
@@ -22,6 +22,7 @@ ns.Defaults = {
         priorWeight = 5,        -- shrinkage strength of the prior
         attributionWindow = 0.4,-- seconds between a cast landing and the HP drop
         showText = true,
+        showNet = true,               -- net HP change (HoTs + shields - DoTs) inside the bar
         textOffsetX = 40,             -- px right of the health bar (clears the player frame border)
         barInset = 0,                 -- px to shrink the drawn area inside the health bar (fine-tune spill)
         travelTime = 1.0,             -- s a finished cast stays on the bar (projectile flight)
@@ -29,6 +30,7 @@ ns.Defaults = {
         detectMisses = true,          -- UNIT_COMBAT miss/resist/immune removes the cast + DoT (reload)
         showGuesses = false,          -- casts with no learned data and no readable rank: level-based guess
         includeMelee = true,          -- auto-attack segments from mobs on you
+        showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
         standaloneBar = false,  -- force our own bar even if a player frame is found
         colors = {
@@ -39,6 +41,7 @@ ns.Defaults = {
             allyCast = { r = 0.40, g = 0.70, b = 1.00, a = 0.70 },
             myDot = { r = 1.00, g = 0.60, b = 0.10, a = 0.75 },
             allyDot = { r = 0.30, g = 0.55, b = 0.95, a = 0.70 },
+            hot = { r = 0.15, g = 0.85, b = 0.30, a = 0.65 },
             useClassColor = true,   -- player attackers use their class color
             useDebuffColor = true,  -- enemy DoTs without icon use the debuff type color
             castIcon = true,        -- casts with unknown class use their spell icon

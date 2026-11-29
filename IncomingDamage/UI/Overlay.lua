@@ -22,6 +22,18 @@ local tickCache = {}
 
 local ICON_CROP = { 0.35, 0.65, 0.35, 0.65 } -- zoomed icon center ~ its dominant color
 
+--- Heal segment: normal (left-to-right) fill starting at the HP edge; overheal is clipped by the ghost.
+local function newHealSegment(o)
+    local s = CreateFrame("StatusBar", nil, o.ghost)
+    s:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+    s:SetFrameLevel(o.ghost:GetFrameLevel() + 1)
+    s:EnableMouse(false)
+    s:Hide()
+    o.healSegs[#o.healSegs + 1] = s
+    Overlay:ApplyMask(o, s)
+    return s
+end
+
 local function newSegment(o)
     local s = CreateFrame("StatusBar", nil, o.ghost)
     s:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
@@ -86,8 +98,8 @@ function Overlay:ApplyMask(o, s)
     if not s.mask then
         s.mask = s:CreateMaskTexture()
         s:GetStatusBarTexture():AddMaskTexture(s.mask)
-        s.iconTex:AddMaskTexture(s.mask)
-        s.sep:AddMaskTexture(s.mask)
+        if s.iconTex then s.iconTex:AddMaskTexture(s.mask) end
+        if s.sep then s.sep:AddMaskTexture(s.mask) end
     end
     if info.atlas then s.mask:SetAtlas(info.atlas, false) elseif info.file then s.mask:SetTexture(info.file) end
     s.mask:ClearAllPoints()
@@ -102,6 +114,20 @@ local function syncRect(o)
     local l, b = S.Num(o.source:GetLeft()), S.Num(o.source:GetBottom())
     local w, h = S.Num(o.source:GetWidth()), S.Num(o.source:GetHeight())
     if not (l and b and w and h) or w <= 0 then return end
+    -- Some layouts (e.g. Forever's target frame) have a bar FRAME taller than the visible bar.
+    -- The fill texture is exactly the visible bar: take its vertical bounds and left edge.
+    -- (Its right edge depends on current HP, so the width still comes from the frame.)
+    local fillTex = o.source.GetStatusBarTexture and o.source:GetStatusBarTexture()
+    if fillTex then
+        local fb, ft, fl = S.Num(fillTex:GetBottom()), S.Num(fillTex:GetTop()), S.Num(fillTex:GetLeft())
+        if fb and ft and ft > fb and ft - fb < h then
+            b, h = fb, ft - fb
+        end
+        if fl and fl > l and fl < l + w then
+            w = w - (fl - l)
+            l = fl
+        end
+    end
     local scale = o.source:GetEffectiveScale() / UIParent:GetEffectiveScale()
     -- whole units (no half-pixel bleed) + optional manual inset
     local inset = ns.db.barInset or 0
@@ -112,6 +138,13 @@ local function syncRect(o)
     o.ghost:ClearAllPoints()
     o.ghost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
     o.ghost:SetSize(gw, gh)
+    local sig = string.format("%d,%d %dx%d", x, y, gw, gh)
+    if ns.db.devMode and sig ~= o.lastRect then
+        o.lastRect = sig
+        ns.Log:Info("overlay", "rect", o.key or "?", sig, "scale=" .. string.format("%.2f", scale),
+            "frame=" .. string.format("%.0fx%.0f", o.source:GetWidth() or 0, o.source:GetHeight() or 0),
+            fillTex and "fill-bounds" or "frame-bounds")
+    end
     local info = readMask(o, scale)
     if info then
         info.dx, info.dy = info.dx - inset, info.dy - inset -- mask positions are relative to the inset ghost
@@ -138,12 +171,17 @@ function Overlay:Attach(unit, source, ownBar, key, plate)
         ghost:EnableMouse(false)
     end
     ghost:SetClipsChildren(true) -- segments past the bar's left edge are cut off
-    local o = { unit = unit, ghost = ghost, source = source, segs = {}, own = ownBar ~= nil and not plate, plate = plate }
+    local o = { unit = unit, ghost = ghost, source = source, segs = {}, healSegs = {}, own = ownBar ~= nil and not plate, plate = plate }
     o.text = ghost:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     -- outside the frame, right of the bar: never covers the Blizzard HP text
     o.text:SetPoint("LEFT", ghost, "RIGHT", ns.db.textOffsetX, 0)
     o.text:SetTextColor(1, 0.35, 0.35)
     o.text:SetJustifyH("LEFT")
+    -- net periodic HP change, INSIDE the bar at its right end (next to Blizzard's HP text)
+    o.netText = ghost:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    o.netText:SetPoint("RIGHT", ghost, "RIGHT", -3, 0)
+    o.netText:SetJustifyH("RIGHT")
+    o.key = key
     attached[key] = o
     if not plate then syncRect(o) end
     if not o.own and not plate then syncValues(o, unit) end
@@ -151,16 +189,24 @@ function Overlay:Attach(unit, source, ownBar, key, plate)
 end
 
 local function hideAll(o)
+    if o.netText then o.netText:SetText("") end
     for _, s in ipairs(o.segs) do s:Hide() end
+    for _, s in ipairs(o.healSegs) do s:Hide() end
     o.text:SetText("")
 end
 
 function Overlay:Update(key)
     local o = attached[key]
     if not o then return end
+    if o.frameRef then
+        -- party/raid frame: whoever it shows right now (Blizzard reassigns units on roster changes)
+        if not o.frameRef:IsShown() then return hideAll(o) end
+        o.unit = o.frameRef.displayedUnit or o.frameRef.unit
+        if not o.unit then return hideAll(o) end
+    end
     local unit = o.unit
     if o.plate and not Overlay:SyncPlate(o) then return hideAll(o) end
-    local group = o.plate and "nameplates" or unit
+    local group = o.plate and "nameplates" or (ns.Units:GroupOf(unit) or unit)
     if not ns.db.enabled or not ns.db.units[group] or not UnitExists(unit) then return hideAll(o) end
     if not o.own then syncValues(o, unit) end
 
@@ -176,7 +222,26 @@ function Overlay:Update(key)
     end
     local anchor = fill
     local shown, total = 0, 0
+    local healShown, healTotal, healAnchor = 0, 0, fill
     for _, s in ipairs(segs) do
+        local skip = s.hidden or (s.heal and o.noHeals) or (not s.heal and o.healOnly) -- see AttachGroupFrames / plates
+        if skip then
+            shown = shown -- (nothing: this bar doesn't draw this kind)
+        elseif s.heal then
+            -- green heal prediction: grows RIGHT from the HP edge (overheal clipped by the ghost)
+            healShown = healShown + 1
+            local hb = o.healSegs[healShown] or newHealSegment(o)
+            hb:ClearAllPoints()
+            hb:SetPoint("TOPLEFT", healAnchor, "TOPRIGHT", 0, 0)
+            hb:SetPoint("BOTTOMLEFT", healAnchor, "BOTTOMRIGHT", 0, 0)
+            hb:SetWidth(width)
+            hb:SetMinMaxValues(0, maxHP)
+            hb:SetValue(s.amount)
+            hb:SetStatusBarColor(s.r, s.g, s.b, s.a * (0.6 + 0.4 * (s.confidence or 0)))
+            hb:Show()
+            healAnchor = hb:GetStatusBarTexture()
+            healTotal = healTotal + s.amount
+        else
         shown = shown + 1
         local bar = o.segs[shown] or newSegment(o)
         bar:ClearAllPoints()
@@ -204,17 +269,30 @@ function Overlay:Update(key)
         bar:Show()
         anchor = bar:GetStatusBarTexture()
         total = total + s.amount
+        end
     end
     for i = shown + 1, #o.segs do o.segs[i]:Hide() end
-    if not o.plate then Overlay:LogChange(unit, o, segs, total) end
-    if ns.db.showText and total > 0 and not o.plate then
-        -- "-447  38/s": everything shown on the bar, and the sustained loss rate (DoTs + autos)
-        local rate = ns.Estimator:Rate(segs)
-        if rate >= 1 then
-            o.text:SetText(string.format("-%s  %s/s", ns.Util.Short(total), ns.Util.Short(rate)))
-        else
-            o.text:SetText("-" .. ns.Util.Short(total))
+    for i = healShown + 1, #o.healSegs do o.healSegs[i]:Hide() end
+    if not o.plate and not o.healOnly then Overlay:LogChange(unit, o, segs, total) end
+    -- "+24" / "-60": HoTs + shields - DoTs (hardcasts and autos excluded); they cancel out
+    local net = ns.db.showNet and not o.plate and ns.Estimator:Net(segs) or 0
+    if net >= 1 then
+        o.netText:SetText("|cff40ff60+" .. ns.Util.Short(net) .. "|r")
+    elseif net <= -1 then
+        o.netText:SetText("|cffff5050-" .. ns.Util.Short(-net) .. "|r")
+    else
+        o.netText:SetText("")
+    end
+    if ns.db.showText and (total > 0 or healTotal > 0) and not o.plate and not o.healOnly then
+        -- "-447  38/s  +120": predicted loss, sustained loss rate (DoTs + autos), predicted HoT healing
+        local parts = {}
+        if total > 0 then
+            parts[#parts + 1] = "-" .. ns.Util.Short(total)
+            local rate = ns.Estimator:Rate(segs)
+            if rate >= 1 then parts[#parts + 1] = ns.Util.Short(rate) .. "/s" end
         end
+        if healTotal > 0 then parts[#parts + 1] = "|cff40ff60+" .. ns.Util.Short(healTotal) .. "|r" end
+        o.text:SetText(table.concat(parts, "  "))
     else
         o.text:SetText("")
     end
@@ -305,6 +383,68 @@ local SOURCES = {
     target = { find = function() return healthBarOf(TargetFrame, "TargetFrameContent") or _G.TargetFrameHealthBar end, pos = "targetBar" },
 }
 
+--- Party/raid frames: Blizzard's compact frames + modern party frames. They're protected, so we
+--- mirror them by coordinates (ghost), exactly like the player frame. They draw our HoTs only.
+local function groupFrameCandidates()
+    local list = {}
+    for i = 1, 5 do list[#list + 1] = "CompactPartyFrameMember" .. i end
+    for i = 1, 40 do list[#list + 1] = "CompactRaidFrame" .. i end
+    for g = 1, 8 do for m = 1, 5 do list[#list + 1] = "CompactRaidGroup" .. g .. "Member" .. m end end
+    return list
+end
+
+local function groupHealthBar(f)
+    if not f then return nil end
+    local hb = f.healthBar or f.HealthBar or f.healthbar
+        or (f.HealthBarContainer and f.HealthBarContainer.HealthBar)
+    if hb and hb.GetStatusBarTexture then return hb end
+end
+
+function Overlay:AttachGroupFrames()
+    local added = 0
+    for _, name in ipairs(groupFrameCandidates()) do
+        local key = "frame:" .. name
+        local f = _G[name]
+        if f and not attached[key] then
+            local hb = groupHealthBar(f)
+            if hb then
+                Overlay:Attach(f.displayedUnit or f.unit or "player", hb, nil, key)
+                attached[key].frameRef = f
+                attached[key].healOnly = true
+                added = added + 1
+            end
+        end
+    end
+    -- modern party frames (PartyFrame.MemberFrame1..4)
+    if PartyFrame then
+        for i = 1, 4 do
+            local f = PartyFrame["MemberFrame" .. i]
+            local key = "frame:PartyMember" .. i
+            local hb = groupHealthBar(f)
+            if hb and not attached[key] then
+                Overlay:Attach(f.unit or ("party" .. i), hb, nil, key)
+                attached[key].frameRef = f
+                attached[key].healOnly = true
+                added = added + 1
+            end
+        end
+    end
+    if added > 0 then ns.Log:Info("overlay", "group frames attached:", added) end
+end
+
+--- Friendly nameplates with our HoTs get a heal-only overlay (blocked in most instances: then
+--- GetNamePlateForUnit returns nothing usable and it simply stays hidden).
+local function ensureFriendlyPlates()
+    if not ns.db.units.nameplates or not ns.db.showHots then return end
+    for np in pairs(ns.Units:Nameplates()) do
+        local key = "plate:" .. np
+        if not attached[key] and ns.OwnHots:Has(np) then
+            Overlay:Attach(np, nil, newPlateGhost(), key, true)
+            attached[key].healOnly = true
+        end
+    end
+end
+
 local function resyncAll()
     for _, o in pairs(attached) do if not o.plate then syncRect(o) end end
 end
@@ -320,8 +460,11 @@ ns:On("ID_LOGIN", function()
         end
     end
     Overlay:Attach("target", nil, newPlateGhost(), "plate:target", true)
+    attached["plate:target"].noHeals = true -- HoTs on the target's plate come from its plate:nameplateN overlay
+    Overlay:AttachGroupFrames()
     ns.Util.Ticker("overlay", 0.15, function()
         wipe(tickCache)
+        ensureFriendlyPlates()
         for key in pairs(attached) do Overlay:SafeUpdate(key) end
     end)
     -- Edit Mode / UI scale changes move Blizzard bars; re-copy their rects out of combat
@@ -338,6 +481,11 @@ ns:On("ID_CONFIG_CHANGED", function(path)
 end)
 
 ns:On("PLAYER_REGEN_ENABLED", resyncAll)
+ns:On("GROUP_ROSTER_UPDATE", function()
+    -- new compact frames may have been created; attaching only creates OUR frames (safe in combat),
+    -- their position is copied out of combat by resyncAll
+    if ns.Overlay then Overlay:AttachGroupFrames() end
+end)
 ns:On("UI_SCALE_CHANGED", resyncAll)
 
 -- If a blocked action ever happens again, log exactly which call it was.

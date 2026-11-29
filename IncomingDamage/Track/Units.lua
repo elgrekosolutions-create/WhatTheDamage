@@ -4,7 +4,7 @@ local _, ns = ...
 local Units = {}
 ns.Units = Units
 
-Units.IMPLEMENTED = { player = true, target = true }
+Units.IMPLEMENTED = { player = true, target = true, party = true, raid = true, nameplates = true }
 
 function Units:GroupOf(unit)
     if unit == "player" then return "player" end

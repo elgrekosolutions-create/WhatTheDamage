@@ -14,10 +14,10 @@ files["IncomingDamage/**"] = {
         "Settings", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
         "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
         "UnitHealth", "UnitHealthMax", "UnitName", "UnitGUID", "UnitLevel", "UnitClassification", "UnitIsPlayer",
-        "UnitClass", "UnitCanAttack", "UnitIsUnit", "UnitThreatSituation", "UnitExists", "UnitArmor",
+        "UnitClass", "UnitCanAttack", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor",
         "UnitGetIncomingHeals", "UnitIsDeadOrGhost", "UnitAffectingCombat", "UnitAttackSpeed", "UnitGetTotalAbsorbs", "UnitCastingInfo", "UnitChannelInfo",
         "InCombatLockdown", "IsInGroup", "GetNetStats", "debugprofilestop", "GetFramerate", "UpdateAddOnMemoryUsage", "GetAddOnMemoryUsage", "IsInInstance", "GetRealZoneText", "GetBuildInfo",
-        "RAID_CLASS_COLORS", "DebuffTypeColor", "AbbreviateNumbers", "PlayerFrame", "TargetFrame", "C_NamePlate",
+        "RAID_CLASS_COLORS", "DebuffTypeColor", "AbbreviateNumbers", "PlayerFrame", "TargetFrame", "PartyFrame", "C_NamePlate",
         "ChatFontSmall", "GameFontHighlightSmall",
     },
 }

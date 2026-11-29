@@ -51,16 +51,21 @@ local function buildGeneral()
     p.place(W.Check(panel, "Enabled", { "enabled" }))
     p.place(W.Check(panel, "My health bar (incoming damage)", { "units", "player" }))
     p.place(W.Check(panel, "Target health bar (my + allies' damage)", { "units", "target" }))
-    p.place(W.Check(panel, "Target nameplate", { "units", "nameplates" }))
+    p.place(W.Check(panel, "Nameplates (target + friendly with my HoTs)", { "units", "nameplates" }))
+    p.place(W.Check(panel, "Party frames (my HoTs)", { "units", "party" }))
+    p.place(W.Check(panel, "Raid frames (my HoTs)", { "units", "raid" }))
 
     p.header("What to predict")
     p.place(W.Check(panel, "Enemy auto-attacks", { "includeMelee" },
         "Next auto-attack of each mob hitting you."))
+    p.place(W.Check(panel, "My HoTs (green, like heal prediction)", { "showHots" }))
     p.place(W.Check(panel, "Remove missed / resisted spells (reload)", { "detectMisses" }))
 
     p.header("Display")
     p.place(W.Check(panel, "Show amount next to the bar", { "showText" }, "\"-447  38/s\": predicted loss and damage per second."))
     p.place(W.Number(panel, "Amount offset right of bar (px)", { "textOffsetX" }))
+    p.place(W.Check(panel, "Net HP change in the bar (HoTs + shields - DoTs)", { "showNet" },
+        "One number inside the health bar: your HoTs and shields minus DoT damage still to come. Casts and auto-attacks are not included."))
     p.place(W.Check(panel, "Thin separator between segments", { "separators" }))
     p.place(W.Number(panel, "Shrink drawing inside the bar (px)", { "barInset" }))
 
@@ -72,6 +77,7 @@ local function buildGeneral()
     p.right(W.Color(panel, "My DoTs", { "colors", "myDot" }))
     p.right(W.Color(panel, "Ally cast", { "colors", "allyCast" }))
     p.right(W.Color(panel, "Ally DoTs", { "colors", "allyDot" }))
+    p.right(W.Color(panel, "My HoTs", { "colors", "hot" }))
     p.right(W.Check(panel, "Class color for player casts", { "colors", "useClassColor" }), -4)
     p.right(W.Check(panel, "Spell icon for DoTs", { "colors", "dotIcon" }), -4)
     p.right(W.Check(panel, "Spell icon when class unknown", { "colors", "castIcon" }), -4)
@@ -105,8 +111,6 @@ local function buildDeveloper()
     p.right(W.Check(panel, "Standalone bars instead of unit frames (reload)", { "standaloneBar" }), -4)
     p.rightHeader("Not implemented yet")
     p.right(W.Check(panel, "Focus", { "units", "focus" }), -4)
-    p.right(W.Check(panel, "Party", { "units", "party" }), -4)
-    p.right(W.Check(panel, "Raid", { "units", "raid" }), -4)
 
     return panel
 end

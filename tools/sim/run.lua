@@ -810,6 +810,152 @@ scenarios["first enemy cast at the pull is shown (target/threat unknown yet)"] =
     finish("pull", M)
 end
 
+scenarios["HoTs: green segment on the recipient, shrinks per tick, learned from HealingDone"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."                                        -- Rejuvenation
+    M.descriptions[8936] = "Heals a friendly target for 93 to 107 and another 98 over 21 sec."          -- Regrowth
+    local P = ns.Priors.ParseDescription
+    local rj, rg = P(774), P(8936)
+    check(rj and rj.heal and rj.hot == 32 and rj.hotOver == 12, "rejuv parsed: 32 over 12")
+    check(rg and rg.heal and rg.direct == 100 and rg.hot == 98 and rg.hotOver == 21, "regrowth parsed: 100 + 98 over 21")
+    local function hot(unit)
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.kind == "hot" then return s end end
+    end
+    -- no friendly target -> Rejuvenation lands on us
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
+    M.advance(0.2)
+    local h = hot("player")
+    check(h and h.heal and h.amount == 32, "rejuv on me: +32 (4 ticks of 8), got " .. tostring(h and h.amount))
+    M.advance(3.0)
+    check(hot("player").amount == 24, "one tick later: +24")
+    local d, healed = ns.Estimator:Total(ns.Estimator:Predict("player"))
+    check(d == 0 and healed == 24, "Total() separates damage and heals")
+    check(ns.Estimator:Rate(ns.Estimator:Predict("player")) == 0, "heals don't count as damage per second")
+    -- friendly target -> Regrowth's HoT goes on the target, not on us
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 2000, max = 4000, isPlayer = true, class = "MAGE" })
+    M.units.target = M.units.party1; M.fire("PLAYER_TARGET_CHANGED")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8936)
+    M.advance(0.2)
+    local th = hot("target")
+    check(th and th.amount == 98, "regrowth HoT on friendly target: +98, got " .. tostring(th and th.amount))
+    -- heal segments are drawn as separate (non reverse-fill) bars
+    local healBars = 0
+    for _, f in ipairs(M.frames) do
+        if f._kind == "StatusBar" and f._shown and f._value == 98 and not rawget(f, "iconTex") then healBars = healBars + 1 end
+    end
+    check(healBars >= 1, "green heal bar drawn for the target")
+    -- learning: 2 Rejuvenations, meter HealingDone 80 -> 40 per cast
+    M.units.target = nil; M.fire("PLAYER_TARGET_CHANGED")
+    M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774); M.advance(1)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774); M.advance(4)
+    M.meterHealed = { { spellID = 774, totalAmount = 80 } }
+    M.setCombat(false); M.advance(7)
+    local e = IncomingDamageDB.samples["myheal:774"]
+    check(e and e.ring[1] == 40, "learned 40 healing per Rejuvenation, got " .. tostring(e and e.ring[1]))
+    finish("hots", M)
+end
+
+scenarios["HoTs follow the recipient: party frame + friendly nameplate, by cast target name"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 2000, max = 4000, isPlayer = true, class = "MAGE" })
+    M.unit("party2", { name = "Tank", guid = "Player-1-0003", level = 60, health = 2000, max = 4000, isPlayer = true, class = "WARRIOR" })
+    -- Tank also has a friendly nameplate nearby
+    M.units.nameplate3 = M.units.party2
+    M.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    M.compactPartyFrame(1, "party1")
+    M.compactPartyFrame(2, "party2")
+    ns.Overlay:AttachGroupFrames()
+    M.advance(0.2)
+    local function hot(unit)
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.kind == "hot" then return s.amount end end
+    end
+    -- mouseover/click-cast Rejuvenation on "Tank" while targeting nothing
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Tank", "cg", 774)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cg", 774)
+    M.advance(0.3)
+    check(hot("party2") == 32, "HoT on Tank (party2), got " .. tostring(hot("party2")))
+    check(hot("nameplate3") == 32, "same HoT on Tank's nameplate")
+    check(hot("party1") == nil and hot("player") == nil, "not on Ally or me")
+    -- drawn on the Tank's party frame and his plate: green bars with value 32
+    local drawn = 0
+    for _, f in ipairs(M.frames) do
+        if f._kind == "StatusBar" and f._shown and f._value == 32 and not rawget(f, "iconTex") then drawn = drawn + 1 end
+    end
+    check(drawn >= 2, "drawn on party frame + nameplate, got " .. drawn)
+    -- roster shuffle: frame 1 now shows party2 -> the HoT follows the player, not the frame
+    M.units.party1, M.units.party2 = M.units.party2, M.units.party1
+    M.advance(0.3)
+    check(hot("party1") == 32, "after swap the HoT is on whoever is the Tank now")
+    -- no SENT name (secret): falls back to the friendly target
+    M.units.target = M.units.party2; M.fire("PLAYER_TARGET_CHANGED")
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg2", 774)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cg2", 774)
+    M.advance(0.2)
+    check(hot("target") == 32, "secret SENT name -> friendly target gets it")
+    finish("hotRecipients", M)
+end
+
+
+scenarios["ghost uses the visible fill height, not a taller bar frame"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    -- tall frame (bar frame 30 high), visible fill only the bottom 12
+    local hb = PlayerFrameHealthBar
+    hb._h = 30
+    local fill = hb:GetStatusBarTexture()
+    fill.GetBottom = function() return 500 end
+    fill.GetTop = function() return 512 end
+    fill.GetLeft = function() return 100 end
+    ns.Overlay:Attach("player", hb, nil, "test:tall")
+    local found = false
+    for _, l in ipairs(IncomingDamageDB.log) do
+        if l:find("rect test:tall 100,500 200x12") then found = true end
+    end
+    check(found, "ghost height 12 from the fill texture (not 30)")
+    finish("rect", M)
+end
+
+scenarios["net HP number: HoTs + shields - DoTs, casts/autos excluded, toggle"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.descriptions[17] = "Draws on the soul of the friendly target to shield them, absorbing 48 damage. Lasts 30 sec."
+    local P = ns.Priors.ParseDescription
+    check(P(17) and P(17).shield == 48 and P(17).shieldOver == 30, "shield parsed: 48 for 30s")
+    -- enemy Rend on me (aura readable here), my Rejuvenation on me, enemy casting at me, mob meleeing me
+    M.units.player.auras.harmful[1] = { spellId = 6547, name = "Rend", icon = 1, duration = 15,
+        expirationTime = M.now + 15, sourceUnit = "nameplate1", isFromPlayerOrPlayerPet = false, points = { 11 } }
+    M.fire("UNIT_AURA", "player")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
+    M.units.nameplate1.inCombat = true
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 3.0, "player")
+    M.advance(0.3)
+    local segs = ns.Estimator:Predict("player")
+    -- 14.7s of rend left = 4 ticks x 11 = 44; rejuv 32 -> net -12; shadow bolt + melee ignored
+    check(ns.Estimator:Net(segs) == -12, "net = 32 - 44 = -12, got " .. ns.Estimator:Net(segs))
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 17) -- shield on me
+    M.advance(0.2)
+    segs = ns.Estimator:Predict("player")
+    check(ns.Estimator:Net(segs) == 36, "with shield: 32 + 48 - 44 = 36, got " .. ns.Estimator:Net(segs))
+    local dmg = ns.Estimator:Total(segs)
+    local hasShieldSeg = false
+    for _, s in ipairs(segs) do if s.kind == "shield" and s.hidden then hasShieldSeg = true end end
+    check(hasShieldSeg, "shield is a hidden (not drawn) segment")
+    check(dmg > 44, "damage total still includes cast + melee (they're drawn), net ignores them")
+    -- the in-bar text
+    M.advance(0.2)
+    local shownNet = false
+    for _, f in ipairs(M.frames) do if f._kind == "FontString" and f._text == "|cff40ff60+36|r" then shownNet = true end end
+    check(shownNet, "'+36' shown in the bar")
+    IncomingDamageDB.profile.showNet = false
+    M.advance(0.2)
+    shownNet = false
+    for _, f in ipairs(M.frames) do if f._kind == "FontString" and f._text == "|cff40ff60+36|r" then shownNet = true end end
+    check(not shownNet, "toggle off hides it")
+    M.advance(4)
+    finish("net", M)
+end
+
 scenarios["log carries version and build"] = function()
     local M = setup()
     local found = false

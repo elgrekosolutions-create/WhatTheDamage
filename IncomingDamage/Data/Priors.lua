@@ -50,8 +50,17 @@ local function parseDescription(spellID)
         local lo, hi = text:match("(%d+)%s+to%s+(%d+)")
         local direct = lo and (tonumber(lo) + tonumber(hi)) / 2 or nil
         if not direct and not dotAmt then direct = tonumber(text:match("(%d+)%s+%a*%s*damage")) end
-        if direct or dotAmt then
-            result = { direct = direct, dot = tonumber(dotAmt), over = tonumber(over) }
+        -- heals: "Heals the target for 32 over 12 sec." / "Heals ... for 93 to 107 and another 98 over 21 sec."
+        local isHeal = text:find("[Hh]eal") ~= nil and not dotAmt
+        local hotAmt, hotOver
+        if isHeal then hotAmt, hotOver = text:match("(%d+)%s+[%a ]-over (%d+%.?%d*) sec") end
+        -- shields: "Draws on the soul ... absorbing 48 damage. Lasts 30 sec."
+        local shieldAmt = text:match("[Aa]bsorb%a*%s+(%d+)%s+[%a ]-damage")
+        local shieldOver = shieldAmt and text:match("[Ll]asts (%d+%.?%d*) sec")
+        if direct or dotAmt or hotAmt or shieldAmt then
+            result = { direct = direct, dot = tonumber(dotAmt), over = tonumber(over),
+                heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
+                shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
         end
     end
     descCache[spellID] = result
@@ -90,6 +99,25 @@ function Priors:ForOwnDotTick(spellID, duration)
     local total = duration or d.over or 0
     if total <= 0 then return nil end
     return d.dot / math.max(1, math.floor(total / self:TickInterval(spellID)))
+end
+
+--- HoT part of our heal: total healing and duration from the tooltip, or nil.
+function Priors:OwnHot(spellID)
+    local d = parseDescription(spellID)
+    if d and d.heal and d.hot and d.hotOver then return d.hot, d.hotOver end
+end
+
+--- Our absorb shield: amount and duration from the tooltip, or nil.
+function Priors:OwnShield(spellID)
+    local d = parseDescription(spellID)
+    if d and d.shield and d.shieldOver then return d.shield, d.shieldOver end
+end
+
+--- Fraction of a heal cast's total healing that is the HoT part (rest is the direct heal).
+function Priors:HotShare(spellID)
+    local d = parseDescription(spellID)
+    if not (d and d.heal and d.hot) then return 1 end
+    return d.hot / ((d.direct or 0) + d.hot)
 end
 
 function Priors:TickInterval(spellID)

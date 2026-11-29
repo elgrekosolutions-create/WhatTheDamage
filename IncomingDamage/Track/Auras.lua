@@ -71,8 +71,10 @@ end
 local refusedUntil = 0 -- GetTime() until which we don't try; math.huge = until combat ends
 local EMPTY = { harmful = {}, helpful = {}, blocked = true }
 
+local SCANNED = { player = true, target = true, focus = true } -- never all 40 raid members (UNIT_AURA spam)
+
 local function rescan(unit)
-    if not ns.Units:IsWatched(unit) then return end
+    if not SCANNED[unit] or not ns.Units:IsWatched(unit) then return end
     if GetTime() < refusedUntil then
         state[unit] = EMPTY
         return

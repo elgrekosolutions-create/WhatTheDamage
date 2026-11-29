@@ -110,6 +110,23 @@ function ns.Util.Ticker(name, interval, fn)
     end)
 end
 
+--- One-way network latency (s): an aura is applied this long after our cast finishes client-side.
+function ns.Util.Latency()
+    if not GetNetStats then return 0.1 end
+    local _, _, home, world = GetNetStats()
+    local ms = math.max(ns.Secret.Num(home) or 0, ns.Secret.Num(world) or 0)
+    return math.min(ms, 500) / 1000
+end
+
+--- Whole ticks still to come for a periodic effect applied at `applied` (ticks at applied + k*interval).
+function ns.Util.RemainingTicks(applied, interval, totalTicks, now)
+    local n = 0
+    for k = 1, totalTicks do
+        if applied + k * interval > now then n = n + 1 end
+    end
+    return n
+end
+
 --- Compact whole-number text: 87, 432, 1.2k, 15k, 1.3m
 function ns.Util.Short(n)
     n = math.floor((n or 0) + 0.5)

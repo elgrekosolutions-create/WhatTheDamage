@@ -1,0 +1,25 @@
+std = "lua51"
+max_line_length = 140
+codes = true
+exclude_files = { "tools/bin/**", "**/Libs/**" }
+ignore = { "212/self", "211/ADDON", "212/_.*", "211/_", "213" }
+
+files["IncomingDamage/**"] = {
+    globals = {
+        "IncomingDamageDB", "IncomingDamageCharDB", "SlashCmdList", "SLASH_INCOMINGDAMAGE1",
+        "IncomingDamage_OnCompartmentClick",
+    },
+    read_globals = {
+        "CreateFrame", "UIParent", "GameTooltip", "GameTooltip_Hide", "ColorPickerFrame", "UISpecialFrames",
+        "Settings", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
+        "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
+        "UnitHealth", "UnitHealthMax", "UnitName", "UnitGUID", "UnitLevel", "UnitClassification", "UnitIsPlayer",
+        "UnitClass", "UnitCanAttack", "UnitIsUnit", "UnitThreatSituation", "UnitExists", "UnitArmor",
+        "UnitGetIncomingHeals", "UnitIsDeadOrGhost", "UnitAffectingCombat", "UnitAttackSpeed", "UnitGetTotalAbsorbs", "UnitCastingInfo", "UnitChannelInfo",
+        "InCombatLockdown", "IsInGroup", "GetNetStats", "debugprofilestop", "GetFramerate", "UpdateAddOnMemoryUsage", "GetAddOnMemoryUsage", "IsInInstance", "GetRealZoneText", "GetBuildInfo",
+        "RAID_CLASS_COLORS", "DebuffTypeColor", "AbbreviateNumbers", "PlayerFrame", "TargetFrame", "C_NamePlate",
+        "ChatFontSmall", "GameFontHighlightSmall",
+    },
+}
+
+files["tools/sim/**"] = { allow_defined_top = true, globals = { "_G" }, ignore = { "111", "112", "113", "121", "122", "131", "142", "143" } }

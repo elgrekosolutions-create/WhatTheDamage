@@ -1,0 +1,1 @@
+Also we need some way to share db data with others, i think addons can use their own channels for that. Have that be an option to grab data from others that have the addon in guild or community or directly

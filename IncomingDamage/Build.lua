@@ -1,0 +1,3 @@
+-- Overwritten by deploy.bat with the deploy timestamp. "dev" = not deployed via deploy.bat.
+local _, ns = ...
+ns.build = "dev"

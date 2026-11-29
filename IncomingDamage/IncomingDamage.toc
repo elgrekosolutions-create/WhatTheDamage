@@ -1,0 +1,42 @@
+## Interface: 16001
+## Title: Incoming Damage
+## Notes: Predicts incoming damage (casts + DoTs) as an overlay on your health bar.
+## Version: 0.10.1
+## SavedVariables: IncomingDamageDB
+## SavedVariablesPerCharacter: IncomingDamageCharDB
+## IconTexture: 136207
+## AddonCompartmentFunc: IncomingDamage_OnCompartmentClick
+
+Core.lua
+Build.lua
+Util\Secret.lua
+Util\Log.lua
+Util\Perf.lua
+Data\Defaults.lua
+Data\Priors.lua
+Data\Modifiers.lua
+Config.lua
+Track\Units.lua
+Track\Health.lua
+Track\Casts.lua
+Track\Auras.lua
+Track\OwnDots.lua
+Track\Misses.lua
+Model\Mitigation.lua
+Model\Samples.lua
+Model\Attribution.lua
+Model\Colors.lua
+Model\Estimator.lua
+Model\Providers\Casts.lua
+Model\Providers\Dots.lua
+Model\Providers\Melee.lua
+Model\Providers\OwnDots.lua
+Source\DamageMeter.lua
+Probe.lua
+UI\Widgets.lua
+UI\StandaloneBar.lua
+UI\Overlay.lua
+UI\LogWindow.lua
+UI\MainButton.lua
+UI\Options.lua
+Slash.lua

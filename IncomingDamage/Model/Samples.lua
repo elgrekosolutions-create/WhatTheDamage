@@ -1,0 +1,187 @@
+-- Samples: learned damage store (IncomingDamageDB.samples), keyed by source+ability.
+-- Keys:  "my:<spellID>" (our own outgoing)  "npc:<npcID>:<spellID>"  "cls:<CLASS>:<spellID>"  "spell:<spellID>"  "dot:<spellID>"
+--        "melee:npc:<npcID>"  — generalized so ally-targeted data can share the same store later.
+local _, ns = ...
+
+local Samples = {}
+ns.Samples = Samples
+
+local RING = 50  -- stored per key; sampleWindow (<= RING) is used for the mean
+
+-- Mean cache: samples only change when we learn (after combat), so in combat every lookup is a
+-- table hit instead of copy+sort. Invalidated per key on Add/AddNoDamage, fully on Reset/window change.
+local meanCache = {}   -- [key] = { mean, n, window }
+
+function Samples:Key(kind, spellID, src, friendly)
+    if kind == "dot" then return spellID and ("dot:" .. spellID) end
+    if kind == "melee" then return self:MeleeKey(src) end
+    if not spellID then return nil end
+    if friendly and src and src.guid and src.guid == ns.Secret.Str(UnitGUID("player")) then
+        return "my:" .. spellID
+    end
+    if src and src.npcID then return "npc:" .. src.npcID .. ":" .. spellID end
+    if src and src.isPlayer and src.class then return "cls:" .. src.class .. ":" .. spellID end
+    return "spell:" .. spellID
+end
+
+--- Melee DPS key. npcID when readable; otherwise the mob name, because C_DamageMeter only
+--- identifies sources by name (combatSpellDetails.unitName). Spells are always keyed by ID.
+function Samples:MeleeKey(src)
+    -- name first: that is what the meter learns under, so lookups must match it
+    if src and src.name then return "melee:name:" .. src.name end
+    if src and src.npcID then return "melee:npc:" .. src.npcID end
+    return nil
+end
+
+--- Melee per-hit key usable in instance combat (mob names/GUIDs are secret there,
+--- but zone and classification are readable).
+function Samples:ZoneMeleeKey(classification)
+    return "melee:zone:" .. tostring(GetRealZoneText() or "?") .. ":" .. tostring(classification or "normal")
+end
+
+--- Like Expected(), but tries several keys in order and uses the first that has samples.
+function Samples:ExpectedFirst(keys, prior)
+    -- NOT ipairs: keys may contain nils (e.g. the name key when the name is secret in combat),
+    -- and ipairs would stop there and never reach the zone key behind it
+    for i = 1, table.maxn(keys) do
+        local key = keys[i]
+        local e = key and ns.store.samples[key]
+        if e and e.n > 0 then return self:Expected(key, prior) end
+    end
+    return prior, 0
+end
+
+--- Record one observed hit. amount = HP lost, factor = Mitigation factor at the time.
+function Samples:Add(key, amount, factor, meta)
+    if not key or not amount or amount <= 0 then return end
+    local store = ns.store.samples
+    local e = store[key]
+    if not e then
+        e = { n = 0, ring = {}, idx = 0, landed = 0, noDamage = 0 }
+        store[key] = e
+    end
+    if meta then
+        e.name = meta.name or e.name
+        e.icon = meta.icon or e.icon
+        e.src = meta.srcName or e.src
+        e.level = meta.level or e.level
+        e.kind = meta.kind or e.kind
+    end
+    -- Outlier guard: once a key has data, reject values far from its median (a crit-heavy fight,
+    -- a mixed-up rank, a mob that barely got a swing in). Three rejections in a row in the same
+    -- direction = real change (new gear/level/rank) -> accept and move on.
+    local value = amount / (factor or 1)
+    local verdict = self:CheckOutlier(e, value)
+    if verdict == "reject" then
+        ns.Log:Info("learn", key, "outlier rejected", math.floor(value + 0.5),
+            "median=" .. math.floor(e.median + 0.5), "streak=" .. e.rejectStreak)
+        return
+    end
+    e.idx = (e.idx % RING) + 1
+    e.ring[e.idx] = math.floor(amount / (factor or 1) + 0.5)
+    e.n = e.n + 1
+    e.lastSeen = time()
+    meanCache[key] = nil
+end
+
+local OUTLIER_MIN_N = 4      -- need this many samples before judging
+local OUTLIER_LOW, OUTLIER_HIGH = 0.5, 2.0
+local OUTLIER_STREAK = 3     -- consecutive same-direction outliers = real change
+
+local function median(e)
+    local vals = {}
+    for i = 1, math.min(e.n, RING) do vals[#vals + 1] = e.ring[i] end
+    table.sort(vals)
+    local m = #vals
+    if m == 0 then return nil end
+    if m % 2 == 1 then return vals[(m + 1) / 2] end
+    return (vals[m / 2] + vals[m / 2 + 1]) / 2
+end
+
+--- "ok" | "reject"
+function Samples:CheckOutlier(e, value)
+    if e.n < OUTLIER_MIN_N then return "ok" end
+    e.median = median(e) or value
+    local dir = (value < e.median * OUTLIER_LOW and "low") or (value > e.median * OUTLIER_HIGH and "high") or nil
+    if not dir then
+        e.rejectStreak, e.rejectDir = 0, nil
+        return "ok"
+    end
+    if e.rejectDir == dir then e.rejectStreak = (e.rejectStreak or 0) + 1 else e.rejectStreak, e.rejectDir = 1, dir end
+    if e.rejectStreak >= OUTLIER_STREAK then
+        e.rejectStreak, e.rejectDir = 0, nil
+        return "ok"
+    end
+    return "reject"
+end
+
+--- Cast landed but no HP loss followed (miss/absorb/immune) — feeds P(lands).
+function Samples:AddNoDamage(key)
+    local e = key and ns.store.samples[key]
+    if e then e.noDamage = (e.noDamage or 0) + 1; meanCache[key] = nil end
+end
+
+function Samples:AddLanded(key)
+    local e = key and ns.store.samples[key]
+    if e then e.landed = (e.landed or 0) + 1 end
+end
+
+--- Trimmed mean of the most recent `window` samples. Returns mean, count.
+
+function Samples:Mean(key, window)
+    local e = key and ns.store.samples[key]
+    if not e or e.n == 0 then return nil, 0 end
+    local c = meanCache[key]
+    if c and c.window == window then return c.mean, c.n end
+    local mean, n = self:ComputeMean(e, window)
+    meanCache[key] = { mean = mean, n = n, window = window }
+    return mean, n
+end
+
+function Samples:ComputeMean(e, window)
+    local vals = {}
+    local count = math.min(e.n, RING, window or RING)
+    for i = 0, count - 1 do
+        local j = ((e.idx - 1 - i) % RING) + 1
+        vals[#vals + 1] = e.ring[j]
+    end
+    table.sort(vals)
+    local trim = (#vals >= 8) and math.floor(#vals * 0.1) or 0
+    local sum, c = 0, 0
+    for i = 1 + trim, #vals - trim do sum = sum + vals[i]; c = c + 1 end
+    return sum / c, #vals
+end
+
+--- Prior-blended expectation (unmitigated). Returns value, confidence 0..1.
+function Samples:Expected(key, prior)
+    local db = ns.db
+    local mean, n = self:Mean(key, db.sampleWindow)
+    if not mean then return prior, 0 end
+    local k = db.priorWeight
+    return (n * mean + k * prior) / (n + k), n / (n + k)
+end
+
+function Samples:HitChance(key)
+    local e = key and ns.store.samples[key]
+    if not e or (e.n + (e.noDamage or 0)) < 3 then return 1 end
+    return e.n / (e.n + e.noDamage)
+end
+
+function Samples:Dump()
+    local keys = {}
+    for k in pairs(ns.store.samples) do keys[#keys + 1] = k end
+    table.sort(keys)
+    ns.Log:Info("samples", #keys .. " keys")
+    for _, k in ipairs(keys) do
+        local e = ns.store.samples[k]
+        local mean, n = self:Mean(k, ns.db.sampleWindow)
+        ns.Log:Info("samples", k, e.name or "?", "src=" .. tostring(e.src), "n=" .. e.n,
+            "mean=" .. (mean and math.floor(mean + 0.5) or "nil"), "window=" .. n, "noDmg=" .. tostring(e.noDamage))
+    end
+end
+
+function Samples:Reset()
+    wipe(ns.store.samples)
+    wipe(meanCache)
+    ns.Log:Info("samples", "reset")
+end

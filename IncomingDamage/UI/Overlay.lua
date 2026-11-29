@@ -1,0 +1,350 @@
+-- Overlay: draws prediction segments growing left from a health bar's fill edge.
+--
+-- TAINT RULE: never parent to, anchor to, or create regions on Blizzard unit frames. Anything
+-- anchored to a protected frame becomes protected; moving it in combat triggers the
+-- "blocked from an action only available to the Blizzard UI" popup. Instead we place our own
+-- "ghost" StatusBar on UIParent at the Blizzard bar's screen rect (copied out of combat, by
+-- coordinates — no anchor), and feed it the same health values.
+--
+-- SECRET RULE: current HP is always secret and max HP is secret for other units, so we can't
+-- compute pixel widths. Each segment is itself a reverse-fill StatusBar as wide as the ghost,
+-- given (0, secretMaxHP) as range and our plain `amount` as value — the client does the math.
+local _, ns = ...
+
+local Overlay = {}
+ns.Overlay = Overlay
+
+local attached = {}  -- [key] = { unit, ghost, source, segs = {statusbars}, text, plate }
+-- key = unit for unit frames ("player", "target"), "plate:target" for the target's nameplate
+
+-- One prediction per unit per tick, shared by every bar showing that unit (frame + nameplate).
+local tickCache = {}
+
+local ICON_CROP = { 0.35, 0.65, 0.35, 0.65 } -- zoomed icon center ~ its dominant color
+
+local function newSegment(o)
+    local s = CreateFrame("StatusBar", nil, o.ghost)
+    s:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+    s:SetReverseFill(true)
+    s:SetFrameLevel(o.ghost:GetFrameLevel() + 1)
+    s:EnableMouse(false)
+    local fill = s:GetStatusBarTexture()
+    -- spell-icon look: icon crop stretched over exactly the filled part
+    s.iconTex = s:CreateTexture(nil, "ARTWORK", nil, 1)
+    s.iconTex:SetAllPoints(fill)
+    s.iconTex:SetTexCoord(unpack(ICON_CROP))
+    s.iconTex:Hide()
+    -- 1px separator at the segment's left (far) edge
+    s.sep = s:CreateTexture(nil, "OVERLAY", nil, 2)
+    s.sep:SetColorTexture(0, 0, 0, 0.85)
+    s.sep:SetPoint("TOPRIGHT", fill, "TOPLEFT", 1, 0)
+    s.sep:SetPoint("BOTTOMRIGHT", fill, "BOTTOMLEFT", 1, 0)
+    s.sep:SetWidth(1)
+    s:Hide()
+    o.segs[#o.segs + 1] = s
+    Overlay:ApplyMask(o, s)
+    return s
+end
+
+--- Blizzard's modern unit frames clip the health bar with a (rounded) MaskTexture, and the bar
+--- frame is a bit larger than what you see. Find that mask (read-only) so segments can use an
+--- identical copy and never spill past the visible bar.
+local function findMask(source)
+    local candidates = { source.HealthBarMask, source.Mask }
+    local parent = source:GetParent()
+    if parent then
+        candidates[#candidates + 1] = parent.HealthBarMask
+        candidates[#candidates + 1] = parent.Mask
+    end
+    for _, m in ipairs(candidates) do
+        if type(m) == "table" and m.GetObjectType and m:GetObjectType() == "MaskTexture" then return m end
+    end
+    for _, r in ipairs({ source:GetRegions() }) do
+        if r.GetObjectType and r:GetObjectType() == "MaskTexture" then return r end
+    end
+end
+
+--- Mask atlas/file + its rect relative to the bar's bottom-left, in UIParent units.
+local function readMask(o, scale)
+    local m = o.source and findMask(o.source)
+    if not m then return nil end
+    local S = ns.Secret
+    local l, b = S.Num(m:GetLeft()), S.Num(m:GetBottom())
+    local w, h = S.Num(m:GetWidth()), S.Num(m:GetHeight())
+    local sl, sb = S.Num(o.source:GetLeft()), S.Num(o.source:GetBottom())
+    if not (l and b and w and h and sl and sb) then return nil end
+    return {
+        atlas = m.GetAtlas and m:GetAtlas() or nil,
+        file = m.GetTexture and m:GetTexture() or nil,
+        dx = (l - sl) * scale, dy = (b - sb) * scale, w = w * scale, h = h * scale,
+    }
+end
+
+function Overlay:ApplyMask(o, s)
+    local info = o.maskInfo
+    if not info or not s.CreateMaskTexture then return end
+    if not s.mask then
+        s.mask = s:CreateMaskTexture()
+        s:GetStatusBarTexture():AddMaskTexture(s.mask)
+        s.iconTex:AddMaskTexture(s.mask)
+        s.sep:AddMaskTexture(s.mask)
+    end
+    if info.atlas then s.mask:SetAtlas(info.atlas, false) elseif info.file then s.mask:SetTexture(info.file) end
+    s.mask:ClearAllPoints()
+    s.mask:SetPoint("BOTTOMLEFT", o.ghost, "BOTTOMLEFT", info.dx, info.dy)
+    s.mask:SetSize(info.w, info.h)
+end
+
+--- Copy the source bar's screen rect onto the ghost. Out of combat only.
+local function syncRect(o)
+    if not o.source or InCombatLockdown() then return end
+    local S = ns.Secret
+    local l, b = S.Num(o.source:GetLeft()), S.Num(o.source:GetBottom())
+    local w, h = S.Num(o.source:GetWidth()), S.Num(o.source:GetHeight())
+    if not (l and b and w and h) or w <= 0 then return end
+    local scale = o.source:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    -- whole units (no half-pixel bleed) + optional manual inset
+    local inset = ns.db.barInset or 0
+    local function px(v) return math.floor(v + 0.5) end
+    local x, y = px(l * scale) + inset, px(b * scale) + inset
+    local gw, gh = px(w * scale) - 2 * inset, px(h * scale) - 2 * inset
+    if gw <= 0 or gh <= 0 then return end
+    o.ghost:ClearAllPoints()
+    o.ghost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+    o.ghost:SetSize(gw, gh)
+    local info = readMask(o, scale)
+    if info then
+        info.dx, info.dy = info.dx - inset, info.dy - inset -- mask positions are relative to the inset ghost
+        o.maskInfo = info
+        for _, seg in ipairs(o.segs) do Overlay:ApplyMask(o, seg) end
+    end
+end
+
+local function syncValues(o, unit)
+    o.ghost:SetMinMaxValues(0, UnitHealthMax(unit))
+    o.ghost:SetValue(UnitHealth(unit))
+end
+
+--- `source` = Blizzard bar to mirror (read-only), or nil with `ownBar` = our own StatusBar.
+function Overlay:Attach(unit, source, ownBar, key, plate)
+    key = key or unit
+    local ghost = ownBar
+    if not ghost then
+        ghost = CreateFrame("StatusBar", nil, UIParent)
+        ghost:SetFrameStrata("MEDIUM")
+        ghost:SetFrameLevel(50)
+        ghost:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+        ghost:SetStatusBarColor(0, 0, 0, 0) -- invisible fill, used only as an anchor edge
+        ghost:EnableMouse(false)
+    end
+    ghost:SetClipsChildren(true) -- segments past the bar's left edge are cut off
+    local o = { unit = unit, ghost = ghost, source = source, segs = {}, own = ownBar ~= nil and not plate, plate = plate }
+    o.text = ghost:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    -- outside the frame, right of the bar: never covers the Blizzard HP text
+    o.text:SetPoint("LEFT", ghost, "RIGHT", ns.db.textOffsetX, 0)
+    o.text:SetTextColor(1, 0.35, 0.35)
+    o.text:SetJustifyH("LEFT")
+    attached[key] = o
+    if not plate then syncRect(o) end
+    if not o.own and not plate then syncValues(o, unit) end
+    ns.Log:Info("overlay", "attached", key, plate and "nameplate" or (source and "mirroring blizzard bar" or "standalone"))
+end
+
+local function hideAll(o)
+    for _, s in ipairs(o.segs) do s:Hide() end
+    o.text:SetText("")
+end
+
+function Overlay:Update(key)
+    local o = attached[key]
+    if not o then return end
+    local unit = o.unit
+    if o.plate and not Overlay:SyncPlate(o) then return hideAll(o) end
+    local group = o.plate and "nameplates" or unit
+    if not ns.db.enabled or not ns.db.units[group] or not UnitExists(unit) then return hideAll(o) end
+    if not o.own then syncValues(o, unit) end
+
+    local fill = o.ghost:GetStatusBarTexture()
+    local width = ns.Secret.Num(o.ghost:GetWidth())
+    if not fill or not width or width <= 0 then return hideAll(o) end
+    local maxHP = UnitHealthMax(unit) -- may be secret: passed straight to the widget
+
+    local segs = tickCache[unit]
+    if not segs then
+        segs = ns.Estimator:Predict(unit)
+        tickCache[unit] = segs
+    end
+    local anchor = fill
+    local shown, total = 0, 0
+    for _, s in ipairs(segs) do
+        shown = shown + 1
+        local bar = o.segs[shown] or newSegment(o)
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPRIGHT", anchor, shown == 1 and "TOPRIGHT" or "TOPLEFT", 0, 0)
+        bar:SetPoint("BOTTOMRIGHT", anchor, shown == 1 and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, 0)
+        bar:SetWidth(width)
+        bar:SetMinMaxValues(0, maxHP)
+        bar:SetValue(s.amount)
+        -- low confidence (mostly prior) = more transparent
+        local alpha = s.a * (0.5 + 0.5 * (s.confidence or 0))
+        if s.icon then
+            bar:SetStatusBarColor(0, 0, 0, 0)
+            if bar.iconTexID ~= s.icon then
+                bar.iconTex:SetTexture(s.icon)
+                bar.iconTex:SetTexCoord(unpack(ICON_CROP))
+                bar.iconTexID = s.icon
+            end
+            bar.iconTex:SetVertexColor(s.r, s.g, s.b, alpha)
+            bar.iconTex:Show()
+        else
+            bar:SetStatusBarColor(s.r, s.g, s.b, alpha)
+            bar.iconTex:Hide()
+        end
+        bar.sep:SetShown(ns.db.separators)
+        bar:Show()
+        anchor = bar:GetStatusBarTexture()
+        total = total + s.amount
+    end
+    for i = shown + 1, #o.segs do o.segs[i]:Hide() end
+    if not o.plate then Overlay:LogChange(unit, o, segs, total) end
+    if ns.db.showText and total > 0 and not o.plate then
+        -- "-447  38/s": everything shown on the bar, and the sustained loss rate (DoTs + autos)
+        local rate = ns.Estimator:Rate(segs)
+        if rate >= 1 then
+            o.text:SetText(string.format("-%s  %s/s", ns.Util.Short(total), ns.Util.Short(rate)))
+        else
+            o.text:SetText("-" .. ns.Util.Short(total))
+        end
+    else
+        o.text:SetText("")
+    end
+end
+
+--- Log what the bar shows whenever its composition changes, so a stuck or wrong segment can be
+--- traced to its provider from a pasted log.
+function Overlay:LogChange(unit, o, segs, total)
+    local parts = {}
+    for _, seg in ipairs(segs) do
+        parts[#parts + 1] = string.format("%s:%s=%d", seg.kind, tostring(seg.label), seg.amount)
+    end
+    local sig = table.concat(parts, " | ")
+    if not ns.db.devMode or sig == o.lastSig then return end
+    -- at most one line per second per unit (debug mode logs every change)
+    local now = GetTime()
+    if not ns.db.debug and o.lastLogT and now - o.lastLogT < 1 then return end
+    o.lastSig, o.lastLogT = sig, now
+    ns.Log:Info("bar", unit, "total=" .. total, sig == "" and "(empty)" or sig)
+end
+
+--- Never let an error leave old segments frozen on screen: hide everything and log once.
+function Overlay:SafeUpdate(key)
+    local ok, err = pcall(self.Update, self, key)
+    if not ok then
+        local o = attached[key]
+        if o then
+            for _, s in ipairs(o.segs) do s:Hide() end
+            o.text:SetText("")
+        end
+        ns.Log:ErrorOnce("overlay", key .. ": " .. tostring(err))
+    end
+end
+
+--- Nameplate overlay: our ghost is parented to the target's nameplate (moves/scales/hides with it)
+--- and anchored to its health bar. Nameplate base frames are what Plater & co. build on; if the
+--- client ever blocks this, ADDON_ACTION_BLOCKED gets logged and the option can be turned off.
+local function plateHealthBar(plate)
+    local uf = plate and plate.UnitFrame
+    if not uf then return nil end
+    return uf.healthBar or uf.HealthBar or (uf.HealthBarsContainer and uf.HealthBarsContainer.healthBar)
+end
+
+function Overlay:SyncPlate(o)
+    local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(o.unit)
+    local hb = plateHealthBar(plate)
+    if not hb then
+        o.source = nil
+        o.ghost:Hide()
+        return false
+    end
+    if hb ~= o.source then
+        o.ghost:SetParent(plate)
+        o.ghost:ClearAllPoints()
+        o.ghost:SetAllPoints(hb)
+        o.ghost:SetFrameLevel((hb:GetFrameLevel() or 1) + 5)
+        o.source = hb
+    end
+    o.ghost:Show()
+    return true
+end
+
+local function newPlateGhost()
+    local ghost = CreateFrame("StatusBar", nil, UIParent)
+    ghost:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+    ghost:SetStatusBarColor(0, 0, 0, 0)
+    ghost:EnableMouse(false)
+    ghost:Hide()
+    return ghost
+end
+
+local function healthBarOf(frame, contentKey)
+    if not frame then return nil end
+    local content = frame[contentKey]
+    local candidates = {
+        content and content[contentKey .. "Main"] and content[contentKey .. "Main"].HealthBarsContainer
+            and content[contentKey .. "Main"].HealthBarsContainer.HealthBar,
+        frame.healthbar,
+        frame.HealthBar,
+    }
+    for _, b in ipairs(candidates) do
+        if b and b.GetStatusBarTexture then return b end
+    end
+end
+
+local SOURCES = {
+    player = { find = function() return healthBarOf(PlayerFrame, "PlayerFrameContent") or _G.PlayerFrameHealthBar end, pos = "bar" },
+    target = { find = function() return healthBarOf(TargetFrame, "TargetFrameContent") or _G.TargetFrameHealthBar end, pos = "targetBar" },
+}
+
+local function resyncAll()
+    for _, o in pairs(attached) do if not o.plate then syncRect(o) end end
+end
+
+ns:On("ID_LOGIN", function()
+    for unit, def in pairs(SOURCES) do
+        local source = (not ns.db.standaloneBar) and def.find()
+        if source then
+            Overlay:Attach(unit, source)
+        else
+            ns.Log:Info("overlay", unit, "frame health bar not found, using standalone bar")
+            Overlay:Attach(unit, nil, ns.StandaloneBar:Create(unit, ns.db[def.pos]))
+        end
+    end
+    Overlay:Attach("target", nil, newPlateGhost(), "plate:target", true)
+    ns.Util.Ticker("overlay", 0.15, function()
+        wipe(tickCache)
+        for key in pairs(attached) do Overlay:SafeUpdate(key) end
+    end)
+    -- Edit Mode / UI scale changes move Blizzard bars; re-copy their rects out of combat
+    ns.Util.Ticker("resync", 2, resyncAll)
+end)
+
+ns:On("ID_CONFIG_CHANGED", function(path)
+    if path[1] == "barInset" then resyncAll() return end
+    if path[1] ~= "textOffsetX" then return end
+    for _, o in pairs(attached) do
+        o.text:ClearAllPoints()
+        o.text:SetPoint("LEFT", o.ghost, "RIGHT", ns.db.textOffsetX, 0)
+    end
+end)
+
+ns:On("PLAYER_REGEN_ENABLED", resyncAll)
+ns:On("UI_SCALE_CHANGED", resyncAll)
+
+-- If a blocked action ever happens again, log exactly which call it was.
+local function blocked(kind)
+    return function(addon, fn)
+        if addon == ns.name then ns.Log:Error("taint", kind, tostring(fn), debugstack and debugstack(3, 4, 0) or "") end
+    end
+end
+ns:On("ADDON_ACTION_BLOCKED", blocked("ADDON_ACTION_BLOCKED"))
+ns:On("ADDON_ACTION_FORBIDDEN", blocked("ADDON_ACTION_FORBIDDEN"))

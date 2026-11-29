@@ -1,0 +1,843 @@
+-- Offline scenario tests. Usage (from repo root): tools\bin\lua5.1.exe tools\sim\run.lua
+package.path = "tools/sim/?.lua;" .. package.path
+local print = print -- wowmock replaces the global print to capture addon output
+
+local failures, passed = 0, 0
+local function check(cond, msg)
+    if cond then passed = passed + 1 else failures = failures + 1; print("  FAIL: " .. msg) end
+end
+
+--- fresh client + addon per scenario
+local function setup(opts)
+    for k in pairs(package.loaded) do if k == "wowmock" then package.loaded[k] = nil end end
+    IncomingDamageDB, IncomingDamageCharDB = nil, nil
+    local M = require("wowmock")
+    M.secretHealth = opts and opts.secret or false
+    PlayerFrame, PlayerFrameHealthBar = nil, nil
+    if opts and opts.blizzardFrame then M.blizzardPlayerFrame() end
+    M.unit("player", { name = "Me", guid = "Player-1-0001", level = 60, health = 5000, max = 5000,
+        isPlayer = true, class = "WARRIOR" })
+    M.unit("nameplate1", { name = "Dark Caster", guid = "Creature-0-1-1-1-1234-0001", level = 60,
+        classification = "elite", health = 8000, max = 8000, hostile = true })
+    M.descriptions[9613] = "Sends a shadowy bolt at the enemy, causing 48 to 56 Shadow damage."
+    local ns = M.loadAddon("IncomingDamage", "IncomingDamage")
+    M.boot("IncomingDamage")
+    IncomingDamageDB.profile.debug = true
+    IncomingDamageDB.profile.devMode = not (opts and opts.user)
+    return M, ns
+end
+
+local function finish(name, M)
+    for _, e in ipairs(M.errors) do print("  ERROR: " .. e) end
+    check(#M.errors == 0, name .. ": no Lua errors")
+    local errLines = 0
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("%[E%]") then errLines = errLines + 1; print("  LOG " .. l) end end
+    check(errLines == 0, name .. ": no error lines in addon log")
+end
+
+local scenarios = {}
+
+scenarios["cast -> hp drop is learned"] = function()
+    local M, ns = setup()
+    M.setCombat(true)
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "player")
+    M.advance(1.0)
+    -- mid-cast the overlay should show a prior-based prediction
+    local segs = ns.Estimator:Predict("player")
+    check(#segs == 1 and segs[1].kind == "cast", "prediction segment during cast")
+    M.advance(1.0)
+    M.finishCast("nameplate1")
+    M.advance(0.1)
+    M.damage("player", 250)
+    M.advance(1.0)
+    local e = IncomingDamageDB.samples["npc:1234:9613"]
+    check(e and e.n == 1 and e.ring[1] == 250, "sample npc:1234:9613 = 250")
+    -- second cast: prediction now blends toward 250
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "player")
+    M.advance(0.5)
+    local s2 = ns.Estimator:Predict("player")[1]
+    check(s2 and s2.confidence > 0, "confidence > 0 after a sample")
+    M.setCombat(false)
+    M.advance(3)
+    finish("cast", M)
+end
+
+scenarios["cast that misses counts as noDamage"] = function()
+    local M = setup()
+    M.setCombat(true)
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 1.0, "player")
+    M.advance(1.0); M.finishCast("nameplate1"); M.advance(0.1); M.damage("player", 200) -- creates entry
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 1.0, "player")
+    M.advance(1.0); M.finishCast("nameplate1"); M.advance(1.0)                      -- no damage
+    local e = IncomingDamageDB.samples["npc:1234:9613"]
+    check(e and e.noDamage == 1, "noDamage counted")
+    finish("miss", M)
+end
+
+scenarios["dot tick is learned"] = function()
+    local M, ns = setup()
+    M.setCombat(true)
+    M.units.player.auras.harmful[1] = { spellId = 172, name = "Corruption", icon = 1, duration = 18,
+        expirationTime = M.now + 18, applications = 0, dispelName = "Magic", sourceUnit = "nameplate1",
+        isFromPlayerOrPlayerPet = false, points = { 40 } }
+    M.fire("UNIT_AURA", "player")
+    local segs = ns.Estimator:Predict("player")
+    -- 18s left / 3s = 6 ticks of 40
+    check(#segs == 1 and segs[1].kind == "dot:enemy" and segs[1].amount == 240, "dot uses aura points x remaining ticks, got " .. tostring(segs[1] and segs[1].amount))
+    M.advance(3); M.damage("player", 38); M.advance(0.1)
+    local e = IncomingDamageDB.samples["dot:172"]
+    check(e and e.ring[1] == 38, "dot sample = 38")
+    finish("dot", M)
+end
+
+scenarios["secret health in combat does not error"] = function()
+    local M, ns = setup({ secret = true })
+    M.setCombat(true)
+    M.advance(2) -- auto probe runs
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 1.0, "player")
+    M.advance(1.0); M.finishCast("nameplate1"); M.advance(0.1); M.damage("player", 300); M.advance(1)
+    check(IncomingDamageDB.samples["npc:1234:9613"] == nil, "nothing learned while health secret")
+    local warned = false
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("health is secret") then warned = true end end
+    check(warned, "warned about secret health")
+    check(#ns.Estimator:Predict("player") >= 0, "estimator runs")
+    M.meterSpells = { { spellID = 9613, totalAmount = 300, creatureName = "Dark Caster", isAvoidable = false } }
+    M.setCombat(false); M.advance(6)
+    check(#IncomingDamageDB.meter == 1, "damage meter dump saved after combat")
+    finish("secret", M)
+end
+
+scenarios["ui builds and commands run"] = function()
+    local M, ns = setup()
+    for _, cmd in ipairs({ "log", "probe", "samples", "meter", "debug", "options", "bogus" }) do
+        SlashCmdList.INCOMINGDAMAGE(cmd)
+    end
+    M.advance(1)
+    check(ns.LogWindow.frame ~= nil, "log window built")
+    check(ns.Options.category ~= nil, "options registered")
+    finish("ui", M)
+end
+
+scenarios["target: my + ally casts and dots (secret HP)"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 4000, max = 4000,
+        isPlayer = true, class = "MAGE" })
+    M.descriptions[133] = "Hurls a fiery ball that causes 100 to 120 Fire damage."
+    M.descriptions[116] = "Launches a bolt of frost at the enemy, causing 18 to 20 Frost damage and slowing movement speed by 40% for 5 sec."
+    M.descriptions[172] = "Corrupts the target, causing 180 Shadow damage over 18 sec."
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local tgt = M.units.nameplate1
+    tgt.auras.harmful[1] = { auraInstanceID = 11, spellId = 172, name = "Corruption", icon = 1, duration = 18,
+        expirationTime = M.now + 18, sourceUnit = "player", isFromPlayerOrPlayerPet = true }
+    tgt.auras.harmful[2] = { auraInstanceID = 12, spellId = 12654, name = "Ignite", icon = 1, duration = 6,
+        expirationTime = M.now + 6, sourceUnit = "party1", isFromPlayerOrPlayerPet = true, points = { 25 } }
+    M.fire("UNIT_AURA", "target")
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate1")
+    M.startCast("party1", 116, "Frostbolt", 2.0, "nameplate1")
+    M.advance(0.5)
+
+    local kinds, byKind = {}, {}
+    for _, s in ipairs(ns.Estimator:Predict("target")) do kinds[#kinds + 1] = s.kind; byKind[s.kind] = s end
+    table.sort(kinds)
+    -- our own Corruption aura is NOT used on the target: own DoTs come from casts (Track/OwnDots)
+    check(table.concat(kinds, ",") == "dot:ally,outgoing,outgoing", "target segments: " .. table.concat(kinds, ","))
+    check(byKind["dot:ally"] and math.abs(byKind["dot:ally"].amount - 25) < 0.5, "ally dot tick from points = 25")
+    local fireball
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Fireball" then fireball = s end end
+    check(fireball and math.abs(fireball.amount - 110) < 0.5, "my Fireball from tooltip = 110")
+
+    -- friendly casts never count as incoming on the player
+    for _, s in ipairs(ns.Estimator:Predict("player")) do
+        check(s.kind ~= "outgoing", "no outgoing segment on player bar")
+    end
+    M.setTarget(nil); M.advance(0.5)
+    check(#ns.Estimator:Predict("target") == 0, "no target -> no segments")
+    M.setCombat(false); M.advance(6)
+    finish("target", M)
+end
+
+scenarios["expired debuff clears even without UNIT_AURA"] = function()
+    local M, ns = setup({ secret = true })
+    M.units.player.auras.harmful[1] = { spellId = 6547, name = "Rend", icon = 1, duration = 15,
+        expirationTime = M.now + 4, sourceUnit = "nameplate1", isFromPlayerOrPlayerPet = false, points = { 11 } }
+    M.fire("UNIT_AURA", "player")
+    check(#ns.Estimator:Predict("player") == 1, "rend shown")
+    M.advance(5) -- expired; client never sent UNIT_AURA
+    check(#ns.Estimator:Predict("player") == 0, "expired rend gone")
+    M.units.player.auras.harmful[1] = { spellId = 6547, name = "Rend", icon = 1, duration = 15,
+        expirationTime = M.now + 10, sourceUnit = "nameplate1", isFromPlayerOrPlayerPet = false, points = { 11 } }
+    M.fire("UNIT_AURA", "player")
+    M.units.player.auras.harmful[1] = nil -- removed, still no event: periodic rescan must catch it
+    M.advance(1)
+    check(#ns.Estimator:Predict("player") == 0, "removed rend gone via periodic rescan")
+    finish("stale", M)
+end
+
+scenarios["auras blocked in instance combat show nothing, no errors"] = function()
+    local M, ns = setup({ secret = true })
+    M.units.player.auras.harmful[1] = { spellId = 6547, name = "Rend", icon = 1, duration = 15,
+        expirationTime = M.now + 15, sourceUnit = "nameplate1", isFromPlayerOrPlayerPet = false, points = { 11 } }
+    M.fire("UNIT_AURA", "player")
+    M.aurasBlocked = true
+    M.setCombat(true)
+    M.advance(1)
+    check(#ns.Estimator:Predict("player") == 0, "no stale dot when auras unreadable")
+    M.aurasBlocked = false
+    M.setCombat(false); M.advance(6)
+    finish("aurasBlocked", M)
+end
+
+scenarios["two mobs auto-attacking -> two melee segments, learned from meter"] = function()
+    local M, ns = setup({ secret = true })
+    M.unit("nameplate2", { name = "Defias Inmate", guid = "Creature-0-1-1-1-1708-0002", level = 24,
+        classification = "elite", health = 900, max = 900, hostile = true, inCombat = true, target = "player" })
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "player"
+    M.setCombat(true)
+    M.advance(0.5)
+    local melee = {}
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "melee" then melee[#melee + 1] = s end end
+    check(#melee == 2, "two melee segments, got " .. #melee)
+    -- 10s fight; meter reports 144 melee from Defias Inmate; its own duration is broken (1s) like in game
+    M.advance(9.5)
+    M.meterSpells = { { spellID = 6603, totalAmount = 144, amountPerSecond = 57.78,
+        combatSpellDetails = { unitName = "Defias Inmate", classification = "elite", isMob = true, amount = 144 } } }
+    M.sessionDuration = 1
+    M.setCombat(false); M.advance(6)
+    -- real numbers from log: 144 @ 57.78/s = 2.5s active -> 2 swings -> 72 per hit
+    local e = IncomingDamageDB.samples["melee:name:Defias Inmate"]
+    check(e and e.n == 1 and e.ring[1] == 72, "learned per-hit 72 for Defias Inmate, got " .. tostring(e and e.ring[1]))
+    local z = IncomingDamageDB.samples["melee:zone:Simland:elite"]
+    check(z and z.ring[1] == 72, "zone+classification key learned")
+    -- in instance combat names are secret: zone key must still match
+    M.setCombat(true); M.advance(0.5)
+    for _, s in ipairs(ns.Estimator:Predict("player")) do
+        if s.label == "Defias Inmate" then check(s.amount < 100, "melee shows one hit, not dps*horizon: " .. s.amount) end
+    end
+    local inmate
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.label == "Defias Inmate" then inmate = s end end
+    check(inmate and inmate.confidence > 0, "inmate melee uses learned value")
+    M.setCombat(false); M.advance(6)
+    finish("melee", M)
+end
+
+scenarios["own heal on hostile target is not outgoing damage"] = function()
+    local M, ns = setup({ secret = true })
+    M.helpfulSpells[8936] = true
+    M.setTarget("nameplate1")
+    M.startCast("player", 8936, "Regrowth", 2.0, "player")
+    M.advance(0.5)
+    check(#ns.Estimator:Predict("target") == 0, "regrowth not shown on target")
+    M.advance(5)
+    finish("heal", M)
+end
+
+scenarios["a crashing provider never freezes the bar"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    ns.Estimator:Register({ name = "boom", Collect = function() error("kaboom") end })
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "player"
+    M.setCombat(true); M.advance(1)
+    local segs = ns.Estimator:Predict("player")
+    check(#segs >= 1, "other providers still produce segments")
+    local logged = 0
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("kaboom") then logged = logged + 1 end end
+    check(logged == 1, "error logged exactly once, got " .. logged)
+    -- bar composition is logged
+    local barLine = false
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("%[I%] bar") then barLine = true end end
+    check(barLine, "bar composition logged")
+    M.errors = {} -- the provider error is expected; finish() checks the rest
+    for i = #IncomingDamageDB.log, 1, -1 do
+        if IncomingDamageDB.log[i]:find("kaboom") then table.remove(IncomingDamageDB.log, i) end
+    end
+    M.setCombat(false); M.advance(6)
+    finish("crash", M)
+end
+
+scenarios["harmless debuff (Infected Wound) is not a DoT until it deals damage"] = function()
+    local M, ns = setup({ secret = true })
+    M.units.player.auras.harmful[1] = { spellId = 3427, name = "Infected Wound", icon = 1, duration = 300,
+        expirationTime = M.now + 300, sourceUnit = "nameplate1", isFromPlayerOrPlayerPet = false }
+    M.fire("UNIT_AURA", "player")
+    M.advance(0.5)
+    check(#ns.Estimator:Predict("player") == 0, "no segment for debuff without damage evidence")
+    -- meter later sees it deal damage -> it becomes a DoT
+    M.setCombat(true); M.advance(5)
+    M.meterSpells = { { spellID = 3427, totalAmount = 30, amountPerSecond = 6,
+        combatSpellDetails = { unitName = "Dark Caster", classification = "elite", amount = 30 } } }
+    M.setCombat(false); M.advance(6)
+    check(IncomingDamageDB.damaging[3427] == true, "meter marks 3427 as damaging")
+    check(#ns.Estimator:Predict("player") == 1, "now shown as dot")
+    finish("harmless", M)
+end
+
+scenarios["meter read happens once, after totals settle"] = function()
+    local M = setup({ secret = true })
+    M.setCombat(true); M.advance(5); M.setCombat(false)
+    M.advance(1); M.setCombat(true); M.advance(1); M.setCombat(false) -- quick re-pull
+    M.advance(10)
+    check(#IncomingDamageDB.meter == 1, "one meter read, got " .. #IncomingDamageDB.meter)
+    finish("meterOnce", M)
+end
+
+scenarios["tooltip parsing: direct / dot / mixed"] = function()
+    local M, ns = setup()
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.descriptions[5570] = "The enemy target is swarmed by insects, decreasing their chance to hit by 2% and causing 108 Nature damage over 12 sec."
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    local P = ns.Priors.ParseDescription
+    local sf, is, mf = P(2912), P(5570), P(8921)
+    check(sf and sf.direct == 97 and not sf.dot, "starfire direct 97")
+    check(is and not is.direct and is.dot == 108 and is.over == 12, "insect swarm dot 108/12")
+    check(mf and mf.direct == 28 and mf.dot == 52 and mf.over == 12, "moonfire 28 + 52/12")
+    finish("parse", M)
+end
+
+scenarios["own DoTs on target in combat (aura reads blocked) + per-cast learning"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    M.aurasBlocked = true
+    M.setCombat(true)
+    -- instant Moonfire: no START, just SUCCEEDED
+    M.units.player.target = "nameplate1"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)
+    M.advance(0.2)
+    local dot
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" then dot = s end end
+    -- tooltip: 52 over 12s = 4 ticks of 13; segment = all remaining ticks, shrinking per tick
+    check(dot and dot.amount == 52, "moonfire full dot 52, got " .. tostring(dot and dot.amount))
+    M.advance(3.0) -- first tick at +3s has happened
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" then dot = s end end
+    check(dot.amount == 39, "after 1 tick 39 left, got " .. tostring(dot.amount))
+    -- sustained rate = 13 per 3s tick
+    check(math.abs(dot.rate - 13 / 3) < 0.01, "dot rate 4.33/s, got " .. tostring(dot.rate))
+    M.advance(9.5)
+    local still = false
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" then still = true end end
+    check(not still, "dot gone after 12s")
+    -- two Starfires land; meter says 400 total -> 200 per cast
+    for _ = 1, 2 do
+        M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    end
+    M.meterDone = { { spellID = 2912, totalAmount = 400 } }
+    M.setCombat(false); M.advance(6)
+    local e = IncomingDamageDB.samples["my:2912"]
+    check(e and e.ring[1] == 200, "learned starfire 200 per cast, got " .. tostring(e and e.ring[1]))
+    M.aurasBlocked = false
+    finish("owndots", M)
+end
+
+scenarios["casts show from cast start, even long ones"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    M.startCast("player", 2912, "Starfire", 5.0, "nameplate1")
+    M.advance(0.1)
+    check(#ns.Estimator:Predict("target") == 1, "5s cast shown immediately")
+    IncomingDamageDB.profile.showGuesses = true -- no data + secret rank: only shown as a guess when enabled
+    M.startCast("nameplate1", M.secret(), M.secret(), 5.0, "player") -- spell id/name secret in combat
+    M.advance(0.1)
+    local enemy
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "cast" then enemy = s end end
+    check(enemy and enemy.label == "Enemy cast", "secret-named enemy cast shown immediately as 'Enemy cast'")
+    M.advance(6)
+    finish("castStart", M)
+end
+
+scenarios["no aura retries after the client refuses them in combat (lag)"] = function()
+    local M = setup({ secret = true })
+    M.setTarget("nameplate1")
+    M.aurasBlocked = true
+    M.setCombat(true)
+    M.advance(1)
+    M.auraCalls = 0
+    for _ = 1, 50 do M.fire("UNIT_AURA", "player"); M.fire("UNIT_AURA", "target") end
+    M.advance(10)
+    check(M.auraCalls == 0, "no aura calls after refusal, got " .. M.auraCalls)
+    M.aurasBlocked = false
+    M.setCombat(false); M.advance(1)
+    check(M.auraCalls > 0, "scanning resumes after combat")
+    M.advance(5)
+    finish("auraLag", M)
+end
+
+scenarios["whole numbers, short text, quiet log"] = function()
+    local M, ns = setup({ secret = true })
+    local S = ns.Util.Short
+    check(S(87.6) == "88" and S(432) == "432" and S(1234) == "1.2k" and S(1000) == "1k" and S(15400) == "15k",
+        "Short(): " .. S(87.6) .. " " .. S(1234) .. " " .. S(1000) .. " " .. S(15400))
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "player"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)
+    local before = #IncomingDamageDB.log
+    for _ = 1, 40 do
+        M.advance(0.25)
+        for _, u in ipairs({ "player", "target" }) do
+            for _, s in ipairs(ns.Estimator:Predict(u)) do
+                check(s.amount == math.floor(s.amount), "integer amount " .. s.amount)
+            end
+        end
+    end
+    local barLines = 0
+    for i = before + 1, #IncomingDamageDB.log do
+        if IncomingDamageDB.log[i]:find("%[I%] bar") then barLines = barLines + 1 end
+    end
+    check(barLines <= 12, "bar log throttled over 10s, got " .. barLines)
+    M.setCombat(false); M.advance(6)
+    finish("ints", M)
+end
+
+scenarios["post-combat learning is spread over frames, in-combat lookups are cached"] = function()
+    local M, ns = setup({ secret = true })
+    M.setCombat(true); M.advance(10)
+    local spells = {}
+    for i = 1, 30 do
+        spells[i] = { spellID = 6603, totalAmount = 100 + i, amountPerSecond = 50,
+            combatSpellDetails = { unitName = "Mob" .. i, classification = "normal", amount = 100 + i } }
+    end
+    M.meterSpells = spells
+    M.setCombat(false)
+    M.advance(5.0) -- meter read fires at +5s and is queued
+    local f0 = M.frameCount
+    local learnedNow = 0
+    for k in pairs(IncomingDamageDB.samples) do if k:find("^melee:name:Mob") then learnedNow = learnedNow + 1 end end
+    M.advance(1)
+    local learned = 0
+    for k in pairs(IncomingDamageDB.samples) do if k:find("^melee:name:Mob") then learned = learned + 1 end end
+    check(learned == 30, "all 30 learned eventually, got " .. learned)
+    check(learnedNow < 30, "not all learned in a single frame (" .. learnedNow .. ")")
+    check(M.frameCount - f0 > 5, "work spread over frames")
+    -- cached mean: second lookup must not recompute
+    local calls = 0
+    local orig = ns.Samples.ComputeMean
+    ns.Samples.ComputeMean = function(...) calls = calls + 1; return orig(...) end
+    ns.Samples:Mean("melee:name:Mob1", 20); ns.Samples:Mean("melee:name:Mob1", 20); ns.Samples:Mean("melee:name:Mob1", 20)
+    check(calls <= 1, "mean computed at most once, got " .. calls)
+    ns.Samples.ComputeMean = orig
+    finish("async", M)
+end
+
+scenarios["queued meter read is dropped if a new pull starts first"] = function()
+    local M = setup({ secret = true })
+    M.setCombat(true); M.advance(10); M.setCombat(false)
+    M.advance(4.9)                       -- read scheduled for +5s...
+    M.setCombat(true)                    -- ...but we pulled again before it ran
+    M.advance(3); M.setCombat(false); M.advance(0.5)
+    check(#IncomingDamageDB.meter == 0, "stale read dropped, got " .. #IncomingDamageDB.meter)
+    M.advance(6)
+    check(#IncomingDamageDB.meter == 1, "the newer fight is read once")
+    finish("staleRead", M)
+end
+
+scenarios["target nameplate shows the target's segments"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1")
+    M.advance(0.5)
+    local plate = M.plates.nameplate1
+    check(plate ~= nil, "plate looked up")
+    local shown = 0
+    for _, f in ipairs(M.frames) do
+        if f._kind == "StatusBar" and f._shown and f._value == 97 then shown = shown + 1 end
+    end
+    check(shown >= 2, "Starfire segment on target frame AND nameplate, got " .. shown)
+    M.advance(3)
+    finish("plate", M)
+end
+
+scenarios["enemy casts learned per cast; zone key used when names are secret"] = function()
+    local M, ns = setup({ secret = true })
+    M.setCombat(true)
+    for _ = 1, 3 do
+        M.startCast("nameplate1", M.secret(), M.secret(), 2.0, "player"); M.advance(2); M.finishCast("nameplate1")
+    end
+    M.advance(5)
+    M.meterSpells = { { spellID = 20823, totalAmount = 415, amountPerSecond = 17,
+        combatSpellDetails = { unitName = "Bloodsail Mage", classification = "normal", amount = 415 } } }
+    M.setCombat(false); M.advance(7)
+    local z = IncomingDamageDB.samples["cast:zone:Simland"]
+    check(z and z.ring[1] == 138, "zone per-cast 415/3 = 138, got " .. tostring(z and z.ring[1]))
+    -- in combat with secret caster name, the zone key must be used (nil name key must not stop lookup)
+    M.setCombat(true)
+    M.units.nameplate1.name = nil
+    M.startCast("nameplate1", M.secret(), M.secret(), 2.0, "player"); M.advance(0.3)
+    local seg
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "cast" then seg = s end end
+    check(seg and seg.confidence > 0, "enemy cast uses learned zone value")
+    M.advance(3); M.setCombat(false); M.advance(7)
+    finish("enemyCast", M)
+end
+
+scenarios["perf: spikes logged, post-combat report written"] = function()
+    local M, ns = setup({ secret = true })
+    ns:On("ID_SLOW", function() local t = os.clock() + 0.015; while os.clock() < t do end end) -- ~15ms
+    M.setCombat(true)
+    ns:Fire("ID_SLOW")
+    M.advance(6)
+    local spike, report = false, false
+    for _, l in ipairs(IncomingDamageDB.log) do
+        if l:find("spike event:ID_SLOW") then spike = true end
+    end
+    check(spike, "15ms handler reported as spike")
+    M.setCombat(false); M.advance(13)
+    for _, l in ipairs(IncomingDamageDB.log) do
+        if l:find("fight %+ post%-combat") then report = true end
+    end
+    check(report, "post-combat perf report logged")
+    finish("perf", M)
+end
+
+scenarios["semantics: dot = full remaining, auto = next hit, cast = full direct"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    M.units.player.auras.harmful[1] = { spellId = 6547, name = "Rend", icon = 1, duration = 15,
+        expirationTime = M.now + 15, sourceUnit = "nameplate1", isFromPlayerOrPlayerPet = false, points = { 11 } }
+    M.fire("UNIT_AURA", "player")
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "player"
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local by = {}
+    for _, s in ipairs(ns.Estimator:Predict("player")) do by[s.kind] = s end
+    -- aura reads get refused in combat in game; here they still work, which is what this checks
+    check(by["dot:enemy"] and by["dot:enemy"].amount == 55, "rend: 5 remaining ticks x 11 = 55")
+    check(by.melee and by.melee.rate > 0 and math.abs(by.melee.rate - by.melee.amount / 2) < 0.6, "auto = one hit, rate = hit/2s")
+    M.startCast("player", 8921, "Moonfire", 1.5, "nameplate1") -- pretend cast time to see the cast segment
+    M.advance(0.2)
+    local cast
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then cast = s end end
+    check(cast and cast.amount == 28 and cast.rate == 0, "cast = direct part only (28), no rate")
+    M.advance(3); M.setCombat(false); M.advance(6)
+    finish("semantics", M)
+end
+
+scenarios["perf: idle report every minute out of combat"] = function()
+    local M = setup({ secret = true })
+    M.advance(125)
+    local n = 0
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("perf   idle") then n = n + 1 end end
+    check(n == 2, "two idle reports in ~2 minutes, got " .. n)
+    finish("idle", M)
+end
+
+scenarios["finished cast stays during projectile flight (no flicker)"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    local function count()
+        local n = 0
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then n = n + 1 end end
+        return n
+    end
+    -- projectile: still shown until the target's health changes, then gone that frame
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    M.advance(0.3)
+    check(count() == 1, "shown while in flight (no hit yet)")
+    M.fire("UNIT_HEALTH", "target")
+    check(count() == 0, "removed on the hit frame")
+    -- no hit observed: safety cap
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    M.advance(1.2)
+    check(count() == 0, "gone after the cap")
+    -- instant-hit spell: after 3 learned instant hits, no in-flight phase at all
+    for _ = 1, 3 do
+        M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+        M.fire("UNIT_HEALTH", "target")
+    end
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    check(count() == 0, "learned instant spell: removed at cast end")
+    -- non-damaging harmful spell (Faerie Fire) is never shown
+    M.descriptions[770] = "Decrease the armor of the target by 175 for 40 sec."
+    M.startCast("player", 770, "Faerie Fire", 1.5, "nameplate1"); M.advance(0.2)
+    check(count() == 0, "Faerie Fire not predicted as damage")
+    M.advance(3)
+    finish("flight", M)
+end
+
+scenarios["colors: hardcast = class color, DoT = spell icon, separators"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    C_Spell.GetSpellInfo = function(id) return { name = "Spell" .. id, iconID = 1000 + id } end
+    M.setTarget("nameplate1")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921) -- Moonfire dot
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1")
+    M.units.player.cast.icon = nil
+    M.advance(0.3)
+    local cast, dot
+    for _, s in ipairs(ns.Estimator:Predict("target")) do
+        if s.kind == "outgoing" and s.label == "Starfire" then cast = s end
+        if s.kind == "dot:mine" then dot = s end
+    end
+    check(cast and cast.icon == nil and cast.r > 0.7, "Starfire uses warrior class color (no icon)")
+    check(dot and dot.icon == 9921, "Moonfire DoT drawn with its icon, got " .. tostring(dot and dot.icon))
+    local sepShown = false
+    for _, f in ipairs(M.frames) do local sep = rawget(f, "sep"); if f._kind == "StatusBar" and sep and f._shown and sep._shown then sepShown = true end end
+    check(sepShown, "separator visible")
+    IncomingDamageDB.profile.colors.dotIcon = false
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" then dot = s end end
+    check(dot.icon == nil, "dot icon option off -> plain color")
+    M.advance(4)
+    finish("colors", M)
+end
+
+scenarios["caster mob: no melee segment between casts, melee again after it stops casting"] = function()
+    local M, ns = setup({ secret = true })
+    M.units.nameplate1.inCombat = true
+    M.setCombat(true)
+    local function melee()
+        for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "melee" then return true end end
+        return false
+    end
+    for _ = 1, 3 do
+        M.startCast("nameplate1", M.secret(), M.secret(), 3.0, "player"); M.advance(3); M.finishCast("nameplate1")
+        M.advance(1.0)
+        check(not melee(), "no melee guess between fireballs")
+    end
+    M.advance(6) -- out of mana: stops casting, walks in and melees
+    check(melee(), "melee shown once it stopped casting")
+    M.setCombat(false); M.advance(7)
+    finish("caster", M)
+end
+
+scenarios["ranks: exact-rank tooltip, unknown rank hidden, downranking not blended"] = function()
+    local M, ns = setup({ secret = true })
+    M.spellNames[116], M.spellNames[8407] = "Frostbolt", "Frostbolt"
+    M.descriptions[116] = "Launches a bolt of frost at the enemy, causing 18 to 20 Frost damage."   -- rank 1
+    M.descriptions[8407] = "Launches a bolt of frost at the enemy, causing 214 to 230 Frost damage." -- rank 7
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 4000, max = 4000, isPlayer = true, class = "MAGE" })
+    M.setTarget("nameplate1")
+    local function outgoing()
+        local t = {}
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then t[#t + 1] = s.amount end end
+        return t
+    end
+    M.startCast("party1", 8407, "Frostbolt", 2.5, "nameplate1"); M.advance(0.2)
+    check(outgoing()[1] == 222, "ally rank 7 Frostbolt from its own tooltip = 222, got " .. tostring(outgoing()[1]))
+    M.advance(3)
+    M.startCast("party1", 116, "Frostbolt", 1.5, "nameplate1"); M.advance(0.2)
+    check(outgoing()[1] == 19, "ally downranked rank 1 Frostbolt = 19, got " .. tostring(outgoing()[1]))
+    M.advance(3)
+    -- enemy cast, rank unknown (secret), nothing learned: hidden by default
+    M.setCombat(true)
+    M.startCast("nameplate1", M.secret(), M.secret(), 2.0, "player"); M.advance(0.2)
+    local enemy = false
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "cast" then enemy = true end end
+    check(not enemy, "unknown-rank enemy cast with no data is not guessed")
+    M.advance(3)
+    -- we cast rank 7 twice and rank 1 once; meter reports one merged entry under 8407 -> skip
+    M.descriptions[8407] = "Launches a bolt of frost at the enemy, causing 214 to 230 Frost damage."
+    for _, id in ipairs({ 8407, 8407, 116 }) do
+        M.startCast("player", id, "Frostbolt", 2.0, "nameplate1"); M.advance(2); M.finishCast("player")
+    end
+    M.meterDone = { { spellID = 8407, totalAmount = 500 } }
+    M.setCombat(false); M.advance(7)
+    check(IncomingDamageDB.samples["my:8407"] == nil, "merged ranks not learned")
+    -- meter lists ranks separately -> both learned
+    M.setCombat(true)
+    for _, id in ipairs({ 8407, 8407, 116 }) do
+        M.startCast("player", id, "Frostbolt", 2.0, "nameplate1"); M.advance(2); M.finishCast("player")
+    end
+    M.meterDone = { { spellID = 8407, totalAmount = 460 }, { spellID = 116, totalAmount = 20 } }
+    M.setCombat(false); M.advance(7)
+    local r7, r1 = IncomingDamageDB.samples["my:8407"], IncomingDamageDB.samples["my:116"]
+    check(r7 and r7.ring[1] == 230 and r1 and r1.ring[1] == 20, "split ranks learned separately (230 / 20)")
+    finish("ranks", M)
+end
+
+scenarios["outliers: crits / wrong ranks rejected, sustained change accepted"] = function()
+    local M, ns = setup()
+    local S = ns.Samples
+    for _ = 1, 5 do S:Add("my:1", 200, 1) end
+    S:Add("my:1", 520, 1)   -- crit-heavy fight
+    S:Add("my:1", 20, 1)    -- a rank-1 value
+    local e = IncomingDamageDB.samples["my:1"]
+    check(e.n == 5, "both outliers rejected, n=" .. e.n)
+    local mean = S:Mean("my:1", 20)
+    check(mean == 200, "mean unaffected = 200, got " .. tostring(mean))
+    for _ = 1, 3 do S:Add("my:1", 450, 1) end -- new gear: 3 in a row high
+    check(e.n == 6, "third consecutive high value accepted as real change, n=" .. e.n)
+    finish("outliers", M)
+end
+
+scenarios["miss/resist removes the cast and the DoT on that frame"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    local function kinds()
+        local t = {}
+        for _, s in ipairs(ns.Estimator:Predict("target")) do t[s.kind] = true end
+        return t
+    end
+    M.units.player.target = "nameplate1"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921) -- Moonfire
+    M.advance(0.1)
+    check(kinds()["dot:mine"], "dot started")
+    M.fire("UNIT_COMBAT", "target", "RESIST", "", 0)
+    check(not kinds()["dot:mine"], "fully resisted Moonfire: dot removed")
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    check(kinds()["outgoing"], "starfire in flight")
+    M.fire("UNIT_COMBAT", "target", "MISS", "", 0)
+    check(not kinds()["outgoing"], "missed Starfire removed on that frame")
+    local seen = false
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("UNIT_COMBAT seen") then seen = true end end
+    check(seen, "first UNIT_COMBAT payload logged for verification")
+    finish("miss", M)
+end
+
+scenarios["DoT tick re-sync is tight: small, capped, unambiguous"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    M.descriptions[5570] = "Swarms the target, causing 108 Nature damage over 12 sec."
+    M.setTarget("nameplate1")
+    M.units.player.target = "nameplate1"
+    local function find(id) for _, d in ipairs(ns.OwnDots:OnTarget()) do if d.spellID == id then return d end end end
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)   -- applied at +0.1 (latency)
+    local d = find(8921)
+    local a0 = d.applied
+    -- real tick 0.2s late (3.3 vs 3.1): inside window -> moves HALF (0.1)
+    M.advance(3.3); M.fire("UNIT_HEALTH", "target")
+    check(math.abs(d.applied - a0 - 0.1) < 0.001, "half-step shift 0.1, got " .. (d.applied - a0))
+    -- unrelated PvP damage far from a tick: ignored
+    M.advance(1.0); M.fire("UNIT_HEALTH", "target")
+    check(math.abs(d.applied - a0 - 0.1) < 0.001, "far-off damage ignored")
+    -- repeated late ticks can never push past MAX_DRIFT 0.4
+    for _ = 1, 6 do
+        local nextTick = d.applied + math.floor((GetTime() - d.applied) / 3 + 1) * 3
+        M.advance(nextTick - GetTime() + 0.24); M.fire("UNIT_HEALTH", "target")
+    end
+    check(d.applied - a0 <= 0.4 + 1e-6, "drift capped at 0.4, got " .. (d.applied - a0))
+    -- two of our DoTs with ticks in the same window: ambiguous -> no shift
+    M.setTarget(nil); M.setTarget("nameplate1")
+    M.units.player.target = "nameplate1"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5570)
+    local m, i = find(8921), find(5570)
+    local am, ai = m.applied, i.applied
+    M.advance(3.2); M.fire("UNIT_HEALTH", "target")
+    check(m.applied == am and i.applied == ai, "ambiguous tick: nobody shifted")
+    finish("resync", M)
+end
+
+scenarios["early DoT refresh restarts it; a resisted refresh keeps the old one"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
+    M.setTarget("nameplate1")
+    M.units.player.target = "nameplate1"
+    local function dot()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" then return s.amount end end
+    end
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)
+    M.advance(6.2)                                            -- 2 ticks done
+    check(dot() == 26, "2 ticks left before refresh, got " .. tostring(dot()))
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)    -- early refresh
+    M.advance(0.2)
+    check(dot() == 52, "refresh restarts full duration (4 ticks), got " .. tostring(dot()))
+    M.advance(1.0)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)    -- another refresh...
+    M.fire("UNIT_COMBAT", "target", "RESIST", "", 0)           -- ...fully resisted
+    M.advance(0.1)
+    check(dot() == 52, "resisted refresh: previous application still shown, got " .. tostring(dot()))
+    finish("refresh", M)
+end
+
+scenarios["segments use a copy of the Blizzard health bar mask"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "player"
+    M.setCombat(true); M.advance(0.5)
+    local masked, total = 0, 0
+    for _, f in ipairs(M.frames) do
+        local fill = rawget(f, "_fill")
+        if f._kind == "StatusBar" and rawget(f, "mask") and fill then
+            total = total + 1
+            local m = rawget(fill, "_masks")
+            if m and m[1] and m[1]._atlas == "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Mask" then masked = masked + 1 end
+        end
+    end
+    check(total > 0 and masked == total, "every segment masked with the Blizzard atlas (" .. masked .. "/" .. total .. ")")
+    M.setCombat(false); M.advance(7)
+    finish("mask", M)
+end
+
+scenarios["normal user (dev mode off): no log button, no probes, no bar/perf log spam"] = function()
+    local M, ns = setup({ secret = true, user = true })
+    IncomingDamageDB.profile.devMode = false
+    ns.Config:Set({ "devMode" }, false)
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "player"
+    local before = #IncomingDamageDB.log
+    M.setCombat(true); M.advance(5); M.setCombat(false); M.advance(70)
+    local noisy = 0
+    for i = before + 1, #IncomingDamageDB.log do
+        local l = IncomingDamageDB.log[i]
+        if l:find("%] bar") or l:find("%] probe") or l:find("%] perf") then noisy = noisy + 1 end
+    end
+    check(noisy == 0, "no dev log lines for normal users, got " .. noisy)
+    check(not ns.MainButton:IsShown(), "log button hidden")
+    check(ns.Options.devCategory ~= nil, "developer page registered as a sub-page")
+    finish("user", M)
+end
+
+scenarios["first enemy cast at the pull is shown (target/threat unknown yet)"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[9613] = "Sends a shadowy bolt at the enemy, causing 48 to 56 Shadow damage."
+    local mob = M.units.nameplate1
+    mob.noThreat = true                       -- pull: no threat table yet
+    local realUnitIsUnit = UnitIsUnit
+    local secretTarget = true
+    UnitIsUnit = function(a, b)                -- caster's target is secret at first
+        if secretTarget and a == "nameplate1target" then return M.secret() end
+        return realUnitIsUnit(a, b)
+    end
+    local function enemy()
+        for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "cast" then return true end end
+        return false
+    end
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.5, "player")
+    M.advance(0.2)
+    check(enemy(), "solo: first cast shown although target+threat unknown")
+    M.grouped = true
+    check(not enemy(), "in a group: unknown target is not assumed to be me")
+    secretTarget = false                       -- target becomes readable mid-cast
+    check(enemy(), "live re-check picks it up mid-cast")
+    UnitIsUnit = realUnitIsUnit
+    M.advance(3)
+    finish("pull", M)
+end
+
+scenarios["log carries version and build"] = function()
+    local M = setup()
+    local found = false
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("session start: IncomingDamage v") then found = true end end
+    check(found, "session header in log")
+    finish("version", M)
+end
+
+scenarios["overlay never touches protected Blizzard frames"] = function()
+    local M, ns = setup({ blizzardFrame = true, secret = true })
+    M.setCombat(true)
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "player")
+    M.advance(1.5) -- overlay ticks while casting in combat
+    M.finishCast("nameplate1"); M.damage("player", 100)
+    M.setCombat(false); M.advance(6)
+    local mirrored = false
+    for _, l in ipairs(IncomingDamageDB.log) do if l:find("mirroring") then mirrored = true end end
+    check(mirrored, "overlay mirrors the Blizzard bar")
+    finish("taint", M) -- any TAINT entry is in M.errors
+end
+
+local names = {}
+for n in pairs(scenarios) do names[#names + 1] = n end
+table.sort(names)
+for _, n in ipairs(names) do
+    print("* " .. n)
+    local ok, err = pcall(scenarios[n])
+    if not ok then failures = failures + 1; print("  CRASH: " .. tostring(err)) end
+end
+print(string.format("\n%d passed, %d failed", passed, failures))
+os.exit(failures == 0 and 0 or 1)

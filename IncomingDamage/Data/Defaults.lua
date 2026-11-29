@@ -1,0 +1,52 @@
+-- Defaults: profile settings. Shaped for the generalized version (all unit groups),
+-- even though only "player" is implemented in the first release.
+local _, ns = ...
+
+ns.Defaults = {
+    schema = 6,
+    profile = {
+        enabled = true,
+        devMode = false,        -- log button, auto probes, bar/perf log lines (Options > Developer)
+        debug = false,          -- verbose per-event log lines
+        autoProbe = true,       -- run the secret-value probe on combat start / encounter start
+        units = {
+            player = true,
+            target = true,      -- your + allies' casts and DoTs on your target
+            focus = false,
+            party = false,
+            raid = false,
+            nameplates = true,  -- target's predictions also on the target's nameplate
+        },
+        sampleWindow = 20,      -- average of the last N hits
+        minSamples = 3,         -- below this, blend toward the prior
+        priorWeight = 5,        -- shrinkage strength of the prior
+        attributionWindow = 0.4,-- seconds between a cast landing and the HP drop
+        showText = true,
+        textOffsetX = 40,             -- px right of the health bar (clears the player frame border)
+        barInset = 0,                 -- px to shrink the drawn area inside the health bar (fine-tune spill)
+        travelTime = 1.0,             -- s a finished cast stays on the bar (projectile flight)
+        separators = true,            -- thin dark line between segments
+        detectMisses = true,          -- UNIT_COMBAT miss/resist/immune removes the cast + DoT (reload)
+        showGuesses = false,          -- casts with no learned data and no readable rank: level-based guess
+        includeMelee = true,          -- auto-attack segments from mobs on you
+        assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
+        standaloneBar = false,  -- force our own bar even if a player frame is found
+        colors = {
+            npc = { r = 0.85, g = 0.10, b = 0.10, a = 0.75 },
+            dot = { r = 0.55, g = 0.20, b = 0.75, a = 0.75 },
+            melee = { r = 0.95, g = 0.55, b = 0.10, a = 0.70 },
+            myCast = { r = 1.00, g = 0.85, b = 0.20, a = 0.80 },   -- fallback if class color off
+            allyCast = { r = 0.40, g = 0.70, b = 1.00, a = 0.70 },
+            myDot = { r = 1.00, g = 0.60, b = 0.10, a = 0.75 },
+            allyDot = { r = 0.30, g = 0.55, b = 0.95, a = 0.70 },
+            useClassColor = true,   -- player attackers use their class color
+            useDebuffColor = true,  -- enemy DoTs without icon use the debuff type color
+            castIcon = true,        -- casts with unknown class use their spell icon
+            dotIcon = true,         -- DoTs use their spell icon (never look like a hardcast)
+        },
+        button = { point = "CENTER", x = 0, y = -200, shown = true },
+        bar = { point = "CENTER", x = 0, y = -240 },          -- standalone player bar
+        targetBar = { point = "CENTER", x = 0, y = -265 },    -- standalone target bar
+        logWindow = { point = "CENTER", x = 0, y = 0 },
+    },
+}

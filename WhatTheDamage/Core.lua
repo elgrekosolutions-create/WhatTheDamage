@@ -14,7 +14,7 @@ local function onError(err)
     if ns.Log then
         ns.Log:Error("core", err, debugstack and debugstack(2, 3, 0) or "")
     else
-        print("|cffff5555IncomingDamage error:|r", err)
+        print("|cffff5555WhatTheDamage error:|r", err)
     end
 end
 

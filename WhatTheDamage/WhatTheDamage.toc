@@ -1,11 +1,15 @@
 ## Interface: 16001
-## Title: Incoming Damage
+## Title: WhatTheDamage?
 ## Notes: Predicts incoming damage (casts + DoTs) as an overlay on your health bar.
-## Version: 0.13.0
-## SavedVariables: IncomingDamageDB
-## SavedVariablesPerCharacter: IncomingDamageCharDB
+## Version: 0.14.0
+## Author: elgrekosolutions-create
+## Category: Combat
+## X-License: All Rights Reserved
+## X-Curse-Project-ID: 1841157
+## SavedVariables: WhatTheDamageDB
+## SavedVariablesPerCharacter: WhatTheDamageCharDB
 ## IconTexture: 136207
-## AddonCompartmentFunc: IncomingDamage_OnCompartmentClick
+## AddonCompartmentFunc: WhatTheDamage_OnCompartmentClick
 
 Core.lua
 Build.lua
@@ -14,6 +18,7 @@ Util\Log.lua
 Util\Perf.lua
 Data\Defaults.lua
 Data\Priors.lua
+Data\Seed.lua
 Data\Modifiers.lua
 Config.lua
 Track\Units.lua

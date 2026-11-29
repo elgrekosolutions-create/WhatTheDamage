@@ -9,11 +9,11 @@ local SHOW_LINES = 400  -- SetText on a multi-line edit box is expensive; full l
 function LogWindow:Build()
     if self.frame then return self.frame end
     local W = ns.Widgets
-    local f = CreateFrame("Frame", "IncomingDamageLogWindow", UIParent, "BasicFrameTemplateWithInset")
+    local f = CreateFrame("Frame", "WhatTheDamageLogWindow", UIParent, "BasicFrameTemplateWithInset")
     f:SetSize(720, 460)
     f:SetFrameStrata("DIALOG")
     W.Movable(f, ns.db.logWindow)
-    f.TitleText:SetText("Incoming Damage v" .. ns.version .. " (" .. tostring(ns.build) .. ") — Log")
+    f.TitleText:SetText("WhatTheDamage? v" .. ns.version .. " (" .. tostring(ns.build) .. ") — Log")
     tinsert(UISpecialFrames, f:GetName()) -- close with Escape
 
     local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
@@ -45,7 +45,7 @@ function LogWindow:Build()
     btn("Perf", 60, function() ns.Perf:Report("manual", 20); LogWindow:Refresh() end)
     btn("Options", 80, function() ns.Options:Open() end)
 
-    local hint = W.Label(f, "Ctrl+C after Select all. Full log: WTF\\...\\SavedVariables\\IncomingDamage.lua", "GameFontDisableSmall")
+    local hint = W.Label(f, "Ctrl+C after Select all. Full log: WTF\\...\\SavedVariables\\WhatTheDamage.lua", "GameFontDisableSmall")
     hint:SetPoint("BOTTOMRIGHT", -14, 16)
     hint:SetWidth(120); hint:SetJustifyH("RIGHT")
     hint:Hide() -- too long for one line; kept in tooltip of the title instead
@@ -61,7 +61,7 @@ function LogWindow:Refresh()
     local lines = ns.Log:Lines()
     local first = math.max(1, #lines - SHOW_LINES + 1)
     -- header so a pasted log always says which build produced it
-    local header = string.format("## IncomingDamage v%s build %s | copied %s | lines %d-%d of %d\n",
+    local header = string.format("## WhatTheDamage v%s build %s | copied %s | lines %d-%d of %d\n",
         ns.version, tostring(ns.build), date("%Y-%m-%d %H:%M:%S"), first, #lines, #lines)
     f.edit:SetText(header .. table.concat(lines, "\n", first, #lines))
     C_Timer.After(0, function() f.scroll:SetVerticalScroll(f.scroll:GetVerticalScrollRange()) end)

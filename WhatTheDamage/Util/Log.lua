@@ -1,4 +1,4 @@
--- Log: ring buffer persisted to SavedVariables (IncomingDamageDB.log) so it can be read
+-- Log: ring buffer persisted to SavedVariables (WhatTheDamageDB.log) so it can be read
 -- from the WTF folder after /reload, and shown/copied in the in-game log window.
 local _, ns = ...
 

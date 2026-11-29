@@ -3,7 +3,7 @@ local _, ns = ...
 
 ns:On("PLAYER_LOGIN", function()
     ns:Fire("ID_LOGIN")
-    ns.Log:Info("core", "ready — /idmg for commands")
+    ns.Log:Info("core", "ready — /wtd for commands")
 end)
 
 local commands = {
@@ -16,17 +16,18 @@ local commands = {
     perf = function() ns.Perf:Report("manual", 20) end,
     debug = function()
         ns.Config:Set({ "debug" }, not ns.db.debug)
-        print("IncomingDamage debug:", ns.db.debug)
+        print("WhatTheDamage debug:", ns.db.debug)
     end,
 }
 
-SLASH_INCOMINGDAMAGE1 = "/idmg"
-SlashCmdList.INCOMINGDAMAGE = function(msg)
+SLASH_WHATTHEDAMAGE1 = "/wtd"
+SLASH_WHATTHEDAMAGE2 = "/idmg" -- old name, kept for muscle memory
+SlashCmdList.WHATTHEDAMAGE = function(msg)
     local cmd = (msg or ""):lower():match("^(%S+)") or "log"
     local fn = commands[cmd]
     if fn then
         fn()
     else
-        print("|cffff6060/idmg|r log | options | probe | samples | meter | perf | reset | debug")
+        print("|cffff6060/wtd|r log | options | probe | samples | meter | perf | reset | debug")
     end
 end

@@ -46,9 +46,9 @@ directory. CurseForge/Wago pick it automatically.
   Enum.DamageMeterType.DamageTaken, guid) -> combatSpells[] {spellID,totalAmount,creatureName,isAvoidable,...}).
   This confirms there is no CLEU and that the damage meter is the sanctioned data source.
 
-## IncomingDamage addon
-- Source: `IncomingDamage/`. Deploy with `deploy.bat` (copies with robocopy /MIR) or `deploy.bat link` (junction). Then `/reload`.
-- Logs, probes and samples are saved in `E:\World of Warcraft\_forever_\WTF\Account\*\SavedVariables\IncomingDamage.lua`
+## WhatTheDamage addon
+- Source: `WhatTheDamage/`. Deploy with `deploy.bat` (copies with robocopy /MIR) or `deploy.bat link` (junction). Then `/reload`.
+- Logs, probes and samples are saved in `E:\World of Warcraft\_forever_\WTF\Account\*\SavedVariables\WhatTheDamage.lua`
   (written on /reload or logout). Read that file directly; the user doesn't need to paste it.
 - Learning model: during combat, predict from the DB only. Learn from HP deltas when health is readable, and
   from the post-combat C_DamageMeter damage-taken breakdown.
@@ -60,10 +60,16 @@ directory. CurseForge/Wago pick it automatically.
   computes their width. Modules talk through `ns:On/ns:Fire`
   "ID_*" events. Only Util/Secret.lua touches raw secret values.
 
+## Name
+- Released as **WhatTheDamage?** (folder/toc `WhatTheDamage`, slash `/wtd`, `/idmg` kept as an alias).
+  It was called IncomingDamage until 2026-11-29. Old SavedVariables (`IncomingDamage.lua`) were migrated to
+  `WhatTheDamage.lua` with the variables renamed; the old files are left in WTF as a fallback. Old backups
+  in `data/backups/` and old logs still use the old name.
+
 ## Learned data (never lose it)
-- Learned data is in SavedVariables (`IncomingDamageDB.samples`, `.damaging`, `.travel`). WoW writes it only on
+- Learned data is in SavedVariables (`WhatTheDamageDB.samples`, `.damaging`, `.travel`). WoW writes it only on
   /reload, logout or a clean exit. A crash loses the session since the last write.
-- `deploy.bat` backs it up to `data/backups/IncomingDamage-<stamp>.lua` and `data/IncomingDamage-latest.lua`
+- `deploy.bat` backs it up to `data/backups/WhatTheDamage-<stamp>.lua` and `data/WhatTheDamage-latest.lua`
   before every deploy.
 - Only schema migrations in Config.lua may delete samples, and only provably bad data (v3/v4 dropped melee
   samples learned with broken formulas). Mention any such migration to the user.
@@ -75,7 +81,7 @@ directory. CurseForge/Wago pick it automatically.
   `bar` composition lines and `perf` lines. Put new diagnostics behind it, and new user-facing settings on General.
 
 ## Logs from the user
-- The user pastes in-game logs into `logs/*.txt`. Each paste starts with `## IncomingDamage vX build Y` and each
+- The user pastes in-game logs into `logs/*.txt`. Each paste starts with `## WhatTheDamage vX build Y` and each
   session starts with `==== session start: ... ====`.
 - `logs/CURRENT_BUILD.txt` (written by deploy.bat) holds the latest deployed build. Ignore lines from older
   builds when diagnosing, and say so if a log only contains old builds.
@@ -83,7 +89,7 @@ directory. CurseForge/Wago pick it automatically.
 ## Performance
 - `Util/Perf.lua` times every `ns:Fire` dispatch (`event:<name>`), every `ns.Util.Ticker` (`tick:<name>`), every
   queued job (`job`) and the log window refresh (`ui:logwindow`). Calls over 8ms are logged as `[W] perf spike`,
-  and a `perf ---- fight + post-combat` summary is logged 12s after each fight. `/idmg perf` reports on demand.
+  and a `perf ---- fight + post-combat` summary is logged 12s after each fight. `/wtd perf` reports on demand.
 - Rules: use `ns.Util.Ticker` (not raw C_Timer.NewTicker), do post-combat work via `ns.Util.Queue`, and don't
   build strings or tables per event or tick in hot paths.
 
@@ -95,8 +101,29 @@ directory. CurseForge/Wago pick it automatically.
   values that error on compare/math/concat. `tools/sim/run.lua` holds the scenarios. Add one for each new behavior.
 - The mock only knows what we taught it. Real API behavior still has to be confirmed in game via the probe/log.
 
+## Releases (CurseForge / Wago)
+- Before each release, regenerate the shipped starter data from the newest SavedVariables:
+  `toolsin\lua5.1.exe tools\seeduild-seed.lua "<WTF>\Account\<acct>\SavedVariables\WhatTheDamage.lua" [more files...]`
+  This writes `WhatTheDamage/Data/Seed.lua` (generated, don't hand-edit). It merges any number of SV files (other
+  players' files too; the copy with the most samples wins), skips `my:` keys (own spells, gear-dependent), and keeps
+  the newest 10 values per key. On load, `applySeed` in Config.lua adds only keys the user hasn't learned
+  (marked `seeded = true`), and runs again only when `Seed.version` is newer than `db.seedVersion`.
+- Steps: bump `## Version:` in the .toc (semver), add a `## <version>` section at the top of `CHANGELOG.md`,
+  run `release.bat`. It refuses to run if `releases/<version>/` already exists or the changelog section
+  is missing. It runs `test.bat`, then writes `releases/<version>/` containing `WhatTheDamage-<version>.zip`
+  (top-level folder `WhatTheDamage/`), that version's `CHANGELOG.md`, and `manifest.txt` (build, commit, files).
+- `releases/` is committed. Never edit or overwrite a released folder; ship a new version instead.
+  After a release: commit, then `git tag v<version>`.
+- Upload the zip manually on authors.curseforge.com with game version **WoW Forever**, and paste the
+  changelog. CurseForge project ID 1841157 (in the .toc as `X-Curse-Project-ID`); add `## X-Wago-ID:` if published on Wago.
+  Moving to the BigWigs packager + GitHub Action later is optional.
+- Fresh installs start at `SCHEMA` in Config.lua, so migrations only run for existing installs. Bump `SCHEMA`
+  with every new migration. (Without this, v6 turned devMode on for every new user.)
+- Only files inside `WhatTheDamage/` ship. Keep dev data (logs, samples, tools) outside it.
+  Public users get `devMode = false`.
+
 ## Project conventions
 - Design docs are in `design/`. Read `design/00-feasibility.md` before you write combat code.
-- SavedVariables: `IncomingDamageDB` (account-wide) and `IncomingDamageCharDB`.
+- SavedVariables: `WhatTheDamageDB` (account-wide) and `WhatTheDamageCharDB`.
 - Gate every combat-data read with `issecretvalue` and degrade gracefully.
 - Keep math modules free of WoW globals so they can be unit-tested offline with busted.

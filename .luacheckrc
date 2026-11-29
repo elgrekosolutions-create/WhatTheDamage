@@ -4,10 +4,10 @@ codes = true
 exclude_files = { "tools/bin/**", "**/Libs/**" }
 ignore = { "212/self", "211/ADDON", "212/_.*", "211/_", "213" }
 
-files["IncomingDamage/**"] = {
+files["WhatTheDamage/**"] = {
     globals = {
-        "IncomingDamageDB", "IncomingDamageCharDB", "SlashCmdList", "SLASH_INCOMINGDAMAGE1",
-        "IncomingDamage_OnCompartmentClick",
+        "WhatTheDamageDB", "WhatTheDamageCharDB", "SlashCmdList", "SLASH_WHATTHEDAMAGE1", "SLASH_WHATTHEDAMAGE2",
+        "WhatTheDamage_OnCompartmentClick",
     },
     read_globals = {
         "CreateFrame", "UIParent", "GameTooltip", "GameTooltip_Hide", "ColorPickerFrame", "UISpecialFrames",
@@ -23,3 +23,6 @@ files["IncomingDamage/**"] = {
 }
 
 files["tools/sim/**"] = { allow_defined_top = true, globals = { "_G" }, ignore = { "111", "112", "113", "121", "122", "131", "142", "143" } }
+
+-- generated data file
+files["WhatTheDamage/Data/Seed.lua"] = { max_line_length = false }

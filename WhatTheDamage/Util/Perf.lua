@@ -1,7 +1,7 @@
 -- Perf: lightweight profiler. Every event dispatch (ns:Fire), ticker (ns.Util.Ticker), background
 -- job (ns.Util.Queue) and UI refresh is timed with debugprofilestop() (ms, high resolution).
 --   * spikes: any single call over SPIKE_MS is remembered and logged (batched, every few seconds)
---   * summary: after each fight (and on /idmg perf) the top consumers are logged
+--   * summary: after each fight (and on /wtd perf) the top consumers are logged
 -- Recording never logs directly (Log itself fires events), so there is no recursion.
 local _, ns = ...
 

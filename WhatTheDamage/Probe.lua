@@ -1,5 +1,5 @@
 -- Probe: records which APIs return secret values in the current context.
--- Results go to the log and to IncomingDamageDB.probes so Claude can read them from SavedVariables.
+-- Results go to the log and to WhatTheDamageDB.probes so Claude can read them from SavedVariables.
 local _, ns = ...
 
 local Probe = {}

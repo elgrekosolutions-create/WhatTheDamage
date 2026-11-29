@@ -32,7 +32,7 @@ local function copy(a)
 end
 
 -- In instance combat Forever refuses aura reads from addons:
--- "Auras cannot be accessed when secret while tainted by 'IncomingDamage'". Then we know nothing,
+-- "Auras cannot be accessed when secret while tainted by 'WhatTheDamage'". Then we know nothing,
 -- and must show nothing (never keep the previous list).
 local blockedLogged = {}
 

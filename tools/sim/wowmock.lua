@@ -339,7 +339,7 @@ C_NamePlate = {
 C_UnitAuras = {
     GetAuraDataByIndex = function(u, i, filter)
         M.auraCalls = (M.auraCalls or 0) + 1
-        if M.aurasBlocked then error("GetAuraDataByIndex(): Auras cannot be accessed when secret while tainted by 'IncomingDamage'") end
+        if M.aurasBlocked then error("GetAuraDataByIndex(): Auras cannot be accessed when secret while tainted by 'WhatTheDamage'") end
         local x = U(u)
         if not x or not x.auras then return nil end
         local list = filter:find("HARMFUL") and x.auras.harmful or x.auras.helpful

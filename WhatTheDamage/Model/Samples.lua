@@ -1,4 +1,4 @@
--- Samples: learned damage store (IncomingDamageDB.samples), keyed by source+ability.
+-- Samples: learned damage store (WhatTheDamageDB.samples), keyed by source+ability.
 -- Keys:  "my:<spellID>" (our own outgoing)  "npc:<npcID>:<spellID>"  "cls:<CLASS>:<spellID>"  "spell:<spellID>"  "dot:<spellID>"
 --        "melee:npc:<npcID>"  — generalized so ally-targeted data can share the same store later.
 local _, ns = ...

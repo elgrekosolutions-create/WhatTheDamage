@@ -8,12 +8,12 @@ set "BIN=%~dp0tools\bin"
 set FAIL=0
 
 echo == syntax ==
-for /r IncomingDamage %%f in (*.lua) do (
+for /r WhatTheDamage %%f in (*.lua) do (
     "%BIN%\luac5.1.exe" -p "%%f" || set FAIL=1
 )
 
 echo == luacheck ==
-"%BIN%\luacheck.exe" IncomingDamage -q || set FAIL=1
+"%BIN%\luacheck.exe" WhatTheDamage -q || set FAIL=1
 
 echo == simulation ==
 "%BIN%\lua5.1.exe" tools\sim\run.lua || set FAIL=1

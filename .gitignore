@@ -39,3 +39,6 @@ luac.out
 *.x86_64
 *.hex
 
+
+# Release zips are tracked (see releases/README.md)
+!releases/**/*.zip

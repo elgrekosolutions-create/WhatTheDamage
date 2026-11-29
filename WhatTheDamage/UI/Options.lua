@@ -1,4 +1,4 @@
--- Options: Game Menu > Options > AddOns > Incoming Damage
+-- Options: Game Menu > Options > AddOns > WhatTheDamage?
 --   General    — what a normal user needs: where to show, how it looks
 --   Developer  — tuning, diagnostics, experimental switches (only meaningful with Developer mode)
 local _, ns = ...
@@ -43,7 +43,7 @@ end
 
 local function buildGeneral()
     local W = ns.Widgets
-    local p = newPage("Incoming Damage", "Incoming Damage " .. ns.version,
+    local p = newPage("WhatTheDamage?", "WhatTheDamage? " .. ns.version,
         "Shows predicted damage on health bars: enemy casts, DoTs and auto-attacks on you, and your own damage on your target.")
     local panel = p.panel
 
@@ -89,7 +89,7 @@ end
 local function buildDeveloper()
     local W = ns.Widgets
     local p = newPage("Developer", "Developer",
-        "Diagnostics and model tuning. Leave these alone unless you're working on the addon. /idmg log opens the log.")
+        "Diagnostics and model tuning. Leave these alone unless you're working on the addon. /wtd log opens the log.")
     local panel = p.panel
 
     p.header("Diagnostics")

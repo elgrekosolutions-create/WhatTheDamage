@@ -4,6 +4,10 @@ local ADDON, ns = ...
 local Config = {}
 ns.Config = Config
 
+-- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
+-- (otherwise e.g. v6 would turn devMode on for every new user).
+local SCHEMA = 7
+
 local function migrate(db)
     db.schema = db.schema or 1
     if db.schema < 2 then
@@ -46,11 +50,35 @@ local function migrate(db)
     end
 end
 
+--- Shipped starter data (Data/Seed.lua): fills in keys this user hasn't learned yet. Never overwrites
+--- learned entries. Re-runs only when a newer seed ships (seedVersion).
+local function applySeed(db)
+    local seed = ns.Seed
+    if not seed or (db.seedVersion or 0) >= seed.version then return end
+    local added = 0
+    for k, s in pairs(seed.samples or {}) do
+        if not db.samples[k] then
+            local ring = {}
+            for i, v in ipairs(s.ring) do ring[i] = v end
+            db.samples[k] = { n = #ring, idx = #ring, ring = ring, landed = 0, noDamage = 0, seeded = true,
+                name = s.name, src = s.src, kind = s.kind, icon = s.icon, level = s.level }
+            added = added + 1
+        end
+    end
+    for id in pairs(seed.damaging or {}) do db.damaging[id] = db.damaging[id] or true end
+    for id, t in pairs(seed.travel or {}) do
+        if not db.travel[id] then db.travel[id] = { n = t.n, avg = t.avg } end
+    end
+    db.seedVersion = seed.version
+    db.seedAdded = added
+end
+
 ns:On("ADDON_LOADED", function(name)
     if name ~= ADDON then return end
-    IncomingDamageDB = IncomingDamageDB or {}
-    IncomingDamageCharDB = IncomingDamageCharDB or {}
-    local db = IncomingDamageDB
+    local fresh = WhatTheDamageDB == nil
+    WhatTheDamageDB = WhatTheDamageDB or {}
+    WhatTheDamageCharDB = WhatTheDamageCharDB or {}
+    local db = WhatTheDamageDB
 
     db.profile = db.profile or {}
     ns.Util.Merge(db.profile, ns.Defaults.profile)
@@ -60,12 +88,14 @@ ns:On("ADDON_LOADED", function(name)
     db.damaging = db.damaging or {} -- [spellID] = true: seen dealing damage (meter), i.e. a real DoT
     db.travel = db.travel or {}     -- [spellID] = { n, avg }: cast end -> hit delay (own spells)
     db.log = db.log or {}
+    if fresh then db.schema = SCHEMA end
     migrate(db)
+    applySeed(db)
 
     ns.db = db.profile
     ns.store = db
     ns.Log:Attach(db.log)
-    ns.Log:Info("core", "==== session start: IncomingDamage v" .. ns.version .. " build " .. tostring(ns.build) .. " ====")
+    ns.Log:Info("core", "==== session start: WhatTheDamage v" .. ns.version .. " build " .. tostring(ns.build) .. " ====")
     ns.Log:Info("core", "loaded", ns.version, "secretAPI=" .. tostring(ns.Secret.supported),
         "build=" .. ns.Secret.DescribeReturns(GetBuildInfo))
     ns:Fire("ID_READY")

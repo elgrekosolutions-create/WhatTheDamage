@@ -46,3 +46,8 @@ luac.out
 # Personal dev data (logs, SavedVariables backups)
 logs/
 data/
+
+# Forever reference data built from sources without a stated license (local lookup only, see reference/forever/README.md)
+reference/forever/raw/sshillyer-*
+reference/forever/classes/
+reference/forever/spells.tsv

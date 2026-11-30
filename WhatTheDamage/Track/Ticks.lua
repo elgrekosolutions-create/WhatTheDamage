@@ -63,7 +63,7 @@ end
 --- Learned per-tick value of our `spellID`: mean, n (nil when none).
 function Ticks:PerTick(spellID)
     local key = "tick:" .. spellID
-    local e = ns.store.samples[key]
+    local e = ns.Samples:Get(key)
     if not e or e.n == 0 then return nil, 0 end
     return ns.Samples:Mean(key, ns.db.sampleWindow)
 end

@@ -42,6 +42,7 @@ ns.Defaults = {
         pvpArmor = false,             -- my physical hits on enemy players scaled by armor group, learned per group
         armorModel = true,            -- rescale melee by armor (Classic formula, unconfirmed for Forever)
         showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
+        exceptions = {},              -- [exception id] = "on" | "off" (default auto: detected per character, Model/Exceptions.lua)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
         standaloneBar = false,  -- force our own bar even if a player frame is found
         colors = {

@@ -13,6 +13,37 @@ Samples.RING = RING
 -- table hit instead of copy+sort. Invalidated per key on Add/AddNoDamage, fully on Reset/window change.
 local meanCache = {}   -- [key] = { mean, n, window }
 
+-- Own values are kept per spec: "my:133" is stored as "my:133@<spec token>" (Track/Spec.lua). Reads use the
+-- spec's entry once it has data, else the plain key (learned before specs were tracked, or in no known spec).
+local function isOwn(key)
+    return key:find("^my") ~= nil or key:find("^tick:") ~= nil
+end
+Samples.IsOwn = isOwn
+
+--- The key to write `key` to now (own keys: this spec's).
+function Samples:WriteKey(key)
+    if key and not key:find("@", 1, true) and isOwn(key) then
+        local t = ns.Spec and ns.Spec:Token()
+        if t then return key .. "@" .. t end
+    end
+    return key
+end
+
+--- The key to read `key` from now: this spec's entry when it has data, else the plain one.
+function Samples:ReadKey(key)
+    local w = self:WriteKey(key)
+    if w ~= key then
+        local e = ns.store.samples[w]
+        if e and e.n > 0 then return w end
+    end
+    return key
+end
+
+--- Entry for `key` as reads see it (spec-aware for own keys).
+function Samples:Get(key)
+    return key and ns.store.samples[self:ReadKey(key)]
+end
+
 function Samples:Key(kind, spellID, src, friendly)
     if kind == "dot" then return spellID and ("dot:" .. spellID) end
     if kind == "melee" then return self:MeleeKey(src) end
@@ -44,7 +75,7 @@ end
 function Samples:FirstWithData(keys)
     for i = 1, table.maxn(keys) do
         local key = keys[i]
-        local e = key and ns.store.samples[key]
+        local e = self:Get(key)
         if e and e.n > 0 then return key, e end
     end
 end
@@ -55,7 +86,7 @@ function Samples:ExpectedFirst(keys, prior)
     -- and ipairs would stop there and never reach the zone key behind it
     for i = 1, table.maxn(keys) do
         local key = keys[i]
-        local e = key and ns.store.samples[key]
+        local e = self:Get(key)
         if e and e.n > 0 then return self:Expected(key, prior) end
     end
     return prior, 0
@@ -64,6 +95,7 @@ end
 --- Record one observed hit. amount = HP lost, factor = Mitigation factor at the time.
 function Samples:Add(key, amount, factor, meta)
     if not key or not amount or amount <= 0 then return end
+    key = self:WriteKey(key)
     local store = ns.store.samples
     local e = store[key]
     if not e then
@@ -75,6 +107,7 @@ function Samples:Add(key, amount, factor, meta)
         local who = ns.Util.FullName("player")
         local _, cls = UnitClass("player")
         e.char, e.charClass = who or e.char, ns.Secret.Str(cls) or e.charClass
+        if ns.Spec and ns.Spec:Name() then e.spec, e.role = ns.Spec:Name(), ns.Spec:Role() end
     end
     if meta then
         e.name = meta.name or e.name
@@ -151,11 +184,13 @@ end
 
 --- Cast landed but no HP loss followed (miss/absorb/immune) — feeds P(lands).
 function Samples:AddNoDamage(key)
+    key = key and self:WriteKey(key)
     local e = key and ns.store.samples[key]
     if e then e.noDamage = (e.noDamage or 0) + 1; meanCache[key] = nil end
 end
 
 function Samples:AddLanded(key)
+    key = key and self:WriteKey(key)
     local e = key and ns.store.samples[key]
     if e then e.landed = (e.landed or 0) + 1 end
 end
@@ -163,6 +198,7 @@ end
 --- Trimmed mean of the most recent `window` samples. Returns mean, count.
 
 function Samples:Mean(key, window)
+    key = key and self:ReadKey(key)
     local e = key and ns.store.samples[key]
     if not e or e.n == 0 then return nil, 0 end
     local c = meanCache[key]
@@ -233,7 +269,7 @@ function Samples:Expected(key, prior)
 end
 
 function Samples:HitChance(key)
-    local e = key and ns.store.samples[key]
+    local e = self:Get(key)
     if not e or (e.n + (e.noDamage or 0)) < 3 then return 1 end
     return e.n / (e.n + e.noDamage)
 end

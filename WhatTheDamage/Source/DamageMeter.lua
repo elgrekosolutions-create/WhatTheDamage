@@ -190,7 +190,7 @@ local function learnHeal(sp)
     if casts <= 0 then return end
     local info = C_Spell.GetSpellInfo(id)
     ns.Samples:Add("myheal:" .. id, amount / casts, 1, { name = info and info.name, kind = "myheal" })
-    ns.Log:Info("learn", "myheal:" .. id, info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
+    ns.Log:Info("learn", ns.Samples:WriteKey("myheal:" .. id), info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
         "total=" .. amount, "casts=" .. casts)
 end
 
@@ -208,7 +208,8 @@ local function learnDone(sp)
         local pinfo = C_Spell.GetSpellInfo(parent)
         local full = amount / ch.casts
         ns.Samples:Add("mychanfull:" .. parent, full, 1, { name = pinfo and pinfo.name, kind = "mycast" })
-        ns.Log:Info("learn", "mychanfull:" .. parent, pinfo and pinfo.name or "?", string.format("perCast=%d", full + 0.5),
+        ns.Log:Info("learn", ns.Samples:WriteKey("mychanfull:" .. parent), pinfo and pinfo.name or "?",
+            string.format("perCast=%d", full + 0.5),
             "total=" .. amount, string.format("casts=%.2f channeled=%.1fs hits=%d", ch.casts, ch.secs, ch.ticks))
         return
     end
@@ -233,7 +234,7 @@ local function learnDone(sp)
     -- as a ratio to our usual per cast, and keep it out of "my:" (that stays the mob baseline)
     local vs = ns.db.pvpArmor and ns.Priors:SchoolOf(id) == "Physical" and ns.Casts:OwnVictims(id)
     if vs and vs ~= "npc" then
-        local base = ns.store.samples["my:" .. id]
+        local base = ns.Samples:Get("my:" .. id)
         local mean, n = ns.Samples:Mean("my:" .. id, ns.db.sampleWindow)
         if base and mean and n >= 3 then
             ns.Samples:Add("armor:grp:" .. vs, 100 * perCast / mean, 1, -- percent: samples are whole numbers
@@ -264,7 +265,7 @@ local function learnDone(sp)
     if tip and tip > 0 then
         ns.Samples:Add("myratio:" .. id, 100 * perCast / tip, 1, { name = info and info.name, kind = "myratio" })
     end
-    ns.Log:Info("learn", "my:" .. id, info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
+    ns.Log:Info("learn", ns.Samples:WriteKey("my:" .. id), info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
         "total=" .. amount, "casts=" .. casts)
 end
 

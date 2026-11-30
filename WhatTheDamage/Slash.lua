@@ -15,6 +15,16 @@ local commands = {
     meter = function() ns.DamageMeter.Read() end,
     reset = function() ns.Samples:Reset() end,
     perf = function() ns.Perf:Report("manual", 20) end,
+    exceptions = function()
+        ns.Spec:Detect()
+        ns.Exceptions:Refresh("manual")
+        print("|cffff6060WhatTheDamage|r spec: " .. tostring(ns.Spec:Name()) .. " (" .. tostring(ns.Spec:Token()) ..
+            ", " .. tostring(ns.Spec:Role()) .. ")")
+        for _, e in ipairs(ns.Exceptions:List()) do
+            print("  " .. tostring(e.name) .. " [" .. tostring(e.class or "any") .. "]: " ..
+                (e.rank and ("active, rank " .. e.rank) or "inactive"))
+        end
+    end,
     share = function(rest)
         local kind, target = (rest or ""):match("^(%S*)%s*(.-)$")
         if kind == "" then
@@ -38,6 +48,6 @@ SlashCmdList.WHATTHEDAMAGE = function(msg)
     if fn then
         fn(rest)
     else
-        print("|cffff6060/wtd|r data | log | options | share | probe | samples | meter | perf | reset | debug")
+        print("|cffff6060/wtd|r data | log | options | share | probe | samples | meter | perf | exceptions | reset | debug")
     end
 end

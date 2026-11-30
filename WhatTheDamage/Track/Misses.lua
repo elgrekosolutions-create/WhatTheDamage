@@ -27,6 +27,11 @@ local function onCombat(unit, action, flagText, amount)
         loggedFirst = true
         ns.Log:Info("misses", "UNIT_COMBAT seen:", unit, "action=", action, "flag=", flagText, "amount=", amount)
     end
+    if unit == "target" and ns.db.devMode then
+        -- crit check (Ignite): is flagText ("CRITICAL", "CRUSHING", "GLANCING") readable in combat?
+        ns.Log:Info("crit", "UNIT_COMBAT target", "action=" .. S.Describe(action), "flag=" .. S.Describe(flagText),
+            "amount=" .. S.Describe(amount), "combat=" .. tostring(InCombatLockdown()))
+    end
     action = S.Str(action)
     if unit == "player" and InCombatLockdown() then
         local f = Misses.fight

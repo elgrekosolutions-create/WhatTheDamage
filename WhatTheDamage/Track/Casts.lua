@@ -80,7 +80,7 @@ local function begin(unit, channel, castGUID)
     if unit == "player" and ns.db.devMode then
         -- why does/doesn't our cast show on the target? (log19: Immolate/Corruption/Wrath never did)
         local P = ns.Priors
-        local learned = rec.spellID and ns.store.samples[(channel and "mychanfull:" or "my:") .. rec.spellID]
+        local learned = rec.spellID and ns.Samples:Get((channel and "mychanfull:" or "my:") .. rec.spellID)
         local harmful = rec.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID))
         ns.Log:Info("cast", "own start", rec.name, rec.spellID, channel and "channel" or "cast",
             "dur=" .. (rec.endT and string.format("%.1f", rec.endT - rec.startT) or "?"),

@@ -204,3 +204,19 @@ directory. CurseForge/Wago pick it automatically.
 - SavedVariables: `WhatTheDamageDB` (account-wide) and `WhatTheDamageCharDB`.
 - Gate every combat-data read with `issecretvalue` and degrade gracefully.
 - Keep math modules free of WoW globals so they can be unit-tested offline with busted.
+
+## Spec + exceptions
+- `Track/Spec.lua` detects the spec: spec API -> talent tree with most points -> signature spells (`Spec.SIGNATURE`,
+  Classic deep talents, known via IsPlayerSpell or seen cast). Which path works on Forever is UNCONFIRMED (log `spec:`).
+- Own learned keys (`my*`, `tick:`) are written as `<key>@<spec token>` (`Samples:WriteKey`); reads use the spec's
+  entry once it has data, else the plain key (pre-spec data). Use `Samples:Get(key)`, not `store.samples[key]`, for own keys.
+- `Model/Exceptions.lua`: talent/proc effects (one file each in `Model/Exceptions/`, `Exceptions:Define`). Detectors:
+  `ranks`/`spells` known or seen cast, or custom `detect`. Re-run on talent/spec events and the first cast of any spell.
+  `ns.db.exceptions[id] = "on"|"off"` overrides. `/wtd exceptions` lists them. Bloom and Ignite values are UNCONFIRMED.
+- Class/talent/spell reference: `reference/forever/` (classes/*.md, spells.tsv; README lists sources and licenses). The sshillyer dumps and the generated files are
+  gitignored (no license): on a fresh clone re-download them (URLs in the README) and run the build script. Exception
+  predictions run only in devMode until finished (design/todo.md).
+  Forever talents use ONE spell ID for all ranks; read the rank from the talent node (Exceptions.NodeRank).
+- Talents/spec may be secret in combat: detection runs out of combat and is saved in `WhatTheDamageCharDB.spec` /
+  `.exceptions`; in combat the saved answer is used, else an estimate (def.tree == spec and level >= def.level).
+  Everything re-detects on PLAYER_REGEN_ENABLED.

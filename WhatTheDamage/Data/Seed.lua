@@ -2,7 +2,7 @@
 -- Starter data for new users: added to WhatTheDamageDB only for keys the user has not learned yet.
 local _, ns = ...
 ns.Seed = {
-    version = 1796041872,
+    version = 1796043162,
     samples = {
         ["cast:name:Bloodsail Mage"] = { ring = { 274, 340, 151, 325, 212, 230, 202, 189, 230, 138 }, name = "Enemy cast", src = "Bloodsail Mage", kind = "enemycast", school = "mixed" },
         ["cast:name:Syndicate Wizard"] = { ring = { 135, 132 }, name = "Enemy cast", src = "Syndicate Wizard", kind = "enemycast" },
@@ -15,7 +15,7 @@ ns.Seed = {
         ["melee:name:Arcanic Enigma"] = { ring = { 17 }, name = "Melee", src = "Arcanic Enigma", kind = "melee", classification = "elite", zone = "City of Dalaran", plevel = 32, armor = 657, form = 0 },
         ["melee:name:Argus Shadow Mage"] = { ring = { 3 }, name = "Melee", src = "Argus Shadow Mage", kind = "melee", classification = "normal", zone = "Alterac Mountains", level = 36, plevel = 32, armor = 654, form = 0 },
         ["melee:name:Bloodsail Mage"] = { ring = { 3, 3, 2 }, name = "Melee", src = "Bloodsail Mage", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 41, plevel = 38, armor = 921, form = 0 },
-        ["melee:name:Bloodsail Raider"] = { ring = { 2, 28, 3, 55, 13, 30, 12, 48, 21 }, name = "Melee", src = "Bloodsail Raider", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 41, plevel = 38, armor = 895, form = 0 },
+        ["melee:name:Bloodsail Raider"] = { ring = { 2, 28, 3, 55, 13, 30, 12, 48, 21 }, name = "Melee", src = "Bloodsail Raider", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 40, plevel = 38, armor = 890, form = 783 },
         ["melee:name:Booty Bay Bruiser"] = { ring = { 88 }, name = "Melee", src = "Booty Bay Bruiser", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 57, plevel = 38, armor = 657, form = 783 },
         ["melee:name:Cave Yeti"] = { ring = { 42, 44, 42, 39 }, name = "Melee", src = "Cave Yeti", kind = "melee", classification = "normal", zone = "Hillsbrad Foothills", level = 31, plevel = 32, armor = 654, form = 0 },
         ["melee:name:Coi Kabam"] = { ring = { 74 }, name = "Melee", src = "Coi Kabam", kind = "melee" },
@@ -58,7 +58,7 @@ ns.Seed = {
         ["melee:zone:Hillsbrad Foothills:normal"] = { ring = { 14, 42, 44, 42, 39, 5, 40, 39, 33, 33 }, name = "Melee", src = "Torn Fin Tidehunter", kind = "melee", classification = "normal", zone = "Hillsbrad Foothills", level = 31, plevel = 33, armor = 610, form = 0 },
         ["melee:zone:Loch Modan:normal"] = { ring = { 15, 29, 11, 5, 15, 17, 12, 14, 15, 15 }, name = "Melee", src = "Forest Lurker", kind = "melee", classification = "normal", zone = "Loch Modan", level = 11, plevel = 13, armor = 265, form = 0 },
         ["melee:zone:Stormwind Stockade:elite"] = { ring = { 58, 41 }, name = "Melee", src = "Defias Prisoner", kind = "melee", classification = "elite", zone = "Stormwind Stockade", plevel = 33, armor = 73, form = 0 },
-        ["melee:zone:Stranglethorn Vale:normal"] = { ring = { 2, 2, 28, 3, 55, 13, 30, 12, 21 }, name = "Melee", src = "Booty Bay Bruiser", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 57, plevel = 38, armor = 805, form = 783 },
+        ["melee:zone:Stranglethorn Vale:normal"] = { ring = { 2, 2, 28, 3, 55, 13, 30, 12, 21, 56 }, name = "Melee", src = "Bloodsail Raider", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 40, plevel = 38, armor = 818, form = 783 },
         ["melee:zone:The Barrens:normal"] = { ring = { 74 }, name = "Melee", src = "Coi Kabam", kind = "melee" },
         ["rate:name:Athrana Felbane:8332"] = { ring = { 2 }, name = "Athrana Felbane", src = "Athrana Felbane", kind = "rate", classification = "normal" },
         ["rate:name:Bloodsail Mage:20823"] = { ring = { 20, 17, 35, 14, 30, 37, 42, 33, 36, 35 }, name = "Bloodsail Mage", src = "Bloodsail Mage", kind = "rate", classification = "normal" },
@@ -140,7 +140,7 @@ ns.Seed = {
         [16812] = { n = 1, avg = 0.214 },
         [172] = { n = 10, avg = 0.996 },
         [2139] = { n = 10, avg = 0.563 },
-        [24974] = { n = 6, avg = 0.439 },
+        [24974] = { n = 7, avg = 0.591 },
         [2782] = { n = 1, avg = 0.000 },
         [3140] = { n = 1, avg = 0.254 },
         [3627] = { n = 10, avg = 0.349 },

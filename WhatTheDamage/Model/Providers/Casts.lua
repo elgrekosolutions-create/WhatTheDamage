@@ -31,9 +31,9 @@ local function estimate(rec, unit)
         -- channel: one whole cast's damage (learned, else tooltip per hit x hits of the rank's base time),
         -- spread over THIS channel's length: a proc halves the time, not the damage. Shown: the part left.
         -- Not for channels learned per cast on their own ID (meter lists the channel itself).
-        local chan = ns.store.samples["mychanfull:" .. id]
+        local chan = ns.Samples:Get("mychanfull:" .. id)
         local priorFull = rec.channel and ns.Priors:ChannelFull(id)
-        local perCastLearned = ns.store.samples["my:" .. id]
+        local perCastLearned = ns.Samples:Get("my:" .. id)
         if rec.channel and (ns.Casts:IsCasting(rec) or ns.Casts:IsTail(rec)) and ((chan and chan.n > 0) or ns.Casts:HasChild(id)
             or (priorFull and not (perCastLearned and perCastLearned.n > 0))) then
             local full, conf = ns.Samples:Expected("mychanfull:" .. id, priorFull or 0)
@@ -86,12 +86,12 @@ local function estimate(rec, unit)
         end
         -- area spells: what was learned is every target's damage summed (meter), so use the tooltip only
         local area = ns.Priors:IsArea(id)
-        local learned = not area and ns.store.samples["my:" .. id]
+        local learned = not area and ns.Samples:Get("my:" .. id)
         if not tooltip and not (learned and learned.n > 0) then return 0, 0 end
         local perCast, conf = tooltip or 0, 0
         if not area then perCast, conf = ns.Samples:Expected("my:" .. id, tooltip or 0) end
         -- learned as % of the tooltip: follows buffs/mana and isn't held back by a wrong tooltip
-        local ratio = tooltip and not area and ns.store.samples["myratio:" .. id]
+        local ratio = tooltip and not area and ns.Samples:Get("myratio:" .. id)
         if ratio and ratio.n > 0 then
             local mean, n = ns.Samples:Mean("myratio:" .. id, ns.db.sampleWindow)
             if mean then

@@ -3,6 +3,12 @@
 Newest first. `release.bat` copies the section for the version being released into
 `releases/<version>/CHANGELOG.md`, so write it before releasing.
 
+## 0.19.0
+- Your own spells are now learned separately for each spec (talent tree). Switching from a healing to a damage
+  spec no longer mixes their numbers. Values learned before this version are still used until the current spec
+  has its own. The spec is detected from your talents and spells, and only changes outside combat.
+- Groundwork for talent and proc effects (such as Ignite and Bloom). Not active yet.
+
 ## 0.18.1
 - Fixed: after switching characters, predictions on the player bar could sit a few pixels off (too high and to
   the left). The addon now learns where the game really draws the bar and corrects it after a switch. Reload

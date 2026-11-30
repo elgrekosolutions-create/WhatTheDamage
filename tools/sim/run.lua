@@ -1148,6 +1148,66 @@ scenarios["first enemy cast at the pull is shown (target/threat unknown yet)"] =
     finish("pull", M)
 end
 
+
+scenarios["spec: detected from signature spells, own values learned per spec, exceptions switch on (Bloom)"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.units.player.class = "DRUID"
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.spellNames[774] = "Rejuvenation"
+    local known, ids = {}, { Swiftmend = 18562, ["Moonkin Form"] = 24858, Bloom = 990001 }
+    IsPlayerSpell = function(id) return known[id] == true end
+    local info = C_Spell.GetSpellInfo
+    C_Spell.GetSpellInfo = function(x)
+        if type(x) == "string" then return ids[x] and { spellID = ids[x], name = x } or nil end
+        if x == 774 then return { spellID = 774, name = "Rejuvenation", iconID = 1 } end
+        return info and info(x)
+    end
+    UnitStat = function(_, i) if i == 5 then return 150, 150 end end
+    known[18562] = true; M.fire("SPELLS_CHANGED"); M.advance(0.1)
+    check(ns.Spec:Name() == "Restoration" and ns.Spec:Role() == "healer", "Swiftmend known -> Restoration healer, got "
+        .. tostring(ns.Spec:Name()))
+    ns.Samples:Add("myheal:774", 100, 1, { name = "Rejuvenation" })
+    local e = WhatTheDamageDB.samples["myheal:774@" .. ns.Spec:Token()]
+    check(e and e.n == 1 and e.spec == "Restoration", "own value stored under the spec, with the spec name")
+    check(WhatTheDamageDB.samples["myheal:774"] == nil, "not under the plain key")
+    check(ns.Samples:Mean("myheal:774") == 100, "read back through the plain key")
+    WhatTheDamageDB.samples["my:5176"] = { n = 1, idx = 1, ring = { 70 }, landed = 0, noDamage = 0 } -- pre-spec data
+    check(ns.Samples:Mean("my:5176") == 70, "old (no spec) data still used as fallback")
+    known[18562] = nil; known[24858] = true; M.fire("SPELLS_CHANGED"); M.advance(0.1)
+    check(ns.Spec:Name() == "Balance", "respec: Moonkin Form -> Balance")
+    check(ns.Samples:Mean("myheal:774") == nil, "the other spec's values don't apply")
+    check(not ns.Exceptions:IsActive("bloom"), "Bloom not known -> inactive")
+    local function blooms()
+        local n, amt = 0, 0
+        for _, s in ipairs(ns.Estimator:Predict("player")) do
+            if s.label and s.label:find("^Bloom") then n = n + 1; amt = s.amount end
+        end
+        return n, amt
+    end
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774); M.advance(0.2)
+    check(blooms() == 0, "no Bloom segment while inactive")
+    known[990001] = true; M.fire("SPELLS_CHANGED"); M.advance(0.1)
+    check(ns.Exceptions:IsActive("bloom") == 1, "Bloom known -> active")
+    local n, amt = blooms()
+    check(n == 1 and amt == 150, "Bloom: one heal of spirit (150) per HoT, got " .. n .. " / " .. amt)
+    WhatTheDamageDB.profile.exceptions.bloom = "off"; ns:Fire("ID_CONFIG_CHANGED", { "exceptions" })
+    check(blooms() == 0, "switched off in settings")
+    -- talents unreadable (in combat): saved answer first, else estimated from spec + level
+    WhatTheDamageDB.profile.exceptions.bloom = nil
+    known[24858] = nil; known[18562] = true; M.fire("SPELLS_CHANGED"); M.advance(0.1)
+    check(ns.Spec:Name() == "Restoration" and WhatTheDamageCharDB.spec.name == "Restoration", "spec saved per character")
+    check(WhatTheDamageCharDB.exceptions.bloom.rank == 1, "Bloom read out of combat is saved")
+    IsPlayerSpell = nil
+    WhatTheDamageCharDB.exceptions.bloom = { rank = nil, via = "not known" }
+    ns.Exceptions:Refresh("test")
+    check(not ns.Exceptions:IsActive("bloom"), "unreadable: saved 'not known' wins over the estimate")
+    WhatTheDamageCharDB.exceptions = {}
+    ns.Exceptions:Refresh("test")
+    check(ns.Exceptions:IsActive("bloom") == 1, "unreadable, nothing saved: Restoration level 60 -> Bloom estimated")
+    check(ns.Spec:Name() == "Restoration", "spec kept when nothing is readable")
+    IsPlayerSpell, UnitStat = nil, nil; C_Spell.GetSpellInfo = info
+    finish("spec", M)
+end
 scenarios["HoTs: green segment on the recipient, shrinks per tick, learned from HealingDone"] = function()
     local M, ns = setup({ secret = true, blizzardFrame = true })
     M.descriptions[774] = "Heals the target for 32 over 12 sec."                                        -- Rejuvenation
@@ -1203,6 +1263,7 @@ end
 scenarios["HoT cancelled in combat (auras blocked): seen via UNIT_AURA removed instance ID"] = function()
     local M, ns = setup({ secret = true, blizzardFrame = true })
     M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.spellNames[774] = "Rejuvenation"
     local function hot()
         for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "hot" then return s end end
     end
@@ -1221,6 +1282,7 @@ end
 scenarios["HoTs follow the recipient: party frame + friendly nameplate, by cast target name"] = function()
     local M, ns = setup({ secret = true })
     M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.spellNames[774] = "Rejuvenation"
     M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 2000, max = 4000, isPlayer = true, class = "MAGE" })
     M.unit("party2", { name = "Tank", guid = "Player-1-0003", level = 60, health = 2000, max = 4000, isPlayer = true, class = "WARRIOR" })
     -- Tank also has a friendly nameplate nearby
@@ -1281,6 +1343,7 @@ end
 scenarios["net HP number: HoTs + shields - DoTs, casts/autos excluded, toggle"] = function()
     local M, ns = setup({ secret = true, blizzardFrame = true })
     M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.spellNames[774] = "Rejuvenation"
     M.descriptions[17] = "Draws on the soul of the friendly target to shield them, absorbing 48 damage. Lasts 30 sec."
     local P = ns.Priors.ParseDescription
     check(P(17) and P(17).shield == 48 and P(17).shieldOver == 30, "shield parsed: 48 for 30s")
@@ -1813,6 +1876,7 @@ end
 scenarios["HoT/DoT ticks: learned per tick, capped (overheal) and killing ticks skipped"] = function()
     local M, ns = setup()
     M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.spellNames[774] = "Rejuvenation"
     M.units.player.health = 3000
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
     M.units.player.auras.helpful[1] = { spellId = 774, name = "Rejuvenation", icon = 1, duration = 12,

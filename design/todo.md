@@ -34,3 +34,12 @@ Housekeeping
 
 Automated uploads to CurseForge (BigWigs packager + GitHub Action). It's optional and needs the repo on GitHub.
 The Lua Taint line that appears once per fight when aura reads are refused. It's handled, but it's noisy.
+## Exceptions (talents/procs) — future
+Engine is in `Model/Exceptions.lua` (+ `Model/Exceptions/*.lua`), predictions only in devMode for now. Design each
+exception from `reference/forever/classes/*.md` (talent text, node IDs) and `spells.tsv`.
+- Ignite: crit flag is readable in combat (UNIT_COMBAT target `flag=CRITICAL`, log 2026-11-30). Build: on a CRITICAL
+  WOUND within ~0.3 s of our fire spell landing, replace the expected Ignite with the real one (crit x rank x 8%,
+  4 s DoT); learn Ignite per fire cast from the meter after combat. Crits could also bump the cast segment itself.
+- Bloom: needs an in-game check (Rejuvenation/Regrowth expiry, spirit readable or cached).
+- Talent rank: Forever talents share one spell ID per rank -> `Exceptions.NodeRank` (C_Traits), unconfirmed.
+- Next candidates: go through each class's talents for "when X expires/crits/procs" effects.

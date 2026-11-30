@@ -75,7 +75,7 @@ describeBase = function(key, e)
     elseif kind == "mychanfull" or kind == "mychan" then
         local what = kind == "mychan" and " (per sec channeled)" or " (whole channel)"
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. what, e.char or "(older data)", e.charClass
-    elseif kind == "myratio" then
+    elseif kind == "myratio" or kind == "myratiow" then
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (% of tooltip)", e.char or "(older data)", e.charClass
     elseif kind == "my" or kind == "myheal" then
         return e.name or spellName(p[2]) or ("spell " .. p[2]), e.char or "(older data)", e.charClass

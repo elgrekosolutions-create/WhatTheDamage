@@ -5,8 +5,8 @@ local _, ns = ...
 local Log = {}
 ns.Log = Log
 
--- Levels: 1 errors, 2 warnings, 3 info, 4 debug. Released installs keep errors + warnings and a
--- short log (logLevel, Options > General); devMode logs everything and keeps the long one.
+-- Levels: 1 errors, 2 warnings, 3 info, 4 debug. Released installs keep errors + warnings + the KEEP
+-- info categories below and a short log (logLevel, Options > General); devMode logs everything and keeps the long one.
 local DEV_LINES, USER_LINES = 3000, 1000
 local early = {}     -- lines produced before SavedVariables load
 local store          -- table of lines once DB is ready
@@ -46,7 +46,15 @@ local function format(level, cat, ...)
     return string.format("%s %8.2f [%s] %-6s %s", date("%H:%M:%S"), GetTime(), level, cat, table.concat(parts, " "))
 end
 
-function Log:Info(cat, ...)  if wanted(3) then push(format("I", cat, ...)) end end
+-- Info categories kept at the default level too, so a log from a released install can be debugged:
+-- the meter's per-fight spell list, what was learned (and why not), own casts with their tooltip value, spec, sharing, pruning.
+-- All are a few lines per cast/fight, not per frame.
+local KEEP = { learn = true, fight = true, cast = true, spec = true, share = true, prune = true, exception = true, core = true }
+Log.KEEP = KEEP
+
+function Log:Info(cat, ...)
+    if wanted(3) or (KEEP[cat] and wanted(2)) then push(format("I", cat, ...)) end
+end
 function Log:Warn(cat, ...)  if wanted(2) then push(format("W", cat, ...)) end end
 function Log:Error(cat, ...) push(format("E", cat, ...)) end
 --- always kept, whatever the level (session start: tells which build a log came from)

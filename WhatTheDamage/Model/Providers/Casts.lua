@@ -26,7 +26,7 @@ local function estimate(rec, unit)
     if rec.unit == "player" and rec.spellID then
         -- learned per-cast total (meter DamageDone / our cast count), direct part only.
         -- No damage in the tooltip and nothing learned (Faerie Fire, Hibernate...) -> not damage.
-        local tooltip = ns.Priors:ForOwnSpell(rec.spellID)
+        local tooltip = ns.Priors:ForMySpell(rec.spellID) -- weapon-based: bonus + our weapon hit
         local id = rec.spellID
         -- channel: one whole cast's damage (learned, else tooltip per hit x hits of the rank's base time),
         -- spread over THIS channel's length: a proc halves the time, not the damage. Shown: the part left.
@@ -91,9 +91,9 @@ local function estimate(rec, unit)
         local perCast, conf = tooltip or 0, 0
         if not area then perCast, conf = ns.Samples:Expected("my:" .. id, tooltip or 0) end
         -- learned as % of the tooltip: follows buffs/mana and isn't held back by a wrong tooltip
-        local ratio = tooltip and not area and ns.Samples:Get("myratio:" .. id)
+        local ratio = tooltip and not area and ns.Samples:Get(ns.Priors:RatioKey(id))
         if ratio and ratio.n > 0 then
-            local mean, n = ns.Samples:Mean("myratio:" .. id, ns.db.sampleWindow)
+            local mean, n = ns.Samples:Mean(ns.Priors:RatioKey(id), ns.db.sampleWindow)
             if mean then
                 local k = 1 -- the tooltip is the base here, so the prior (100%) needs little weight
                 perCast = tooltip * ((n * mean + k * 100) / (n + k)) / 100

@@ -2108,6 +2108,28 @@ scenarios["options: preview follows settings, share targets, dev-only items move
     finish("options", M)
 end
 
+scenarios["own weapon-based shot: tooltip bonus + my weapon hit; ratio kept apart; log keeps learn lines"] = function()
+    local M, ns = setup()
+    M.descriptions[19434] = "An aimed shot that increases ranged damage by 40."
+    UnitRangedDamage = function() return 2.8, 100, 140 end
+    check(ns.Priors:IsWeaponBased(19434), "aimed shot is weapon based")
+    check(ns.Priors:ForOwnSpell(19434) == 40, "tooltip number alone is the bonus")
+    check(ns.Priors:ForMySpell(19434) == 160, "own prior = bonus + average ranged hit (120)")
+    check(ns.Priors:RatioKey(19434) == "myratiow:19434" and ns.Priors:RatioKey(133) == "myratio:133", "ratio keys")
+    -- in combat the weapon damage may be secret: the last readable value is kept
+    UnitRangedDamage = function() return 2.8, M.secret(1), M.secret(2) end
+    check(ns.Priors:ForMySpell(19434) == 160, "cached weapon hit when secret")
+    UnitRangedDamage = nil
+    -- released installs (logLevel 2, devMode off): learning lines are kept, overlay chatter isn't
+    ns.db.devMode, ns.db.logLevel = false, 2
+    local before = #WhatTheDamageDB.log
+    ns.Log:Info("learn", "test line")
+    ns.Log:Info("overlay", "noise")
+    check(#WhatTheDamageDB.log == before + 1 and WhatTheDamageDB.log[#WhatTheDamageDB.log]:find("test line"),
+        "learn kept, overlay dropped at the default level")
+    finish("weapon shot", M)
+end
+
 local names = {}
 for n in pairs(scenarios) do names[#names + 1] = n end
 table.sort(names)

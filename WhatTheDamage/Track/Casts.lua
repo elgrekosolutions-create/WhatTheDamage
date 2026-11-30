@@ -85,7 +85,7 @@ local function begin(unit, channel, castGUID)
         ns.Log:Info("cast", "own start", rec.name, rec.spellID, channel and "channel" or "cast",
             "dur=" .. (rec.endT and string.format("%.1f", rec.endT - rec.startT) or "?"),
             "toTarget=" .. tostring(rec.targetsTarget), "harmful=" .. tostring(harmful),
-            "tooltip=" .. tostring(rec.spellID and P:ForOwnSpell(rec.spellID)),
+            "tooltip=" .. tostring(rec.spellID and P:ForMySpell(rec.spellID)),
             "learned=" .. tostring(learned and learned.n or 0),
             "text=" .. tostring(rec.spellID and P:DescriptionText(rec.spellID)))
     end
@@ -125,7 +125,7 @@ local function countOwnLanded(rec)
     if onTarget then vsClass, vsLevel = ns.Mitigation:VictimClass("target") end
     ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = GetTime(),
         vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel,
-        tip = ns.Priors:ForOwnSpell(rec.spellID) }
+        tip = ns.Priors:ForMySpell(rec.spellID) }
 end
 
 --- Our channel: SUCCEEDED with its own ID counts the cast, with another ID it is one hit (a missile).

@@ -3,6 +3,12 @@
 Newest first. `release.bat` copies the section for the version being released into
 `releases/<version>/CHANGELOG.md`, so write it before releasing.
 
+## 1.0.1
+- Fixed: weapon-based abilities (Aimed Shot, Heroic Strike and similar) predicted only the tooltip bonus. They
+  now predict your weapon hit plus the bonus, and learn from real hits much faster.
+- The log keeps more useful information by default (what was learned after each fight, your casts, your spec),
+  so problems can be reported and fixed.
+
 ## 1.0.0
 - Options reorganized: the main page now only has what players need (where to show, what to predict, display,
   colors, sharing). Bar alignment fixes, hit timing, saved data and log settings moved to the Developer page.

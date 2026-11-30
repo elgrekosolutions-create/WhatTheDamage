@@ -108,6 +108,7 @@ local function parseDescription(spellID)
             local every = (text:find("each second") or text:find("every second") or text:find("per second")) and 1
                 or tonumber(text:match("every (%d+%.?%d*) sec"))
             result = { school = school, weaponBased = weapon ~= nil, direct = direct,
+                ranged = weapon ~= nil and text:find("[Rr]anged") ~= nil,
                 every = every, dot = tonumber(dotAmt), over = tonumber(over),
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
                 shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
@@ -236,6 +237,41 @@ function Priors:ForOwnSpell(spellID)
     if not d then return nil end
     local total = (d.direct or 0) + (d.dot or 0)
     return total > 0 and total or nil
+end
+
+-- our weapon's average hit (Aimed Shot = ranged hit + bonus). Out of combat readable; in combat it
+-- may be secret -> the last readable value. { ranged = avg, melee = avg }
+local weaponCache = {}
+function Priors:OwnWeaponHit(ranged)
+    local S, lo, hi = ns.Secret, nil, nil
+    if ranged and UnitRangedDamage then
+        local _, a, b = UnitRangedDamage("player")
+        lo, hi = S.Num(a), S.Num(b)
+    elseif not ranged and UnitDamage then
+        local a, b = UnitDamage("player")
+        lo, hi = S.Num(a), S.Num(b)
+    end
+    local key = ranged and "ranged" or "melee"
+    if lo and hi and hi > 0 then weaponCache[key] = (lo + hi) / 2 end
+    return weaponCache[key]
+end
+
+--- OUR spell's expected hit from its tooltip: like ForOwnSpell, but weapon-based abilities ("increases
+--- ranged damage by 40": Aimed Shot, Heroic Strike) add our own weapon hit to the bonus. nil = unknown.
+function Priors:ForMySpell(spellID)
+    local total = self:ForOwnSpell(spellID)
+    local d = parseDescription(spellID)
+    if d and d.weaponBased then
+        local w = self:OwnWeaponHit(d.ranged)
+        if w then total = (total or 0) + w end
+    end
+    return total
+end
+
+--- Key that our learned "% of tooltip" is kept under. Weapon-based spells use their own key: older
+--- ratios there were measured against the bonus alone (~10x too high against bonus + weapon).
+function Priors:RatioKey(spellID)
+    return (self:IsWeaponBased(spellID) and "myratiow:" or "myratio:") .. spellID
 end
 
 function Priors:ForOwnDotTick(spellID, duration)

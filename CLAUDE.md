@@ -148,6 +148,11 @@ directory. CurseForge/Wago pick it automatically.
   cost, saved size, share part cost, per-tick predict cost and the log cap. Re-run after touching stores.
 - Share sends parts of 250 keys, one encoded per frame, deflate level 3 (level 9 took 4.6 s for 8000 keys).
 - Explorer: rows cached per category+search (`BaseRows`), 200 per page, search debounced 0.3 s.
+- Own weapon-based spells (Aimed Shot "increases ranged damage by 40"): `Priors:ForMySpell` = bonus + our weapon
+  hit (`UnitRangedDamage`/`UnitDamage` average, cached when secret). Their % of tooltip is `myratiow:<id>`
+  (`Priors:RatioKey`); old `myratio:` values for them were measured against the bonus alone.
+- `Log.KEEP` categories (learn, fight, cast, spec, share, prune, exception, core) are logged at the default level 2
+  so released users' logs are debuggable. Keep those to a few lines per cast/fight.
 - Log levels: `logLevel` (1 errors, 2 + warnings = default, 3 everything) and 1000 lines for released installs;
   devMode logs everything and keeps 3000. `Log:Note` is always kept (session header).
 - Mock frames are 1/30 s: `M.advance` steps shorter than that run no OnUpdate (no queued jobs).

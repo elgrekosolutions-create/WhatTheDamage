@@ -215,7 +215,11 @@ local function learnDone(sp)
         return
     end
     local casts = ns.Casts:OwnCount(id)
-    if casts <= 0 then return end
+    if casts <= 0 then
+        ns.Log:Info("learn", "my:" .. id, (C_Spell.GetSpellInfo(id) or {}).name or "?", "skipped: no cast of it counted",
+            "total=" .. amount)
+        return
+    end
     local info = C_Spell.GetSpellInfo(id)
     -- Ranks: each rank has its own spell ID. If we also cast OTHER ranks of this spell this fight
     -- (e.g. downranked Frostbolt) and the meter only lists this ID, it may have merged the ranks:
@@ -264,7 +268,7 @@ local function learnDone(sp)
     -- far off it (log22: Arcane Wrath did ~1.5x its tooltip)
     local tip = ns.Casts:OwnTooltipAvg(id)
     if tip and tip > 0 then
-        ns.Samples:Add("myratio:" .. id, 100 * perCast / tip, 1, { name = info and info.name, kind = "myratio" })
+        ns.Samples:Add(ns.Priors:RatioKey(id), 100 * perCast / tip, 1, { name = info and info.name, kind = "myratio" })
     end
     ns.Log:Info("learn", ns.Samples:WriteKey("my:" .. id), info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
         "total=" .. amount, "casts=" .. casts)
@@ -307,7 +311,7 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
     if C_DamageMeter.GetSessionDurationSeconds then
         meterDuration = ns.Secret.Num(C_DamageMeter.GetSessionDurationSeconds(sessionType))
     end
-    ns.Log:Info("meter", typeName, "total=", src.totalAmount, "spells=", #spells,
+    ns.Log:Info("fight", typeName, "total=", src.totalAmount, "spells=", #spells,
         "meterDuration=", meterDuration, "ourFight=", fightDuration)
     if fctx then
         -- fight-wide melee context for hit counting (see learnTaken)
@@ -330,7 +334,7 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
     for i, sp in ipairs(spells) do
         local id = ns.Secret.Num(sp.spellID)
         local info = id and C_Spell.GetSpellInfo(id)
-        ns.Log:Info("meter", typeName, "#" .. i, info and info.name or "?", "id=", sp.spellID,
+        ns.Log:Info("fight", typeName, "#" .. i, info and info.name or "?", "id=", sp.spellID,
             "total=", sp.totalAmount, "from=", sp.creatureName)
         if i == 1 and ns.db.debug then dumpTable(typeName .. ".spell1", sp) end
         -- learning (sample writes, logging) runs in the background queue, a few entries per frame

@@ -52,6 +52,8 @@ local function newRec(unit)
     local friendly = ns.Units:IsFriendlySource(unit)
     local rec = { unit = unit, friendly = friendly, src = ns.Units:Describe(unit) }
     rec.targetsPlayer, rec.targetsTarget = relation(unit, friendly)
+    -- who it's aimed at, for pets and other non-player bars (in-flight casts outlive the unit token)
+    rec.targetGUID = ns.Secret.Str(UnitGUID(unit .. "target"))
     return rec
 end
 
@@ -73,6 +75,18 @@ local function begin(unit, channel)
     spellInfo(rec)
     active[unit] = rec
     if not rec.friendly then lastCast[unit] = GetTime() end
+    if unit == "player" and ns.db.devMode then
+        -- why does/doesn't our cast show on the target? (log19: Immolate/Corruption/Wrath never did)
+        local P = ns.Priors
+        local learned = rec.spellID and ns.store.samples["my:" .. rec.spellID]
+        local harmful = rec.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID))
+        ns.Log:Info("cast", "own start", rec.name, rec.spellID, channel and "channel" or "cast",
+            "dur=" .. (rec.endT and string.format("%.1f", rec.endT - rec.startT) or "?"),
+            "toTarget=" .. tostring(rec.targetsTarget), "harmful=" .. tostring(harmful),
+            "tooltip=" .. tostring(rec.spellID and P:ForOwnSpell(rec.spellID)),
+            "learned=" .. tostring(learned and learned.n or 0),
+            "text=" .. tostring(rec.spellID and P:DescriptionText(rec.spellID)))
+    end
     ns.Log:Debug("cast", "start", unit, rec.name, rec.spellID, "->me=" .. tostring(rec.targetsPlayer),
         "->target=" .. tostring(rec.targetsTarget), "src=" .. tostring(rec.src.name))
 end
@@ -143,6 +157,11 @@ local function prune()
             active[unit] = nil
         end
     end
+end
+
+--- True while `rec` is still being cast (not yet finished / in flight).
+function Casts:IsCasting(rec)
+    return rec ~= nil and active[rec.unit] == rec
 end
 
 function Casts:Active()
@@ -231,6 +250,19 @@ function Casts:TargetsMe(rec)
     -- nothing readable: solo, a hostile mob casting is casting at us; in a group we can't tell
     local grouped = IsInGroup and S.Bool(IsInGroup())
     return grouped == false
+end
+
+--- Is this enemy cast aimed at `unit` (a pet, ...)? Live while casting, else the target seen at start.
+function Casts:TargetsUnit(rec, unit)
+    if rec.friendly then return false end
+    if unit == "player" then return self:TargetsMe(rec) end
+    local S = ns.Secret
+    if active[rec.unit] == rec and UnitExists(rec.unit) then
+        local live = S.Bool(UnitIsUnit(rec.unit .. "target", unit))
+        if live ~= nil then return live end
+    end
+    local guid = S.Str(UnitGUID(unit))
+    return guid ~= nil and rec.targetGUID == guid
 end
 
 --- Enemy casts landed on us this fight: total, and counts by caster name (when names were readable).

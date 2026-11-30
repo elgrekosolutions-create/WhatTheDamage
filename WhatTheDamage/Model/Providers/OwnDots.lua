@@ -6,8 +6,11 @@ local _, ns = ...
 ns.Estimator:Register({
     name = "owndots",
     Collect = function(_, unit, ctx, out)
-        if unit ~= "target" then return end
-        for _, d in ipairs(ns.OwnDots:OnTarget()) do
+        local plate = unit:find("^nameplate%d") ~= nil
+        if unit ~= "target" and not plate then return end
+        -- the target's nameplate already shows them through the target overlay
+        if plate and ns.Secret.Bool(UnitIsUnit(unit, "target")) ~= false then return end
+        for _, d in ipairs(ns.OwnDots:On(unit)) do
             local interval = d.interval
             local totalTicks = math.max(1, math.floor(d.over / interval))
             local tooltipTotal = ns.Priors:ForOwnSpell(d.spellID) or 0

@@ -12,6 +12,15 @@ local MISS = {
 local MATCH_WINDOW = 0.8 -- s between our cast finishing and the miss report
 local loggedFirst = false
 
+-- Hits landed on the player this fight (action is readable in combat, amount is not). The damage
+-- meter has totals but no hit counts; with only melee in the fight, total / wounds = per hit.
+local Misses = { fight = { wounds = 0, avoided = 0, unreadable = 0 } }
+ns.Misses = Misses
+ns:On("PLAYER_REGEN_DISABLED", function()
+    local f = Misses.fight
+    f.wounds, f.avoided, f.unreadable = 0, 0, 0
+end)
+
 local function onCombat(unit, action, flagText, amount)
     local S = ns.Secret
     if not loggedFirst then
@@ -19,6 +28,12 @@ local function onCombat(unit, action, flagText, amount)
         ns.Log:Info("misses", "UNIT_COMBAT seen:", unit, "action=", action, "flag=", flagText, "amount=", amount)
     end
     action = S.Str(action)
+    if unit == "player" and InCombatLockdown() then
+        local f = Misses.fight
+        if not action then f.unreadable = f.unreadable + 1
+        elseif action == "WOUND" then f.wounds = f.wounds + 1
+        elseif MISS[action] then f.avoided = f.avoided + 1 end
+    end
     if not action or not MISS[action] then return end
     -- a "RESIST" with damage is a partial resist, not a miss
     if action == "RESIST" and (S.Num(amount) or 0) > 0 then return end

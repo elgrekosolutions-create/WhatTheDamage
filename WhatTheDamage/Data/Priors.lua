@@ -21,10 +21,26 @@ Priors.DEFAULT_TICK_INTERVAL = 3
 --- Specific spell overrides: [spellID] = { amount = n, tick = seconds }
 Priors.spells = {}
 
+--- Melee per hit BEFORE the player's armor, from the curve fitted on shared data (Seed.meleeCurve):
+--- [classification] = { perLevel = x, n = samples }. nil when not enough data for that classification.
+function Priors:FittedMelee(level, classification)
+    local curve = ns.Seed and ns.Seed.meleeCurve
+    local c = curve and (curve[classification or "normal"])
+    if not c or (c.n or 0) < 5 then return nil end
+    return math.max(1, level * c.perLevel)
+end
+
 function Priors:Estimate(kind, level, classification, spellID)
     local override = spellID and self.spells[spellID]
     if override and override.amount then return override.amount end
     level = level and level > 0 and level or UnitLevel("player") or 1
+    if kind == "melee" then
+        local fitted = self:FittedMelee(level, classification)
+        if fitted then
+            local armor = ns.Mitigation and ns.db and ns.db.armorModel and ns.Mitigation:PlayerArmor()
+            return fitted * (1 - (armor and ns.Mitigation:ArmorDR(armor, level) or 0))
+        end
+    end
     -- calibrated on Stockade (lvl 23 elites hit for ~65-75): ~2.5 per level for melee
     local base = math.max(5, level * 2.5)
     return base * (classificationMult[classification or "normal"] or 1) * (kindMult[kind] or 1)
@@ -38,6 +54,20 @@ end
 -- Cached per spellID; cleared when spells/gear change (tooltip numbers scale).
 local descCache = {}
 
+local SCHOOLS = { Physical = true, Fire = true, Nature = true, Frost = true, Shadow = true, Arcane = true, Holy = true }
+--- Damage school from tooltip text. "89 to 105 Arcane damage" -> Arcane. Weapon-based abilities name no school
+--- ("increases ranged damage by 70", "weapon damage plus 45", "Multi-Shot ... additional 40 damage") and are
+--- physical: hunter shots, Mortal Strike, Sinister Strike. Arcane Shot / Serpent Sting name their school.
+function Priors.ParseSchool(text)
+    if not text then return nil end
+    local school = text:match("%d+%s+(%a+)%s+damage")
+    if school and SCHOOLS[school] then return school end
+    if text:find("[Rr]anged damage") or text:find("[Ww]eapon damage") or text:find("[Mm]elee damage")
+        or text:find("[Aa]ttack [Pp]ower") or text:find("[Nn]ormal damage") or text:find("%d+%s+damage") then
+        return "Physical"
+    end
+end
+
 local function parseDescription(spellID)
     if not spellID or not (C_Spell and C_Spell.GetSpellDescription) then return nil end
     local cached = descCache[spellID]
@@ -49,7 +79,14 @@ local function parseDescription(spellID)
         local dotAmt, over = text:match("(%d+)%s+[%a ]-damage over (%d+%.?%d*) sec")
         local lo, hi = text:match("(%d+)%s+to%s+(%d+)")
         local direct = lo and (tonumber(lo) + tonumber(hi)) / 2 or nil
-        if not direct and not dotAmt then direct = tonumber(text:match("(%d+)%s+%a*%s*damage")) end
+        if not direct then
+            -- single-number direct part: "Burns the enemy for 25 Fire damage and then an additional
+            -- 40 Fire damage over 15 sec." (Immolate). With a DoT, the first number must not be the DoT's.
+            local first = tonumber(text:match("(%d+)%s+%a*%s*damage"))
+            if first and (not dotAmt or (first ~= tonumber(dotAmt) and not text:match("^[^%d]*" .. first .. "%s+[%a ]-damage over"))) then
+                direct = first
+            end
+        end
         -- heals: "Heals the target for 32 over 12 sec." / "Heals ... for 93 to 107 and another 98 over 21 sec."
         local isHeal = text:find("[Hh]eal") ~= nil and not dotAmt
         local hotAmt, hotOver
@@ -57,11 +94,24 @@ local function parseDescription(spellID)
         -- shields: "Draws on the soul ... absorbing 48 damage. Lasts 30 sec."
         local shieldAmt = text:match("[Aa]bsorb%a*%s+(%d+)%s+[%a ]-damage")
         local shieldOver = shieldAmt and text:match("[Ll]asts (%d+%.?%d*) sec")
-        if direct or dotAmt or hotAmt or shieldAmt then
-            result = { direct = direct, dot = tonumber(dotAmt), over = tonumber(over),
+        local school = ns.Priors.ParseSchool(text)
+        if direct or dotAmt or hotAmt or shieldAmt or school then
+            -- weapon-based: the number is a bonus on top of a weapon hit ("increases ranged damage by 70")
+            local weapon = text:find("[Rr]anged damage") or text:find("[Ww]eapon damage") or text:find("[Mm]elee damage")
+                or text:find("[Nn]ormal damage") or text:find("[Aa]ttack [Pp]ower")
+            if weapon and not direct then
+                direct = tonumber(text:match("by (%d+)") or text:match("plus (%d+)") or text:match("additional (%d+)"))
+            end
+            result = { school = school, weaponBased = weapon ~= nil, direct = direct, dot = tonumber(dotAmt), over = tonumber(over),
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
                 shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
         end
+    end
+    if not text or text == "" then
+        -- NPC spells often have no description until the client loads their data: ask for it and
+        -- don't cache the miss, so the next lookup (next fight) retries (log17: Fireball school unknown)
+        if C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, spellID) end
+        return nil
     end
     descCache[spellID] = result
     return result or nil
@@ -74,6 +124,39 @@ ns:On("PLAYER_EQUIPMENT_CHANGED", function() wipe(descCache) end)
 --- { direct, dot, over } from our spell's tooltip, or nil.
 function Priors:OwnSpellParts(spellID)
     return parseDescription(spellID)
+end
+
+--- True when the tooltip number is a bonus on top of a weapon hit (hunter shots, Heroic Strike...).
+function Priors:IsWeaponBased(spellID)
+    local d = parseDescription(spellID)
+    return d and d.weaponBased or false
+end
+
+-- Spell school bitmask (Enum.Damageclass / SpellSchool) -> name, for data sources that give a mask.
+local MASK = { [1] = "Physical", [2] = "Holy", [4] = "Fire", [8] = "Nature", [16] = "Frost", [32] = "Shadow", [64] = "Arcane" }
+function Priors.SchoolFromMask(mask)
+    return mask and MASK[mask] or (mask and mask > 0 and "mixed") or nil
+end
+
+--- Damage school of a spell from its tooltip ("Fire", "Physical", ...), or nil.
+function Priors:SchoolOf(spellID)
+    local d = parseDescription(spellID)
+    return d and d.school
+end
+
+--- Raw tooltip text (diagnostics).
+function Priors:DescriptionText(spellID)
+    return spellID and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
+end
+
+--- Average tooltip damage of the spells a mob (by name) was seen casting; nil if none known.
+--- Used when the cast's spell ID is secret. Data: WhatTheDamageDB.npcSpells[name][spellID] = amount.
+function Priors:ForNpcByName(name)
+    local known = name and ns.store and ns.store.npcSpells[name]
+    if not known then return nil end
+    local sum, n = 0, 0
+    for _, amount in pairs(known) do sum = sum + amount; n = n + 1 end
+    return n > 0 and sum / n or nil
 end
 
 --- Fraction of a cast's total damage that is the direct hit (rest is the DoT). 1 if unknown.

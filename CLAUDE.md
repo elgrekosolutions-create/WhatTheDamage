@@ -66,6 +66,35 @@ directory. CurseForge/Wago pick it automatically.
   `WhatTheDamage.lua` with the variables renamed; the old files are left in WTF as a fallback. Old backups
   in `data/backups/` and old logs still use the old name.
 
+## Damage model context (armor, levels, zones)
+- Melee samples store the context they were learned in: mob `level` (from `Units:Seen(name)`, remembered from
+  nameplates because the meter only gives names), `plevel`, the player's `armor`, `zone`, `classification`.
+- Armor: `Mitigation:ArmorDR` uses the **Classic formula, unconfirmed for Forever** (armor/(armor+400+85*L) below 60,
+  467.5*L-22167.5 from 60, cap 75%). It applies only to melee. `ArmorAdjust` rescales a sample learned at another
+  armor value (shared/seed data). Samples without `armor` (old or own) are used as is. Toggle: `armorModel`
+  (Developer > Experimental). devMode logs `armor check` lines (learned vs curve) to validate the formula in game.
+- `Seed.meleeCurve[classification] = { perLevel, n }` is fitted by build-seed from samples with level+armor and
+  replaces the constant melee prior once n >= 5. The armor formula in build-seed.lua must match Mitigation.lua.
+- `npcSpells[mobName][spellID] = tooltip damage` is recorded when an enemy cast has a readable ID. It's the prior
+  when the ID is secret but the name isn't. It ships in the seed.
+- Readable in combat (log14): `GetShapeshiftForm()` index. Secret in combat: `UnitArmor`, dodge/parry/block chance,
+  `GetShieldBlock`. Missing in Forever: `GetShapeshiftFormID`, global `IsEquippedItemType` (try `C_Item.`).
+  So armor/avoidance are cached per form index in `WhatTheDamageCharDB.byForm` while readable (`Mitigation:PlayerArmor`).
+- Melee hit counts: `ns.Misses.fight.wounds` (UNIT_COMBAT WOUND on player, action readable in combat). If only melee hit
+  us, per hit = meter total / wounds. Mobs that cast at us get no melee sample (their few swings can't be counted).
+- Forms are keyed by form **spell ID** (bear 5487, cat 768, travel 783; `GetShapeshiftFormInfo` 4th return, readable in
+  combat), not the index. `C_Item.IsEquippedItemType("Shields")` works; the global one is missing.
+- Damage schools: `Priors.ParseSchool` reads the school from the tooltip. Weapon-based text ("ranged/weapon damage",
+  hunter shots, strikes) is Physical, and `weaponBased` means the number is a bonus: enemy prior = bonus + melee
+  estimate. Cast samples store `school` ("mixed" if a mob used several) and `resist` or `armor` at learning time.
+  `Mitigation:DefenseAdjust(e, level)` applies armor to Physical and resistance (Classic 0.75*R/(5*L), unconfirmed)
+  to one magic school; mixed/unknown are unchanged.
+- Not done yet: enemy players (class/level priors, inspect item level out of combat), then sharing (AceComm).
+
+## Art
+- `art/icon-source.png` (1254px original) and `art/icon-400.png` (CurseForge upload). In-game icon:
+  `WhatTheDamage/Media/icon.tga` (64x64, uncompressed 32-bit). Regenerate the TGA with PIL if the art changes.
+
 ## Learned data (never lose it)
 - Learned data is in SavedVariables (`WhatTheDamageDB.samples`, `.damaging`, `.travel`). WoW writes it only on
   /reload, logout or a clean exit. A crash loses the session since the last write.

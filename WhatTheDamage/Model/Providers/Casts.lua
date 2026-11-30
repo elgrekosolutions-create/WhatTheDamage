@@ -6,6 +6,7 @@ local _, ns = ...
 
 local function hits(rec, unit)
     if unit == "player" then return ns.Casts:TargetsMe(rec) end
+    if ns.Units:IsPet(unit) then return ns.Casts:TargetsUnit(rec, unit) end
     if unit == "target" then
         if not (rec.friendly and rec.targetsTarget == true) then return false end
         -- heals/buffs cast while a hostile is targeted are not damage
@@ -19,7 +20,7 @@ local function hits(rec, unit)
 end
 
 --- amount, confidence for one cast
-local function estimate(rec)
+local function estimate(rec, unit)
     if rec.unit == "player" and rec.spellID then
         -- learned per-cast total (meter DamageDone / our cast count), direct part only.
         -- No damage in the tooltip and nothing learned (Faerie Fire, Hibernate...) -> not damage.
@@ -27,6 +28,9 @@ local function estimate(rec)
         local learned = ns.store.samples["my:" .. rec.spellID]
         if not tooltip and not (learned and learned.n > 0) then return 0, 0 end
         local perCast, conf = ns.Samples:Expected("my:" .. rec.spellID, tooltip or 0)
+        -- still casting: show everything this cast will do (direct + DoT; Corruption/Immolate have a cast
+        -- time). Once it lands the DoT segment (OwnDots) takes over, so only the direct part stays in flight.
+        if ns.Casts:IsCasting(rec) then return perCast, conf end
         return perCast * ns.Priors:DirectShare(rec.spellID), conf
     end
     -- Prior, best first:
@@ -34,6 +38,21 @@ local function estimate(rec)
     --     (a downranked Frostbolt reads rank 1's numbers). Excludes the caster's spell power.
     --  2. a level-based guess: only if "showGuesses" is on (the rank is unknown, guesses mislead)
     local tooltipPrior = rec.spellID and ns.Priors:ForOwnSpell(rec.spellID)
+    if tooltipPrior and not rec.friendly and ns.Priors:IsWeaponBased(rec.spellID) then
+        -- "increases ranged damage by 70" is only the bonus: add an estimated weapon hit for this level
+        tooltipPrior = tooltipPrior + ns.Priors:Estimate("melee", rec.src.level, rec.src.classification)
+    end
+    local name = rec.src and rec.src.name
+    if not rec.friendly and name then
+        if tooltipPrior then
+            -- remember what this mob casts, for when its spell IDs are secret (combat, instances)
+            local known = ns.store.npcSpells[name]
+            if not known then known = {}; ns.store.npcSpells[name] = known end
+            known[rec.spellID] = math.floor(tooltipPrior + 0.5)
+        elseif not rec.spellID then
+            tooltipPrior = ns.Priors:ForNpcByName(name)
+        end
+    end
     local prior = tooltipPrior
     if not prior and ns.db.showGuesses then
         prior = ns.Priors:Estimate("spell", rec.src.level, rec.friendly and "normal" or rec.src.classification, rec.spellID)
@@ -50,6 +69,12 @@ local function estimate(rec)
         }
     end
     local amount, conf = ns.Samples:ExpectedFirst(keys, prior or 0)
+    if not rec.friendly then
+        -- learned at someone else's armor/resistance (seed/shared data) -> the player's defenses now
+        local _, e = ns.Samples:FirstWithData(keys)
+        -- (player only: a pet's armor/resistance can't be read)
+        if e and unit == "player" then amount = amount * ns.Mitigation:DefenseAdjust(e, rec.src and rec.src.level) end
+    end
     if conf == 0 and not prior then return 0, 0 end -- nothing learned, rank unknown: show nothing
     return amount * (rec.spellID and ns.Priors:DirectShare(rec.spellID) or 1), conf
 end
@@ -59,8 +84,8 @@ ns.Estimator:Register({
     Collect = function(_, unit, ctx, out)
         for _, rec in ns.Casts:Pending() do
             if hits(rec, unit) then
-                local amount, conf = estimate(rec)
-                if unit == "player" then amount = amount * ctx.factor end
+                local amount, conf = estimate(rec, unit)
+                if unit == "player" or ns.Units:IsPet(unit) then amount = amount * ctx.factor end
                 local label = rec.name or (rec.friendly and "Cast" or "Enemy cast")
                 local r, g, b, a, icon = ns.Colors:ForCast(rec)
                 ns.Estimator:Segment(out, amount, conf, rec.friendly and "outgoing" or "cast", label, r, g, b, a, icon)

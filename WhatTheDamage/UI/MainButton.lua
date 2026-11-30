@@ -8,7 +8,7 @@ local function build()
     b:SetFrameStrata("MEDIUM")
     local icon = b:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints()
-    icon:SetTexture(136207) -- shadow-ish icon
+    icon:SetTexture("Interface\\AddOns\\WhatTheDamage\\Media\\icon")
     b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
     ns.Widgets.Movable(b, ns.db.button)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")

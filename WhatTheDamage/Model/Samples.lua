@@ -39,6 +39,15 @@ function Samples:ZoneMeleeKey(classification)
     return "melee:zone:" .. tostring(GetRealZoneText() or "?") .. ":" .. tostring(classification or "normal")
 end
 
+--- First key in `keys` that has samples (nil-safe like ExpectedFirst).
+function Samples:FirstWithData(keys)
+    for i = 1, table.maxn(keys) do
+        local key = keys[i]
+        local e = key and ns.store.samples[key]
+        if e and e.n > 0 then return key, e end
+    end
+end
+
 --- Like Expected(), but tries several keys in order and uses the first that has samples.
 function Samples:ExpectedFirst(keys, prior)
     -- NOT ipairs: keys may contain nils (e.g. the name key when the name is secret in combat),
@@ -66,6 +75,14 @@ function Samples:Add(key, amount, factor, meta)
         e.src = meta.srcName or e.src
         e.level = meta.level or e.level
         e.kind = meta.kind or e.kind
+        e.classification = meta.classification or e.classification
+        e.zone = meta.zone or e.zone
+        e.plevel = meta.plevel or e.plevel
+        e.form = meta.form or e.form
+        e.school = meta.school or e.school
+        if meta.resist then e.resist = e.resist and math.floor(e.resist * 0.8 + meta.resist * 0.2 + 0.5) or meta.resist end
+        -- armor at learning time, smoothed (gear changes slowly); lets other players' data be re-scaled
+        if meta.armor then e.armor = e.armor and math.floor(e.armor * 0.8 + meta.armor * 0.2 + 0.5) or meta.armor end
     end
     -- Outlier guard: once a key has data, reject values far from its median (a crit-heavy fight,
     -- a mixed-up rank, a mob that barely got a swing in). Three rejections in a row in the same

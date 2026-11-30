@@ -5,7 +5,7 @@
 local KEEP = 10 -- values per sample key; small so a user's own learning takes over after a few fights
 local OUT = "WhatTheDamage/Data/Seed.lua"
 
-local samples, damaging, travel, nfiles = {}, {}, {}, 0
+local samples, damaging, travel, npcSpells, nfiles = {}, {}, {}, {}, 0
 for _, path in ipairs(arg) do
     WhatTheDamageDB, IncomingDamageDB = nil, nil
     dofile(path)
@@ -19,6 +19,10 @@ for _, path in ipairs(arg) do
             end
         end
         for id in pairs(db.damaging or {}) do damaging[id] = true end
+        for name, spells in pairs(db.npcSpells or {}) do
+            npcSpells[name] = npcSpells[name] or {}
+            for id, amount in pairs(spells) do npcSpells[name][id] = amount end
+        end
         for id, t in pairs(db.travel or {}) do
             if not travel[id] or (t.n or 0) > (travel[id].n or 0) then travel[id] = t end
         end
@@ -64,14 +68,52 @@ for _, k in ipairs(sorted(samples)) do
     if #ring > 0 then
         nS = nS + 1
         local f = { "ring = { " .. table.concat(ring, ", ") .. " }" }
-        for _, fld in ipairs { "name", "src", "kind" } do
+        for _, fld in ipairs { "name", "src", "kind", "classification", "zone", "school" } do
             if type(e[fld]) == "string" then f[#f + 1] = fld .. " = " .. q(e[fld]) end
         end
-        for _, fld in ipairs { "icon", "level" } do
+        for _, fld in ipairs { "icon", "level", "plevel", "armor", "resist", "form" } do
             if type(e[fld]) == "number" then f[#f + 1] = fld .. " = " .. e[fld] end
         end
         L[#L + 1] = "        [" .. q(k) .. "] = { " .. table.concat(f, ", ") .. " },"
     end
+end
+L[#L + 1] = "    },"
+
+-- Melee curve: per classification, median of (unmitigated per-hit / mob level) over mobs whose level and the
+-- learner's armor are known. Same armor formula as Model/Mitigation.lua (keep in sync).
+local function armorDR(armor, lvl)
+    local k = lvl < 60 and (400 + 85 * lvl) or (467.5 * lvl - 22167.5)
+    return math.min(0.75, armor / (armor + k))
+end
+local perClass = {}
+for k, e in pairs(samples) do
+    if k:find("^melee:name:") and e.level and e.level > 0 and e.armor then
+        local ring, sum = recent(e), 0
+        for _, v in ipairs(ring) do sum = sum + v end
+        if #ring > 0 then
+            local unmit = (sum / #ring) / (1 - armorDR(e.armor, e.level))
+            local c = e.classification or "normal"
+            perClass[c] = perClass[c] or { vals = {}, n = 0 }
+            table.insert(perClass[c].vals, unmit / e.level)
+            perClass[c].n = perClass[c].n + #ring
+        end
+    end
+end
+L[#L + 1] = "    meleeCurve = {"
+local nCurve = 0
+for _, c in ipairs(sorted(perClass)) do
+    local v = perClass[c].vals
+    table.sort(v)
+    local med = v[math.floor((#v + 1) / 2)]
+    L[#L + 1] = string.format("        [%q] = { perLevel = %.3f, n = %d, mobs = %d },", c, med, perClass[c].n, #v)
+    nCurve = nCurve + 1
+end
+L[#L + 1] = "    },"
+L[#L + 1] = "    npcSpells = {"
+for _, name in ipairs(sorted(npcSpells)) do
+    local parts = {}
+    for _, id in ipairs(sorted(npcSpells[name])) do parts[#parts + 1] = "[" .. id .. "] = " .. npcSpells[name][id] end
+    L[#L + 1] = "        [" .. q(name) .. "] = { " .. table.concat(parts, ", ") .. " },"
 end
 L[#L + 1] = "    },"
 L[#L + 1] = "    damaging = {"
@@ -87,5 +129,5 @@ L[#L + 1] = "}"
 local f = assert(io.open(OUT, "wb"))
 f:write(table.concat(L, "\n") .. "\n")
 f:close()
-print(string.format("wrote %s: %d sample keys, %d dots, %d travel (from %d files)",
-    OUT, nS, #sorted(damaging), #sorted(travel), nfiles))
+print(string.format("wrote %s: %d sample keys, %d dots, %d travel, %d melee curves (from %d files)",
+    OUT, nS, #sorted(damaging), #sorted(travel), nCurve, nfiles))

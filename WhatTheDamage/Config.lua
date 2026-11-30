@@ -61,13 +61,20 @@ local function applySeed(db)
             local ring = {}
             for i, v in ipairs(s.ring) do ring[i] = v end
             db.samples[k] = { n = #ring, idx = #ring, ring = ring, landed = 0, noDamage = 0, seeded = true,
-                name = s.name, src = s.src, kind = s.kind, icon = s.icon, level = s.level }
+                name = s.name, src = s.src, kind = s.kind, icon = s.icon, level = s.level,
+                classification = s.classification, zone = s.zone, plevel = s.plevel, armor = s.armor,
+                school = s.school, resist = s.resist, form = s.form }
             added = added + 1
         end
     end
     for id in pairs(seed.damaging or {}) do db.damaging[id] = db.damaging[id] or true end
     for id, t in pairs(seed.travel or {}) do
         if not db.travel[id] then db.travel[id] = { n = t.n, avg = t.avg } end
+    end
+    for name, spells in pairs(seed.npcSpells or {}) do
+        local known = db.npcSpells[name] or {}
+        db.npcSpells[name] = known
+        for id, amount in pairs(spells) do known[id] = known[id] or amount end
     end
     db.seedVersion = seed.version
     db.seedAdded = added
@@ -87,6 +94,7 @@ ns:On("ADDON_LOADED", function(name)
     db.meter = db.meter or {}       -- C_DamageMeter post-combat dumps
     db.damaging = db.damaging or {} -- [spellID] = true: seen dealing damage (meter), i.e. a real DoT
     db.travel = db.travel or {}     -- [spellID] = { n, avg }: cast end -> hit delay (own spells)
+    db.npcSpells = db.npcSpells or {} -- [mob name][spellID] = tooltip damage (enemy casts seen readable)
     db.log = db.log or {}
     if fresh then db.schema = SCHEMA end
     migrate(db)

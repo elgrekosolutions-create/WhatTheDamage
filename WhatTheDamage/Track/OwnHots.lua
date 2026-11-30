@@ -95,6 +95,12 @@ local function prune(now)
 end
 
 --- Active own HoTs on whoever `unit` currently is.
+-- stable order (see OwnDots): oldest first, then spell ID
+local function byApplied(a, b)
+    if a.applied ~= b.applied then return a.applied < b.applied end
+    return (a.spellID or 0) < (b.spellID or 0)
+end
+
 function OwnHots:On(unit)
     local out = {}
     if not UnitExists(unit) or ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then return out end
@@ -104,6 +110,7 @@ function OwnHots:On(unit)
     for _, h in pairs(hots) do
         if (guid and h.guid == guid) or (not h.guid and h.token == unit) then out[#out + 1] = h end
     end
+    table.sort(out, byApplied)
     return out
 end
 

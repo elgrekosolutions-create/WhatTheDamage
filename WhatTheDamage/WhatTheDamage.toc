@@ -8,7 +8,7 @@
 ## X-Curse-Project-ID: 1841157
 ## SavedVariables: WhatTheDamageDB
 ## SavedVariablesPerCharacter: WhatTheDamageCharDB
-## IconTexture: 136207
+## IconTexture: Interface\AddOns\WhatTheDamage\Media\icon
 ## AddonCompartmentFunc: WhatTheDamage_OnCompartmentClick
 
 Core.lua

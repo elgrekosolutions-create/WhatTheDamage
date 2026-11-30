@@ -107,9 +107,12 @@ function Overlay:ApplyMask(o, s)
     s.mask:SetSize(info.w, info.h)
 end
 
---- Copy the source bar's screen rect onto the ghost. Out of combat only.
+--- Copy the source bar's screen rect onto the ghost. Also in combat: the ghost is our own unprotected
+--- frame, and Blizzard's target frame moves its health bar ~15px with the target's layout (log15: y=423 vs
+--- 408); syncing only out of combat left DoT segments over the name area after a target swap mid-fight.
+--- Unreadable (secret) geometry -> keep the last rect.
 local function syncRect(o)
-    if not o.source or InCombatLockdown() then return end
+    if not o.source then return end
     local S = ns.Secret
     local l, b = S.Num(o.source:GetLeft()), S.Num(o.source:GetBottom())
     local w, h = S.Num(o.source:GetWidth()), S.Num(o.source:GetHeight())
@@ -143,7 +146,7 @@ local function syncRect(o)
         o.lastRect = sig
         ns.Log:Info("overlay", "rect", o.key or "?", sig, "scale=" .. string.format("%.2f", scale),
             "frame=" .. string.format("%.0fx%.0f", o.source:GetWidth() or 0, o.source:GetHeight() or 0),
-            fillTex and "fill-bounds" or "frame-bounds")
+            fillTex and "fill-bounds" or "frame-bounds", "combat=" .. tostring(InCombatLockdown() and true or false))
     end
     local info = readMask(o, scale)
     if info then
@@ -154,6 +157,7 @@ local function syncRect(o)
 end
 
 local function syncValues(o, unit)
+    if not unit or not UnitExists(unit) then return end
     o.ghost:SetMinMaxValues(0, UnitHealthMax(unit))
     o.ghost:SetValue(UnitHealth(unit))
 end
@@ -184,7 +188,8 @@ function Overlay:Attach(unit, source, ownBar, key, plate)
     o.key = key
     attached[key] = o
     if not plate then syncRect(o) end
-    if not o.own and not plate then syncValues(o, unit) end
+    -- pet frames can exist before they have a unit (no pet out yet): Update() fills it in later
+    if not o.own and not plate and unit then syncValues(o, unit) end
     ns.Log:Info("overlay", "attached", key, plate and "nameplate" or (source and "mirroring blizzard bar" or "standalone"))
 end
 
@@ -201,7 +206,7 @@ function Overlay:Update(key)
     if o.frameRef then
         -- party/raid frame: whoever it shows right now (Blizzard reassigns units on roster changes)
         if not o.frameRef:IsShown() then return hideAll(o) end
-        o.unit = o.frameRef.displayedUnit or o.frameRef.unit
+        o.unit = o.frameRef.displayedUnit or o.frameRef.unit or o.defaultUnit
         if not o.unit then return hideAll(o) end
     end
     local unit = o.unit
@@ -385,6 +390,30 @@ local SOURCES = {
 
 --- Party/raid frames: Blizzard's compact frames + modern party frames. They're protected, so we
 --- mirror them by coordinates (ghost), exactly like the player frame. They draw our HoTs only.
+--- Pet frames: own pet frame, modern party member pet frames, compact party/raid pet frames.
+--- Unlike member frames they draw the full prediction (incoming casts + melee + HoTs).
+local function petFrameCandidates()
+    local list = {}
+    if PetFrame then list[#list + 1] = { key = "frame:Pet", frame = PetFrame, unit = "pet" } end
+    if PartyFrame then
+        for i = 1, 4 do
+            local m = PartyFrame["MemberFrame" .. i]
+            if m and m.PetFrame then
+                list[#list + 1] = { key = "frame:PartyPet" .. i, frame = m.PetFrame, unit = "partypet" .. i }
+            end
+        end
+    end
+    for i = 1, 5 do
+        local f = _G["CompactPartyFramePet" .. i]
+        if f then list[#list + 1] = { key = "frame:CompactPartyFramePet" .. i, frame = f } end
+    end
+    for i = 1, 40 do
+        local f = _G["CompactRaidFramePet" .. i]
+        if f then list[#list + 1] = { key = "frame:CompactRaidFramePet" .. i, frame = f } end
+    end
+    return list
+end
+
 local function groupFrameCandidates()
     local list = {}
     for i = 1, 5 do list[#list + 1] = "CompactPartyFrameMember" .. i end
@@ -429,19 +458,34 @@ function Overlay:AttachGroupFrames()
             end
         end
     end
+    for _, c in ipairs(petFrameCandidates()) do
+        local hb = not attached[c.key] and (groupHealthBar(c.frame) or c.frame.healthbar)
+        if hb and hb.GetStatusBarTexture then
+            Overlay:Attach(c.frame.displayedUnit or c.frame.unit or c.unit, hb, nil, c.key)
+            attached[c.key].frameRef = c.frame
+            attached[c.key].petFrame = true
+            attached[c.key].defaultUnit = c.unit
+            added = added + 1
+        end
+    end
     if added > 0 then ns.Log:Info("overlay", "group frames attached:", added) end
 end
 
 --- Friendly nameplates with our HoTs get a heal-only overlay (blocked in most instances: then
 --- GetNamePlateForUnit returns nothing usable and it simply stays hidden).
 local function ensureFriendlyPlates()
-    if not ns.db.units.nameplates or not ns.db.showHots then return end
+    if not ns.db.units.nameplates then return end
     for np in pairs(ns.Units:Nameplates()) do
         local key = "plate:" .. np
-        if not attached[key] and ns.OwnHots:Has(np) then
+        local o = attached[key]
+        local hots = ns.db.showHots and ns.OwnHots:Has(np)
+        local dots = ns.OwnDots:Has(np)
+        if not o and (hots or dots) then
             Overlay:Attach(np, nil, newPlateGhost(), key, true)
-            attached[key].healOnly = true
+            o = attached[key]
         end
+        -- plate tokens get reused for other mobs: what this plate draws follows what's on it now
+        if o then o.healOnly = not dots end
     end
 end
 
@@ -461,7 +505,10 @@ ns:On("ID_LOGIN", function()
     end
     Overlay:Attach("target", nil, newPlateGhost(), "plate:target", true)
     attached["plate:target"].noHeals = true -- HoTs on the target's plate come from its plate:nameplateN overlay
-    Overlay:AttachGroupFrames()
+    -- group/pet frames are optional: a failure there must never stop the ticker below (log19: a pet frame
+    -- without a unit errored here and no bar updated at all)
+    local ok, err = pcall(Overlay.AttachGroupFrames, Overlay)
+    if not ok then ns.Log:ErrorOnce("overlay", "group frames: " .. tostring(err)) end
     ns.Util.Ticker("overlay", 0.15, function()
         wipe(tickCache)
         ensureFriendlyPlates()
@@ -484,9 +531,18 @@ ns:On("PLAYER_REGEN_ENABLED", resyncAll)
 ns:On("GROUP_ROSTER_UPDATE", function()
     -- new compact frames may have been created; attaching only creates OUR frames (safe in combat),
     -- their position is copied out of combat by resyncAll
-    if ns.Overlay then Overlay:AttachGroupFrames() end
+    if ns.Overlay then pcall(Overlay.AttachGroupFrames, Overlay) end
 end)
 ns:On("UI_SCALE_CHANGED", resyncAll)
+-- a pet was summoned / changed: its frame may be new
+ns:On("UNIT_PET", function() if ns.Overlay then pcall(Overlay.AttachGroupFrames, Overlay) end end)
+-- the target frame re-lays itself out for the new target: copy its rect on the next frame
+ns:On("PLAYER_TARGET_CHANGED", function()
+    C_Timer.After(0, function()
+        local o = attached.target
+        if o then syncRect(o) end
+    end)
+end)
 
 -- If a blocked action ever happens again, log exactly which call it was.
 local function blocked(kind)

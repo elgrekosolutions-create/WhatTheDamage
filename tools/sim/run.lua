@@ -510,7 +510,7 @@ scenarios["semantics: dot = full remaining, auto = next hit, cast = full direct"
     M.advance(0.2)
     local cast
     for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then cast = s end end
-    check(cast and cast.amount == 28 and cast.rate == 0, "cast = direct part only (28), no rate")
+    check(cast and cast.amount == 80 and cast.rate == 0, "while casting = direct 28 + dot 52 (DoT segment only exists after landing), no rate")
     M.advance(3); M.setCombat(false); M.advance(6)
     finish("semantics", M)
 end
@@ -998,6 +998,262 @@ scenarios["seed data fills a fresh install, never overwrites learned data"] = fu
     local mine = WhatTheDamageDB.samples[k]
     check(mine.ring[1] == 999 and mine.n == 1 and not mine.seeded, "learned entry not overwritten by seed")
     finish("seed existing", M2)
+end
+
+scenarios["armor model: Classic DR, rescales shared samples, fitted curve prior"] = function()
+    local M, ns = setup()
+    local Mit = ns.Mitigation
+    -- Classic formula: 1000 armor vs level 60 attacker -> 1000 / (1000 + 467.5*60 - 22167.5)
+    local dr60 = 1000 / (1000 + 5882.5)
+    check(math.abs(Mit:ArmorDR(1000, 60) - dr60) < 0.001, "DR at 60")
+    check(math.abs(Mit:ArmorDR(1000, 20) - 1000 / 3100) < 0.001, "DR below 60")
+    check(Mit:ArmorDR(1e7, 60) == 0.75, "DR capped at 75%")
+    check(Mit:ArmorAdjust(nil, 60) == 1, "unknown learned armor -> no change")
+    -- mock player armor is 1000: a sample learned at 0 armor shrinks by (1 - dr60)
+    check(math.abs(Mit:ArmorAdjust(0, 60) - (1 - dr60)) < 0.001, "rescale from 0 armor")
+    WhatTheDamageDB.profile.armorModel = false
+    check(Mit:ArmorAdjust(0, 60) == 1, "toggle off -> no rescale")
+    WhatTheDamageDB.profile.armorModel = true
+    -- fitted curve replaces the constant prior once it has enough samples
+    local before = ns.Priors:Estimate("melee", 60, "elite")
+    ns.Seed.meleeCurve = { elite = { perLevel = 10, n = 3 } }
+    check(ns.Priors:Estimate("melee", 60, "elite") == before, "curve ignored below 5 samples")
+    ns.Seed.meleeCurve.elite.n = 20
+    check(math.abs(ns.Priors:Estimate("melee", 60, "elite") - 600 * (1 - dr60)) < 0.01, "curve prior with armor")
+    ns.Seed.meleeCurve = nil
+    -- nameplate context is remembered by name for the damage meter
+    M.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local seen = ns.Units:Seen("Dark Caster")
+    check(seen and seen.level == 60 and seen.classification == "elite", "mob level remembered by name")
+    finish("armor", M)
+end
+
+scenarios["enemy spell tooltips remembered per mob name, used when spell ID is secret"] = function()
+    local M, ns = setup()
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "player")
+    M.advance(0.5)
+    ns.Estimator:Predict("player")
+    local known = WhatTheDamageDB.npcSpells["Dark Caster"]
+    check(known and known[9613] == 52, "Dark Caster -> Shadow Bolt 52 from tooltip")
+    check(ns.Priors:ForNpcByName("Dark Caster") == 52, "by-name prior")
+    check(ns.Priors:ForNpcByName("Nobody") == nil, "unknown mob -> nil")
+    M.finishCast("nameplate1")
+    finish("npcSpells", M)
+end
+
+scenarios["melee per hit from landed WOUND count when only melee hit us (log13)"] = function()
+    local M, ns = setup()
+    M.setCombat(true)
+    for _ = 1, 3 do M.fire("UNIT_COMBAT", "player", "WOUND", "", M.secret(), 1) end
+    for _ = 1, 9 do M.fire("UNIT_COMBAT", "player", "DODGE", "", 0, 1) end
+    M.advance(21.7)
+    -- log13: 140 melee from Bloodsail Raider over 21.7s; by-time guessed 12 hits -> 12 per hit (too low)
+    M.meterSpells = { { spellID = 6603, totalAmount = 140, amountPerSecond = 140 / 21.7,
+        combatSpellDetails = { unitName = "Sim Raider", classification = "normal", isMob = true, amount = 140 } } }
+    M.setCombat(false); M.advance(6)
+    local e = WhatTheDamageDB.samples["melee:name:Sim Raider"]
+    check(e and e.ring[1] == 47, "per hit = 140 / 3 wounds = 47, got " .. tostring(e and e.ring[1]))
+    check(e and e.armor == 1000, "armor stored with sample")
+    finish("wounds", M)
+end
+
+scenarios["armor cached per form: bear armor used in combat when armor is secret (log14)"] = function()
+    local M, ns = setup()
+    M.secretArmor = true
+    M.shift(1, 3000); M.advance(0.5)     -- bear out of combat: armor readable
+    M.shift(0, 900); M.advance(0.5)      -- back to caster
+    check(ns.Mitigation:PlayerArmor() == 900, "caster armor readable out of combat")
+    M.setCombat(true)
+    check(ns.Mitigation:PlayerArmor() == 900, "in combat, caster form -> cached caster armor")
+    M.shift(1); M.advance(0.5)           -- shift to bear mid-fight: armor secret
+    check(ns.Mitigation:PlayerArmor() == 3000, "in combat, bear form -> cached bear armor")
+    check(WhatTheDamageCharDB.byForm[5487].armor == 3000, "per-form cache saved per character, keyed by bear spell ID")
+    M.setCombat(false)
+    finish("form armor", M)
+end
+
+scenarios["caster mob's melee is not learned from a mixed fight (log14)"] = function()
+    local M = setup()
+    M.setCombat(true)
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "player"); M.advance(2)
+    M.finishCast("nameplate1"); M.advance(0.1); M.damage("player", 200); M.advance(10)
+    M.meterSpells = {
+        { spellID = 9613, totalAmount = 200, combatSpellDetails = { unitName = "Dark Caster", amount = 200 } },
+        { spellID = 6603, totalAmount = 40, amountPerSecond = 40 / 12,
+            combatSpellDetails = { unitName = "Dark Caster", classification = "elite", amount = 40 } } }
+    M.setCombat(false); M.advance(6)
+    check(not WhatTheDamageDB.samples["melee:name:Dark Caster"], "no melee sample for a mob that cast")
+    finish("caster melee", M)
+end
+
+scenarios["damage schools: hunter shots physical (armor), spells by school (resistance)"] = function()
+    local M, ns = setup()
+    local P = ns.Priors
+    check(P.ParseSchool("An aimed shot that increases ranged damage by 70.") == "Physical", "Aimed Shot -> Physical")
+    check(P.ParseSchool("Fires several missiles, hitting 3 targets for an additional 40 damage.") == "Physical", "Multi-Shot -> Physical")
+    check(P.ParseSchool("An instant shot that causes 15 Arcane damage.") == "Arcane", "Arcane Shot -> Arcane")
+    check(P.ParseSchool("Stings the target, causing 20 Nature damage over 15 sec.") == "Nature", "Serpent Sting -> Nature")
+    check(P.ParseSchool("Hurls a fiery ball that causes 50 to 60 Fire damage.") == "Fire", "Fireball -> Fire")
+    local Mit = ns.Mitigation
+    -- a physical cast learned by a 0-armor player shrinks for us (mock armor 1000), like melee
+    local phys = Mit:DefenseAdjust({ school = "Physical", armor = 0 }, 40)
+    check(phys < 1 and math.abs(phys - (1 - Mit:ArmorDR(1000, 40))) < 0.001, "physical cast uses armor")
+    -- fire: learned at 0 resist, we have 100 fire resist vs level 40 -> 1 - 0.75*100/200
+    M.resist[2] = 100
+    local fire = Mit:DefenseAdjust({ school = "Fire", resist = 0 }, 40)
+    check(math.abs(fire - (1 - 0.375)) < 0.001, "fire cast uses fire resistance, got " .. fire)
+    check(Mit:DefenseAdjust({ school = "mixed", resist = 0 }, 40) == 1, "mixed school unchanged")
+    check(Mit:DefenseAdjust({ school = "Frost" }, 40) == 1, "no learned resist -> unchanged")
+    finish("schools", M)
+end
+
+scenarios["weapon-based enemy shot: tooltip bonus + weapon hit, not just the bonus"] = function()
+    local M, ns = setup()
+    M.descriptions[19434] = "An aimed shot that increases ranged damage by 70."
+    check(ns.Priors:IsWeaponBased(19434), "Aimed Shot is weapon-based")
+    check(not ns.Priors:IsWeaponBased(9613), "Shadow Bolt is not")
+    M.setCombat(true)
+    M.startCast("nameplate1", 19434, "Aimed Shot", 3.0, "player")
+    M.advance(0.5)
+    local seg = ns.Estimator:Predict("player")[1]
+    local weapon = ns.Priors:Estimate("melee", 60, "elite")
+    check(seg and seg.amount > 70 and math.abs(seg.amount - (70 + weapon)) < 1,
+        "prediction = 70 + weapon hit " .. math.floor(weapon) .. ", got " .. tostring(seg and seg.amount))
+    M.finishCast("nameplate1"); M.setCombat(false)
+    finish("weapon shot", M)
+end
+
+scenarios["cast school: unknown tooltip -> no school (not 'mixed'), Fire tooltip -> Fire (log17)"] = function()
+    local M = setup()
+    local function fight(desc)
+        M.descriptions[20823] = desc
+        M.unit("nameplate1", { name = "Sim Mage", guid = "Creature-0-1-1-1-777-0001", level = 40,
+            classification = "normal", health = 3000, max = 3000, hostile = true })
+        M.setCombat(true)
+        M.startCast("nameplate1", 20823, "Fireball", 2.0, "player"); M.advance(2)
+        M.finishCast("nameplate1"); M.advance(0.1); M.damage("player", 150); M.advance(5)
+        M.meterSpells = { { spellID = 20823, totalAmount = 150,
+            combatSpellDetails = { unitName = "Sim Mage", amount = 150 } } }
+        M.setCombat(false); M.advance(6)
+        return WhatTheDamageDB.samples["cast:name:Sim Mage"]
+    end
+    local e = fight(nil)
+    check(e and e.school == nil, "no tooltip -> school unknown, got " .. tostring(e and e.school))
+    e = fight("Hurls a fiery ball that causes 140 to 180 Fire damage.")
+    check(e and e.school == "Fire" and e.resist == 0, "Fire tooltip -> Fire with resist, got " .. tostring(e and e.school))
+    finish("cast school", M)
+end
+
+scenarios["own DoT segments keep a stable order while DoTs come and go (log18 flicker)"] = function()
+    local M, ns = setup()
+    local ids = { 172, 980, 348, 1120, 30108, 589 }
+    for i, id in ipairs(ids) do
+        M.descriptions[id] = "Causes " .. (100 + i) .. " Shadow damage over 18 sec."
+    end
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local function order()
+        local out = {}
+        for _, s in ipairs(ns.Estimator:Predict("target")) do
+            if s.kind == "dot:mine" then out[#out + 1] = s.label end
+        end
+        return table.concat(out, ",")
+    end
+    for _, id in ipairs(ids) do
+        M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g" .. id, id); M.advance(0.3)
+    end
+    local first = order()
+    local stable = true
+    for _ = 1, 20 do
+        M.advance(0.5)
+        local now = order()
+        -- the same DoTs must stay in the same relative order (some may expire: compare prefix-free)
+        if now ~= "" and not first:find(now, 1, true) and now ~= first then stable = false end
+    end
+    check(first ~= "" and stable, "DoT order stable over ticks: " .. first)
+    M.setCombat(false)
+    finish("dot order", M)
+end
+
+scenarios["own cast-time DoTs (Immolate, Corruption) predicted while casting (log18)"] = function()
+    local M, ns = setup()
+    M.descriptions[348] = "Burns the enemy for 25 Fire damage and then an additional 40 Fire damage over 15 sec."
+    M.descriptions[172] = "Corrupts the target, causing 40 damage over 12 sec."
+    local d = ns.Priors.ParseDescription(348)
+    check(d and d.direct == 25 and d.dot == 40, "Immolate: direct 25 + dot 40, got " .. tostring(d and d.direct))
+    local c = ns.Priors.ParseDescription(172)
+    check(c and c.direct == nil and c.dot == 40, "Corruption: dot only")
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local function outgoing()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then return s.amount end end
+    end
+    M.startCast("player", 348, "Immolate", 2.0, "nameplate1"); M.advance(0.5)
+    check(outgoing() == 65, "Immolate while casting shows direct + dot = 65, got " .. tostring(outgoing()))
+    M.finishCast("player"); M.advance(2)
+    M.startCast("player", 172, "Corruption", 2.0, "nameplate1"); M.advance(0.5)
+    check(outgoing() == 40, "Corruption while casting shows its dot = 40, got " .. tostring(outgoing()))
+    M.finishCast("player"); M.setCombat(false)
+    finish("cast dots", M)
+end
+
+scenarios["pets: enemy melee and casts aimed at my pet are predicted on the pet"] = function()
+    local M, ns = setup()
+    M.unit("pet", { name = "Voidwalker", guid = "Pet-0-1-1-1-1860-0001", level = 60, health = 3000, max = 3000 })
+    check(ns.Units:GroupOf("pet") == "pets" and ns.Units:GroupOf("partypet2") == "pets", "pet units are the pets group")
+    check(ns.Units:IsWatched("pet"), "pets watched by default")
+    M.units.nameplate1.inCombat, M.units.nameplate1.target = true, "pet"
+    M.setCombat(true); M.advance(0.5)
+    local kinds = {}
+    for _, s in ipairs(ns.Estimator:Predict("pet")) do kinds[s.kind] = s end
+    check(kinds.melee ~= nil, "mob meleeing the pet -> melee segment on the pet")
+    local onMe = false
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "melee" then onMe = true end end
+    check(not onMe, "not on me")
+    M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "pet"); M.advance(0.5)
+    kinds = {}
+    for _, s in ipairs(ns.Estimator:Predict("pet")) do kinds[s.kind] = s end
+    check(kinds.cast and kinds.cast.amount > 0, "cast aimed at the pet -> cast segment on the pet")
+    M.finishCast("nameplate1"); M.setCombat(false)
+    finish("pets", M)
+end
+
+scenarios["pet frame without a unit does not break attaching (log19: nothing showed)"] = function()
+    local M, ns = setup()
+    local f = M.compactPetFrame(1, nil)
+    local ok, err = pcall(ns.Overlay.AttachGroupFrames, ns.Overlay)
+    check(ok, "attach with unit-less pet frame: " .. tostring(err))
+    M.advance(0.5) -- overlay ticker keeps running
+    M.unit("partypet1", { name = "Wolf", guid = "Pet-0-1-1-1-2-0002", level = 20, health = 500, max = 800 })
+    f.unit, f.displayedUnit = "partypet1", "partypet1"
+    M.advance(0.5)
+    finish("pet frame nil unit", M)
+end
+
+scenarios["own DoTs stay on their mob across target changes (target frame + nameplate)"] = function()
+    local M, ns = setup()
+    M.descriptions[172] = "Corrupts the target, causing 60 Shadow damage over 12 sec."
+    M.unit("nameplate2", { name = "Other", guid = "Creature-0-1-1-1-5678-0002", level = 60,
+        classification = "normal", health = 8000, max = 8000, hostile = true })
+    M.fire("NAME_PLATE_UNIT_ADDED", "nameplate1"); M.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+    local function dots(unit)
+        local n = 0
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.kind == "dot:mine" then n = n + 1 end end
+        return n
+    end
+    M.setTarget("nameplate1"); M.setCombat(true)
+    M.units.player.target = "nameplate1"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g1", 172); M.advance(0.5)
+    check(dots("target") == 1, "Corruption on target A")
+    check(dots("nameplate1") == 0, "A's plate: drawn by the target overlay while A is target")
+    M.setTarget("nameplate2"); M.units.player.target = "nameplate2"; M.advance(0.5)
+    check(dots("target") == 0, "new target B has none")
+    check(dots("nameplate1") == 1, "A's nameplate still shows its Corruption")
+    check(ns.OwnDots:Has("nameplate1"), "A's plate gets an overlay")
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.advance(0.5)
+    check(dots("target") == 1, "back on A: Corruption is still there")
+    M.advance(13)
+    check(dots("target") == 0, "expires on schedule")
+    M.setCombat(false)
+    finish("dots per mob", M)
 end
 
 local names = {}

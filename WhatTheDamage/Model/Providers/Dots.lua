@@ -27,7 +27,7 @@ ns.Estimator:Register({
         for _, d in ipairs(ns.Auras:Dots(unit)) do
             local prior, isDot = tickValue(d)
             -- our DoTs on the target come from Track/OwnDots (works in combat); don't double count
-            local ownOnTarget = unit == "target" and d.origin == "mine"
+            local ownOnTarget = (unit == "target" or unit:find("^nameplate%d") ~= nil) and d.origin == "mine"
             if isDot and d.spellId and not ownOnTarget then
                 -- all remaining ticks (unknown expiry: assume one more tick)
                 local interval = ns.Priors:TickInterval(d.spellId)

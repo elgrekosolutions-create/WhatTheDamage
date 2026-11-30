@@ -4,12 +4,13 @@ local _, ns = ...
 local Units = {}
 ns.Units = Units
 
-Units.IMPLEMENTED = { player = true, target = true, party = true, raid = true, nameplates = true }
+Units.IMPLEMENTED = { player = true, target = true, party = true, raid = true, nameplates = true, pets = true }
 
 function Units:GroupOf(unit)
     if unit == "player" then return "player" end
     if unit == "target" then return "target" end
     if unit == "focus" then return "focus" end
+    if unit == "pet" or unit:find("^partypet%d") or unit:find("^raidpet%d") then return "pets" end
     if unit:find("^party%d") then return "party" end
     if unit:find("^raid%d") then return "raid" end
     if unit:find("^nameplate%d") then return "nameplates" end
@@ -43,10 +44,32 @@ end
 
 --- Visible nameplate unit tokens (set).
 local nameplates = {}
-ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true end)
+
+-- Mob context by name: the damage meter only reports names, so remember level/classification
+-- whenever a nameplate shows them readably. Session-only, capped.
+local seen, seenCount, SEEN_MAX = {}, 0, 500
+local function remember(unit)
+    local S = ns.Secret
+    local name, level = S.Str(UnitName(unit)), S.Num(UnitLevel(unit))
+    if not name or not level or level <= 0 then return end
+    if not seen[name] then
+        if seenCount >= SEEN_MAX then wipe(seen); seenCount = 0 end
+        seenCount = seenCount + 1
+    end
+    seen[name] = { level = level, classification = S.Str(UnitClassification(unit)) }
+end
+--- { level, classification } last seen for a mob name, or nil.
+function Units:Seen(name) return name and seen[name] end
+
+ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(unit) end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) nameplates[unit] = nil end)
 function Units:Nameplates()
     return nameplates
+end
+
+--- Pet units (ours, party members', raid members'): they get the full incoming-damage prediction.
+function Units:IsPet(unit)
+    return unit ~= nil and self:GroupOf(unit) == "pets"
 end
 
 --- Static info about a unit; every field may be nil if secret.

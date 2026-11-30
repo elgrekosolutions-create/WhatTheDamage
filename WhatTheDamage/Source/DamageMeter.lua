@@ -27,6 +27,23 @@ end
 
 ns.DamageMeter = { doneIDs = {} }
 
+--- School of a damage-taken entry: a school field on the meter entry if it has one, else the tooltip.
+--- First miss per spell (dev mode) logs the tooltip text + entry fields, to find where Forever keeps it.
+local schoolMissLogged = {}
+function ns.DamageMeter.SchoolOfEntry(sp, id)
+    local S = ns.Secret
+    local mask = S.Num(sp.school) or S.Num(sp.spellSchool) or S.Num(sp.damageSchool)
+        or (type(sp.combatSpellDetails) == "table" and not S.Is(sp.combatSpellDetails)
+            and (S.Num(sp.combatSpellDetails.school) or S.Num(sp.combatSpellDetails.spellSchool)))
+    local school = ns.Priors.SchoolFromMask(mask) or ns.Priors:SchoolOf(id)
+    if not school and ns.db.devMode and id and not schoolMissLogged[id] then
+        schoolMissLogged[id] = true
+        ns.Log:Info("meter", "school unknown for", id, "tooltip=" .. tostring(ns.Priors:DescriptionText(id)))
+        dumpTable("school-miss." .. id, sp)
+    end
+    return school
+end
+
 local MELEE_SPELL = 6603 -- "Attack"
 local ASSUMED_SWING = 2.0  -- mob swing speed is secret in combat; 2.0s is the common default
 local READ_DELAY = 5       -- meter totals lag behind combat end (1.5s read got 148, later 507)
@@ -41,7 +58,7 @@ local READ_DELAY = 5       -- meter totals lag behind combat end (1.5s read got 
 ---   melee:zone:<zone>:<class>      (usable in instance combat: zone + classification readable)
 --- Every non-melee spell seen here is remembered as "damaging" (lets Dots tell real DoTs from
 --- harmless debuffs like Infected Wound).
-local function learnTaken(sp, fightDuration)
+local function learnTaken(sp, fightDuration, fctx)
     local S = ns.Secret
     local id = S.Num(sp.spellID)
     local d = sp.combatSpellDetails
@@ -56,12 +73,26 @@ local function learnTaken(sp, fightDuration)
         local agg = ns.DamageMeter.castAgg
         if agg then
             agg.total = agg.total + amount
-            if name and name ~= "" then agg.byName[name] = (agg.byName[name] or 0) + amount end
+            if name and name ~= "" then
+                agg.byName[name] = (agg.byName[name] or 0) + amount
+                -- damage school per mob, so cast samples get the right defense (armor vs resistance)
+                local school = ns.DamageMeter.SchoolOfEntry(sp, id) or "?"
+                agg.schools[name] = agg.schools[name] or {}
+                agg.schools[name][school] = true
+            end
+            agg.allSchools[ns.DamageMeter.SchoolOfEntry(sp, id) or "?"] = true
         end
     end
     if not name or name == "" then return end
 
     if id == MELEE_SPELL then
+        -- a mob that cast at us spent the fight casting: its few melee hits can't be counted
+        -- (log14: Bloodsail Mage, 40 melee over 29s of Fireballs -> "16 hits of 3")
+        local _, castsBy = ns.Casts:EnemyCounts()
+        if castsBy[name] and not (fctx and fctx.onlyMelee) then
+            ns.Log:Info("learn", "melee", name, "skipped: caster (" .. castsBy[name] .. " casts), hits not countable")
+            return
+        end
         -- Hit count is unknown. total/amountPerSecond = active time, BUT amountPerSecond is
         -- total / METER session length, which is sometimes bogus (12s fight reported as 314s).
         --  * active time plausible (<= our fight +20%): trust it -> hits by time
@@ -70,22 +101,40 @@ local function learnTaken(sp, fightDuration)
         local aps = S.Num(sp.amountPerSecond)
         local active = (aps and aps > 0) and (amount / aps) or nil
         local plausible = active and (not fightDuration or active <= fightDuration * 1.2)
-        local hits
-        if plausible then
+        local hits, method
+        local byWounds = fctx and fctx.onlyMelee and fctx.wounds > 0 and fctx.meleeTotal > 0
+        if byWounds then
+            -- only melee hit us this fight: every WOUND was a swing that landed
+            hits = math.max(1, math.floor(amount / (fctx.meleeTotal / fctx.wounds) + 0.5))
+            method = "(by wounds " .. fctx.wounds .. ", avoided " .. fctx.avoided .. ")"
+        elseif plausible then
             hits = math.floor(active / ASSUMED_SWING + 0.5) + 1
+            method = "(by time)"
         else
             local capped = fightDuration or ASSUMED_SWING
             local byTime = math.floor(capped / ASSUMED_SWING + 0.5) + 1
             local prior = ns.Priors:Estimate("melee", UnitLevel("player"), class)
             hits = math.min(byTime, math.max(1, math.floor(amount / prior + 0.5)))
+            method = "(meter time bogus, conservative)"
         end
         local perHit = amount / hits
-        local meta = { name = "Melee", kind = "melee", srcName = name, classification = class }
+        local seenMob = ns.Units:Seen(name)
+        local armor = ns.Mitigation:PlayerArmor()
+        local meta = { name = "Melee", kind = "melee", srcName = name, classification = class,
+            level = seenMob and seenMob.level, plevel = S.Num(UnitLevel("player")), armor = armor,
+            zone = S.Str(GetRealZoneText()), form = ns.Mitigation:Form() }
+        if ns.db.devMode and seenMob and armor then
+            local fitted = ns.Priors:FittedMelee(seenMob.level, class)
+            local dr = ns.Mitigation:ArmorDR(armor, seenMob.level)
+            ns.Log:Info("armor", "check", name, "lvl=" .. seenMob.level, "armor=" .. armor,
+                string.format("dr=%.1f%%", dr * 100), "learned=" .. math.floor(amount / hits + 0.5),
+                "curve=" .. (fitted and math.floor(fitted * (1 - dr) + 0.5) or "n/a"))
+        end
         ns.Samples:Add("melee:name:" .. name, perHit, 1, meta)
         ns.Samples:Add(ns.Samples:ZoneMeleeKey(class), perHit, 1, meta)
         ns.Log:Info("learn", "melee", name, class, "perHit=" .. math.floor(perHit + 0.5),
             "total=" .. amount, string.format("active=%s hits=%d %s", tostring(active and math.floor(active * 10) / 10), hits,
-                plausible and "(by time)" or "(meter time bogus, conservative)"))
+                method))
     elseif fightDuration and fightDuration >= 3 then
         local key = "rate:name:" .. name .. ":" .. id
         ns.Samples:Add(key, amount / fightDuration, 1, { name = name, kind = "rate", srcName = name, classification = class })
@@ -146,7 +195,7 @@ local function noteDoneIDs(spells)
     ns.DamageMeter.doneIDs = ids
 end
 
-local function readType(typeName, sessionType, learn, fightDuration)
+local function readType(typeName, sessionType, learn, fightDuration, fctx)
     local dmType = Enum.DamageMeterType and Enum.DamageMeterType[typeName]
     if not dmType then
         ns.Log:Warn("meter", "no Enum.DamageMeterType." .. typeName)
@@ -165,6 +214,15 @@ local function readType(typeName, sessionType, learn, fightDuration)
     end
     ns.Log:Info("meter", typeName, "total=", src.totalAmount, "spells=", #spells,
         "meterDuration=", meterDuration, "ourFight=", fightDuration)
+    if fctx then
+        -- fight-wide melee context for hit counting (see learnTaken)
+        local onlyMelee, meleeTotal = #spells > 0, 0
+        for _, sp in ipairs(spells) do
+            local sid, tot = ns.Secret.Num(sp.spellID), ns.Secret.Num(sp.totalAmount)
+            if sid ~= MELEE_SPELL then onlyMelee = false elseif tot then meleeTotal = meleeTotal + tot end
+        end
+        fctx.onlyMelee, fctx.meleeTotal = onlyMelee and fctx.unreadable == 0, meleeTotal
+    end
     local saved = {}
     for i, sp in ipairs(spells) do
         local id = ns.Secret.Num(sp.spellID)
@@ -173,7 +231,7 @@ local function readType(typeName, sessionType, learn, fightDuration)
             "total=", sp.totalAmount, "from=", sp.creatureName)
         if i == 1 and ns.db.debug then dumpTable(typeName .. ".spell1", sp) end
         -- learning (sample writes, logging) runs in the background queue, a few entries per frame
-        if learn then ns.Util.Queue(function() learn(sp, fightDuration) end) end
+        if learn then ns.Util.Queue(function() learn(sp, fightDuration, fctx) end) end
         saved[#saved + 1] = { id = id, total = ns.Secret.Num(sp.totalAmount), from = ns.Secret.Str(sp.creatureName) }
     end
     return saved
@@ -181,22 +239,38 @@ end
 
 --- After all DamageTaken entries are learned: non-melee damage / enemy casts landed on us.
 --- Includes enemy DoT ticks too (can't separate them), so it errs high (a safer warning).
+--- One known school -> its name and the player's defense against it now; several -> "mixed";
+--- none known -> nil. Unknown ("?") entries say nothing either way.
+local function schoolMeta(set, meta)
+    local only, n = nil, 0
+    for s in pairs(set or {}) do
+        if s ~= "?" then only = s; n = n + 1 end
+    end
+    if n ~= 1 then meta.school = n > 1 and "mixed" or nil; return meta end
+    meta.school = only
+    if only == "Physical" then meta.armor = ns.Mitigation:PlayerArmor()
+    else meta.resist = ns.Mitigation:PlayerResist(only) end
+    return meta
+end
+
 local function learnEnemyCasts(agg)
     local count, byName = ns.Casts:EnemyCounts()
     if count == 0 or agg.total <= 0 then return end
     for name, n in pairs(byName) do
         local dmg = agg.byName[name]
         if dmg and dmg > 0 then
-            ns.Samples:Add("cast:name:" .. name, dmg / n, 1, { name = "Enemy cast", kind = "enemycast", srcName = name })
-            ns.Log:Info("learn", "cast:name:" .. name, "perCast=" .. math.floor(dmg / n + 0.5), "casts=" .. n)
+            local meta = schoolMeta(agg.schools[name], { name = "Enemy cast", kind = "enemycast", srcName = name })
+            ns.Samples:Add("cast:name:" .. name, dmg / n, 1, meta)
+            ns.Log:Info("learn", "cast:name:" .. name, "perCast=" .. math.floor(dmg / n + 0.5), "casts=" .. n,
+                "school=" .. tostring(meta.school), "resist=" .. tostring(meta.resist), "armor=" .. tostring(meta.armor))
         end
     end
     local zoneKey = "cast:zone:" .. tostring(GetRealZoneText() or "?")
-    ns.Samples:Add(zoneKey, agg.total / count, 1, { name = "Enemy cast", kind = "enemycast" })
+    ns.Samples:Add(zoneKey, agg.total / count, 1, schoolMeta(agg.allSchools, { name = "Enemy cast", kind = "enemycast" }))
     ns.Log:Info("learn", zoneKey, "perCast=" .. math.floor(agg.total / count + 0.5), "casts=" .. count, "dmg=" .. agg.total)
 end
 
-local function read(fightDuration)
+local function read(fightDuration, fctx)
     if not C_DamageMeter then
         ns.Log:Warn("meter", "C_DamageMeter not available")
         return
@@ -209,9 +283,9 @@ local function read(fightDuration)
         version = ns.version, build = ns.build,
         taken = (function()
             -- aggregate is filled by the queued learnTaken jobs, consumed by a job queued after them
-            local agg = { total = 0, byName = {} }
+            local agg = { total = 0, byName = {}, schools = {}, allSchools = {} }
             ns.Util.Queue(function() ns.DamageMeter.castAgg = agg end)
-            local r = readType("DamageTaken", sessionType, learnTaken, fightDuration)
+            local r = readType("DamageTaken", sessionType, learnTaken, fightDuration, fctx)
             ns.Util.Queue(function()
                 ns.DamageMeter.castAgg = nil
                 if fightDuration then learnEnemyCasts(agg) end
@@ -237,6 +311,9 @@ end)
 ns:On("PLAYER_REGEN_ENABLED", function()
     local fight = combatStart and (GetTime() - combatStart) or nil
     combatStart = nil
+    -- snapshot now: hits after combat ends belong to nothing
+    local f = ns.Misses and ns.Misses.fight
+    local hits = f and { wounds = f.wounds, avoided = f.avoided, unreadable = f.unreadable } or nil
     readToken = readToken + 1
     local mine = readToken
     C_Timer.After(READ_DELAY, function()
@@ -244,7 +321,7 @@ ns:On("PLAYER_REGEN_ENABLED", function()
         ns.Util.Queue(function()
             -- the queue pauses in combat: if another pull started meanwhile, "Current" is a different fight
             if mine ~= readToken then return end
-            read(fight)
+            read(fight, hits)
         end)
     end)
 end)

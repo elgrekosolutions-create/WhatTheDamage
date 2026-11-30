@@ -7,7 +7,13 @@ local _, ns = ...
 local OwnDots = {}
 ns.OwnDots = OwnDots
 
-local dots = {}  -- [spellID] = { spellID, name, icon, expires, guid }
+-- [key] = { spellID, name, icon, expires, guid }, key = "<mob GUID>:<spellID>".
+-- Per mob, so DoTs on the mob you just left survive a target change (and show on its nameplate).
+-- Mob GUID unreadable (secret, e.g. instance combat): key "?:<spellID>", bound to the current target
+-- and dropped on target change, like before.
+local dots = {}
+
+local function keyOf(guid, spellID) return (guid or "?") .. ":" .. spellID end
 
 local function targetGUID()
     return ns.Secret.Str(UnitGUID("target"))
@@ -21,13 +27,16 @@ ns:On("ID_CAST_LANDED", function(rec)
     -- Early reapplication (classic-style): the DoT restarts with full duration and a new tick
     -- timer; the old application's unticked damage is lost. Keep the old one in `prev` so a
     -- resisted recast restores it instead of wiping a DoT that is still ticking.
-    local old = dots[rec.spellID]
+    local guid = targetGUID()
+    local key = keyOf(guid, rec.spellID)
+    local old = dots[key]
     if old and old.expires <= GetTime() then old = nil end
     if old then old.prev = nil end -- only one level of history
-    dots[rec.spellID] = {
+    dots[key] = {
+        key = key,
         spellID = rec.spellID, name = rec.name, icon = rec.icon, origin = "mine",
         castT = GetTime(), applied = applied, applied0 = applied, expires = applied + parts.over,
-        over = parts.over, interval = ns.Priors:TickInterval(rec.spellID), guid = targetGUID(),
+        over = parts.over, interval = ns.Priors:TickInterval(rec.spellID), guid = guid,
         prev = old,
     }
     if old then ns.Log:Debug("owndot", "refreshed", rec.name, string.format("%.1fs early", old.expires - GetTime())) end
@@ -35,10 +44,9 @@ ns:On("ID_CAST_LANDED", function(rec)
 end)
 
 ns:On("PLAYER_TARGET_CHANGED", function()
-    local guid = targetGUID()
-    for id, d in pairs(dots) do
-        -- keep only if we can prove it's the same mob (GUIDs readable and equal)
-        if not (guid and d.guid and guid == d.guid) then dots[id] = nil end
+    -- DoTs on a known mob stay (they keep ticking there); ones we couldn't tie to a mob can't follow it
+    for key, d in pairs(dots) do
+        if not d.guid then dots[key] = nil end
     end
 end)
 
@@ -57,8 +65,10 @@ local MAX_DRIFT = 0.4
 ns:On("UNIT_HEALTH", function(unit)
     if unit ~= "target" then return end
     local now = GetTime()
+    local tguid = targetGUID()
     local match, matchDelta, matches = nil, nil, 0
     for _, d in pairs(dots) do
+        if d.guid == tguid then
         local k = math.floor((now - d.applied) / d.interval + 0.5)
         if k >= 1 and now < d.expires + SYNC_WINDOW then
             local delta = now - (d.applied + k * d.interval)
@@ -66,6 +76,7 @@ ns:On("UNIT_HEALTH", function(unit)
                 matches = matches + 1
                 match, matchDelta = d, delta
             end
+        end
         end
     end
     if matches ~= 1 or matchDelta == 0 then return end
@@ -79,17 +90,18 @@ ns:On("UNIT_HEALTH", function(unit)
 end)
 
 --- A cast of ours missed / was resisted / target immune: that DoT never got applied.
-function OwnDots:Cancel(spellID)
-    local d = dots[spellID]
+--- `key` comes from Recent().
+function OwnDots:Cancel(key)
+    local d = dots[key]
     if not d then return end
     -- a resisted REFRESH: the previous application is still ticking -> restore it
     local prev = d.prev
     if prev and prev.expires > GetTime() then
-        dots[spellID] = prev
-        ns.Log:Info("owndot", "refresh missed, previous application kept", d.name, spellID)
+        dots[key] = prev
+        ns.Log:Info("owndot", "refresh missed, previous application kept", d.name, d.spellID)
     else
-        dots[spellID] = nil
-        ns.Log:Info("owndot", "cancelled (miss)", d.name, spellID)
+        dots[key] = nil
+        ns.Log:Info("owndot", "cancelled (miss)", d.name, d.spellID)
     end
 end
 
@@ -97,22 +109,58 @@ end
 function OwnDots:Recent(window)
     local best
     local now = GetTime()
-    for id, d in pairs(dots) do
-        if now - d.castT <= window and (not best or d.castT > dots[best].castT) then best = id end
+    for key, d in pairs(dots) do
+        if now - d.castT <= window and (not best or d.castT > dots[best].castT) then best = key end
     end
     return best
 end
 
 --- Active own DoTs on the current target.
-function OwnDots:OnTarget()
+-- Stable segment order: oldest first (next to the HP edge), then spell ID. pairs() order changes when
+-- DoTs come and go, which swapped segments every tick and made an overkill bar flicker (log18).
+local function byApplied(a, b)
+    if a.applied0 ~= b.applied0 then return (a.applied0 or 0) < (b.applied0 or 0) end
+    return (a.spellID or 0) < (b.spellID or 0)
+end
+
+local function prune(now)
+    for key, d in pairs(dots) do
+        if d.expires <= now then dots[key] = nil end
+    end
+end
+
+--- Active own DoTs on `unit` (target or a nameplate), matched by mob GUID. Unreadable GUID: only the
+--- target, and only DoTs we couldn't tie to a mob either.
+function OwnDots:On(unit)
     local out = {}
-    if not UnitExists("target") or ns.Secret.Bool(UnitIsDeadOrGhost("target")) then
-        wipe(dots)
+    if not UnitExists(unit) then return out end
+    local guid = ns.Secret.Str(UnitGUID(unit))
+    if ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then
+        -- it died: its DoTs are over
+        for key, d in pairs(dots) do
+            if d.guid == guid or (not d.guid and unit == "target") then dots[key] = nil end
+        end
         return out
     end
+    if not guid and unit ~= "target" then return out end
     local now = GetTime()
-    for id, d in pairs(dots) do
-        if d.expires <= now then dots[id] = nil else out[#out + 1] = d end
+    prune(now)
+    for _, d in pairs(dots) do
+        if d.guid == guid then out[#out + 1] = d end
     end
+    table.sort(out, byApplied)
     return out
+end
+
+function OwnDots:OnTarget() return self:On("target") end
+
+--- Does `unit` have any of our DoTs? (decides which enemy nameplates get an overlay)
+function OwnDots:Has(unit)
+    local guid = ns.Secret.Str(UnitGUID(unit))
+    if not guid then return false end
+    local now = GetTime()
+    for _, d in pairs(dots) do
+        if d.guid == guid and d.expires > now then return true end
+    end
+    return false
 end

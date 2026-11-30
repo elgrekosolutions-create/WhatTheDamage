@@ -52,6 +52,23 @@ function Probe:Run(reason)
     add("UnitCastingInfo target", R(UnitCastingInfo, "target"))
     add("UnitChannelInfo target", R(UnitChannelInfo, "target"))
     add("UnitArmor player", R(UnitArmor, "player"))
+    -- form/stance + defensive stats: can we read them in combat? (cached per form if not)
+    add("GetShapeshiftFormID", R(GetShapeshiftFormID))
+    add("GetShapeshiftForm", R(GetShapeshiftForm))
+    add("C_Item.IsEquippedItemType Shields", R(C_Item and C_Item.IsEquippedItemType, "Shields"))
+    add("GetShapeshiftFormInfo current", R(GetShapeshiftFormInfo, GetShapeshiftForm and GetShapeshiftForm() or 0))
+    add("GetNumShapeshiftForms", R(GetNumShapeshiftForms))
+    for school, index in pairs(ns.Mitigation.RESIST_INDEX) do
+        add("UnitResistance player " .. school, R(UnitResistance, "player", index))
+    end
+    add("GetDodgeChance", R(GetDodgeChance))
+    add("GetParryChance", R(GetParryChance))
+    add("GetBlockChance", R(GetBlockChance))
+    add("GetShieldBlock", R(GetShieldBlock))
+    add("UnitDefense player", R(UnitDefense or function() end, "player"))
+    add("UnitClass party1", R(UnitClass, "party1"))
+    add("UnitArmor party1", R(UnitArmor, "party1"))
+    add("GetInventoryItemID party1 offhand", R(GetInventoryItemID, "party1", 17))
     add("UnitGetIncomingHeals player", R(UnitGetIncomingHeals, "player"))
     add("UnitGetTotalAbsorbs player", R(UnitGetTotalAbsorbs, "player"))
     add("aura player HARMFUL", aura("player", "HARMFUL"))
@@ -79,6 +96,21 @@ local function auto(reason, delay)
 end
 
 ns:On("PLAYER_REGEN_DISABLED", function() auto("combat start", 1.5) end)
+-- form/stance changes: is the form readable, and what armor/avoidance does it have (out of combat)?
+local lastLoggedForm
+ns:On("UPDATE_SHAPESHIFT_FORM", function()
+    if not (ns.db and ns.db.devMode) then return end
+    C_Timer.After(0.3, function()
+        local R = ns.Secret.DescribeReturns
+        local form = ns.Mitigation:Form()
+        if form == lastLoggedForm then return end -- the event fires 3-4 times per shift (log15)
+        lastLoggedForm = form
+        local c = ns.Mitigation:FormStats() or {}
+        ns.Log:Info("probe", "form changed: index=" .. R(GetShapeshiftForm), "spell=" .. tostring(form),
+            "combat=" .. tostring(InCombatLockdown()), "armor now=" .. R(UnitArmor, "player"),
+            "cached armor=" .. tostring(c.armor), "dodge=" .. tostring(c.dodge))
+    end)
+end)
 ns:On("ENCOUNTER_START", function(_, name) Probe.inEncounter = true; auto("encounter " .. tostring(name), 2) end)
 ns:On("ENCOUNTER_END", function() Probe.inEncounter = false end)
 ns:On("PLAYER_ENTERING_WORLD", function(isLogin, isReload)

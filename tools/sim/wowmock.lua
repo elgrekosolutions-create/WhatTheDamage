@@ -287,7 +287,25 @@ end
 function UnitIsDeadOrGhost(u) local x = U(u); return x ~= nil and (x.health or 1) <= 0 end
 function UnitAffectingCombat(u) local x = U(u); return x ~= nil and (x.inCombat or false) end
 function UnitAttackSpeed(u) local x = U(u); return x and x.swing or 2.0 end
-function UnitArmor() return 1000, 1000 end
+-- armor/avoidance are secret in combat in game (log13/14); M.secretArmor reproduces that
+M.armor, M.form = 1000, 0
+function UnitArmor()
+    if M.secretArmor and M.inCombat then return M.secret(), M.secret() end
+    return M.armor, M.armor
+end
+function GetShapeshiftForm() return M.form end
+local FORM_SPELL = { [1] = 5487, [3] = 768, [4] = 783 } -- druid, from log15
+function GetShapeshiftFormInfo(i) return 136116, true, true, FORM_SPELL[i] or i end
+M.resist = {}
+function UnitResistance(_, i)
+    if M.secretArmor and M.inCombat then return M.secret(), M.secret() end
+    return M.resist[i] or 0, M.resist[i] or 0
+end
+function M.shift(form, armor)
+    M.form = form
+    if armor then M.armor = armor end
+    M.fire("UPDATE_SHAPESHIFT_FORM")
+end
 function UnitGetIncomingHeals() return 0 end
 function UnitGetTotalAbsorbs() return 0 end
 function InCombatLockdown() return M.inCombat end
@@ -368,6 +386,16 @@ C_DamageMeter = {
 --- Blizzard compact party frame member (protected) showing `unit`.
 function M.compactPartyFrame(i, unit)
     local f = newFrame("Button", "CompactPartyFrameMember" .. i, UIParent)
+    f._protected = true
+    f.unit, f.displayedUnit = unit, unit
+    f.healthBar = newFrame("StatusBar", nil, f)
+    f.healthBar._protected = true
+    return f
+end
+
+--- Compact party pet frame; unit may be nil (frame exists before a pet is out, log19).
+function M.compactPetFrame(i, unit)
+    local f = newFrame("Button", "CompactPartyFramePet" .. i, UIParent)
     f._protected = true
     f.unit, f.displayedUnit = unit, unit
     f.healthBar = newFrame("StatusBar", nil, f)

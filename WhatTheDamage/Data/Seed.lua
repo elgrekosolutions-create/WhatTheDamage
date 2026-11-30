@@ -2,7 +2,7 @@
 -- Starter data for new users: added to WhatTheDamageDB only for keys the user has not learned yet.
 local _, ns = ...
 ns.Seed = {
-    version = 1795993976,
+    version = 1795994482,
     samples = {
         ["cast:name:Bloodsail Mage"] = { ring = { 274, 340, 151, 325, 212, 230, 202, 189 }, name = "Enemy cast", src = "Bloodsail Mage", kind = "enemycast" },
         ["cast:zone:Stranglethorn Vale"] = { ring = { 274, 340, 151, 325, 212, 230, 202, 189 }, name = "Enemy cast", kind = "enemycast" },
@@ -23,6 +23,10 @@ ns.Seed = {
         ["rate:name:Embi Horncut:1824"] = { ring = { 43 }, name = "Embi Horncut", src = "Embi Horncut", kind = "rate" },
         ["rate:name:Embi Horncut:5201"] = { ring = { 43 }, name = "Embi Horncut", src = "Embi Horncut", kind = "rate" },
         ["rate:name:Nimzowitsch Larsen:15208"] = { ring = { 223 }, name = "Nimzowitsch Larsen", src = "Nimzowitsch Larsen", kind = "rate" },
+    },
+    meleeCurve = {
+    },
+    npcSpells = {
     },
     damaging = {
         [13897] = true,

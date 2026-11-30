@@ -15,6 +15,7 @@ ns.Defaults = {
             focus = false,
             party = true,       -- party frames: my HoTs
             raid = true,        -- raid frames: my HoTs
+            pets = true,        -- my pet + party/raid pets: incoming casts, melee, my HoTs
             nameplates = true,  -- target's predictions also on the target's nameplate
         },
         sampleWindow = 20,      -- average of the last N hits
@@ -30,6 +31,7 @@ ns.Defaults = {
         detectMisses = true,          -- UNIT_COMBAT miss/resist/immune removes the cast + DoT (reload)
         showGuesses = false,          -- casts with no learned data and no readable rank: level-based guess
         includeMelee = true,          -- auto-attack segments from mobs on you
+        armorModel = true,            -- rescale melee by armor (Classic formula, unconfirmed for Forever)
         showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
         standaloneBar = false,  -- force our own bar even if a player frame is found

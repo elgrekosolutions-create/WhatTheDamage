@@ -20,14 +20,16 @@ local function targetGUID()
 end
 
 ns:On("ID_CAST_LANDED", function(rec)
-    if rec.unit ~= "player" or not rec.spellID or rec.targetsTarget ~= true then return end
+    if rec.unit ~= "player" or not rec.spellID then return end
+    -- on whoever the cast went to (mouseover / focus DoTs too), else our target
+    if not rec.destGUID and rec.targetsTarget ~= true then return end
     local parts = ns.Priors:OwnSpellParts(rec.spellID)
     if not (parts and parts.dot and parts.over) then return end
     local applied = GetTime() + ns.Util.Latency()
     -- Early reapplication (classic-style): the DoT restarts with full duration and a new tick
     -- timer; the old application's unticked damage is lost. Keep the old one in `prev` so a
     -- resisted recast restores it instead of wiping a DoT that is still ticking.
-    local guid = targetGUID()
+    local guid = rec.destGUID or targetGUID()
     local key = keyOf(guid, rec.spellID)
     local old = dots[key]
     if old and old.expires <= GetTime() then old = nil end

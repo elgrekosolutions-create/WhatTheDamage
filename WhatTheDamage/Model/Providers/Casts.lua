@@ -6,17 +6,28 @@ local _, ns = ...
 
 local stamped = {} -- mob names whose npcSeen was refreshed this session (once is enough)
 
+local function harmfulOrUnknown(rec)
+    if rec.spellID and C_Spell and C_Spell.IsSpellHarmful then
+        return ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID)) ~= false
+    end
+    return true
+end
+
 local function hits(rec, unit)
     if unit == "player" then return ns.Casts:TargetsMe(rec) end
+    if unit:find("^nameplate%d") then
+        -- our cast at a mob that is NOT our target (mouseover / focus): on that mob's plate. The target's
+        -- plate shows our target's casts through the plate:target overlay, so skip it here.
+        if not (rec.unit == "player" and rec.destGUID) then return false end
+        if ns.Secret.Bool(UnitIsUnit(unit, "target")) ~= false then return false end
+        if ns.Secret.Str(UnitGUID(unit)) ~= rec.destGUID then return false end
+        return harmfulOrUnknown(rec)
+    end
     if ns.Units:IsPet(unit) then return ns.Casts:TargetsUnit(rec, unit) end
     if unit == "target" then
         if not (rec.friendly and rec.targetsTarget == true) then return false end
         -- heals/buffs cast while a hostile is targeted are not damage
-        if rec.spellID and C_Spell and C_Spell.IsSpellHarmful then
-            local harmful = ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID))
-            if harmful == false then return false end
-        end
-        return true
+        return harmfulOrUnknown(rec)
     end
     return false
 end
@@ -78,8 +89,8 @@ local function estimate(rec, unit)
             else
                 amount = dur > 0 and full * math.max(0, rec.endT - GetTime()) / dur or 0
             end
-            if unit == "target" then
-                local f = ns.Mitigation:OwnHitFactor(id, "target")
+            if unit ~= "player" then
+                local f = ns.Mitigation:OwnHitFactor(id, unit)
                 amount, airAmount, spacer = amount * f, airAmount * f, spacer * f
             end
             return amount, conf, airAmount, spacer, airFade
@@ -100,7 +111,7 @@ local function estimate(rec, unit)
                 conf = math.max(conf, n / (n + k))
             end
         end
-        if unit == "target" then perCast = perCast * ns.Mitigation:OwnHitFactor(rec.spellID, "target") end
+        if unit ~= "player" then perCast = perCast * ns.Mitigation:OwnHitFactor(rec.spellID, unit) end
         -- still casting: show everything this cast will do (direct + DoT; Corruption/Immolate have a cast
         -- time). Once it lands the DoT segment (OwnDots) takes over, so only the direct part stays in flight.
         if ns.Casts:IsCasting(rec) then return perCast, conf end

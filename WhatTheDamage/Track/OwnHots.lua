@@ -16,25 +16,9 @@ local hots = {}
 local lastSent -- { name, t } from UNIT_SPELLCAST_SENT
 local SENT_WINDOW = 3 -- s between SENT and SUCCEEDED (cast time is on top, handled by START)
 
-local GROUP_TOKENS = { "player", "target", "focus", "mouseover" }
-for i = 1, 4 do GROUP_TOKENS[#GROUP_TOKENS + 1] = "party" .. i end
-for i = 1, 40 do GROUP_TOKENS[#GROUP_TOKENS + 1] = "raid" .. i end
-
-local function baseName(n)
-    return n and (n:match("^([^%-]+)") or n)
-end
-
---- Find a unit token + GUID for a player name among group/target/focus/mouseover.
 local function resolveName(name)
-    local S = ns.Secret
-    name = baseName(name)
-    if not name then return nil end
-    for _, tok in ipairs(GROUP_TOKENS) do
-        if UnitExists(tok) then
-            local n = baseName(S.Str(UnitName(tok)))
-            if n == name then return S.Str(UnitGUID(tok)), tok end
-        end
-    end
+    local tok, guid = ns.Units:ResolveName(name)
+    if tok then return guid, tok end
 end
 
 local function friendly(tok)
@@ -42,8 +26,10 @@ local function friendly(tok)
     return UnitExists(tok) and S.Bool(UnitIsFriend("player", tok)) == true
 end
 
-local function recipient()
+local function recipient(rec)
     local S = ns.Secret
+    -- best: resolved when the cast STARTED (Track/Casts ownDest), so changing target mid-cast doesn't move it
+    if rec.destKnown and (rec.destGUID or rec.destTok) then return rec.destGUID, rec.destTok end
     if lastSent and GetTime() - lastSent.t <= SENT_WINDOW and lastSent.name then
         local guid, tok = resolveName(lastSent.name)
         if guid or tok then return guid, tok end
@@ -69,7 +55,7 @@ ns:On("ID_CAST_LANDED", function(rec)
         shield = total
     end
     if not total then return end
-    local guid, tok = recipient()
+    local guid, tok = recipient(rec)
     lastSent = nil
     local applied = GetTime() + ns.Util.Latency()
     -- no readable GUID: remember the token (only reliable until it changes meaning)

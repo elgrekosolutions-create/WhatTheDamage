@@ -2130,6 +2130,80 @@ scenarios["own weapon-based shot: tooltip bonus + my weapon hit; ratio kept apar
     finish("weapon shot", M)
 end
 
+scenarios["own casts go where SENT says: mouseover enemy, target switch mid-cast (Regrowth)"] = function()
+    local M, ns = setup()
+    M.descriptions[8936] = "Heals a friendly target for 100 to 120 and another 98 over 21 sec."
+    M.spellNames[8936] = "Regrowth"
+    M.descriptions[133] = "Hurls a fiery ball that causes 100 to 120 Fire damage."
+    M.spellNames[133] = "Fireball"
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 2000, max = 4000, isPlayer = true, class = "MAGE" })
+    M.unit("nameplate1", { name = "Boar", guid = "Creature-0-1-1-1-111-1", level = 10, health = 300, max = 300, hostile = true })
+    M.unit("nameplate2", { name = "Wolf", guid = "Creature-0-1-1-1-222-2", level = 10, health = 300, max = 300, hostile = true })
+    M.setTarget("nameplate1")
+    local function kinds(unit)
+        local k = {}
+        for _, seg in ipairs(ns.Estimator:Predict(unit)) do k[seg.kind] = (k[seg.kind] or 0) + seg.amount end
+        return k
+    end
+    -- Fireball @mouseover on the Wolf while the Boar is targeted: not on the Boar's bar
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Wolf", "cg1", 133)
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate1")
+    M.advance(0.3)
+    check(not kinds("target").outgoing, "mouseover cast not shown on the target")
+    check(kinds("nameplate2").outgoing, "mouseover cast shown on the Wolf's nameplate")
+    check(not kinds("nameplate1").outgoing, "not on the Boar's plate either (it's the target: plate:target draws it)")
+    check(ns.Casts:OwnHeadingTo("nameplate2") and not ns.Casts:OwnHeadingTo("nameplate1"), "plate overlay trigger")
+    M.finishCast("player")
+    M.advance(2)
+    -- normal Fireball on the target still shows
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Boar", "cg2", 133)
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate1")
+    M.advance(0.3)
+    check(kinds("target").outgoing, "cast on the target shows")
+    check(not kinds("nameplate2").outgoing, "and not on the Wolf's plate")
+    M.finishCast("player")
+    M.advance(2)
+    -- Regrowth on Ally (targeted), switch target to the Boar mid-cast: the HoT goes on Ally
+    M.setTarget("party1")
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Ally", "cg3", 8936)
+    M.startCast("player", 8936, "Regrowth", 2, "party1")
+    M.advance(1)
+    M.setTarget("nameplate1")
+    M.advance(1)
+    M.finishCast("player")
+    M.advance(0.3)
+    check(kinds("party1").hot, "Regrowth HoT on Ally after switching target mid-cast")
+    check(not kinds("target").hot and not kinds("player").hot, "not on the new target or me")
+    finish("own dest", M)
+end
+
+scenarios["raid: frames of the hidden layout draw nothing; no net text on group cells"] = function()
+    local M, ns = setup()
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.spellNames[774] = "Rejuvenation"
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 2000, max = 4000, isPlayer = true, class = "MAGE" })
+    local shownCell = M.compactPartyFrame(1, "party1")
+    local hiddenCell = M.compactPartyFrame(2, "party1")
+    -- the unused layout: its container is hidden, the cell itself still says "shown"
+    local container = CreateFrame("Frame", nil, UIParent)
+    hiddenCell._parent = container
+    container:Hide()
+    ns.Overlay:AttachGroupFrames()
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Ally", "cg", 774)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cg", 774)
+    M.advance(0.5)
+    check(hiddenCell:IsShown() and not hiddenCell:IsVisible(), "mock: hidden parent hides the cell")
+    local visibleBars = 0
+    for _, f in ipairs(M.frames) do
+        if f._kind == "StatusBar" and f._value == 32 and f:IsVisible() then visibleBars = visibleBars + 1 end
+    end
+    -- (guard only: mock frames have no real rect, so the hidden layout's overlay can't reproduce the in-game
+    -- misplacement; the IsVisible check is what keeps it from drawing there)
+    check(visibleBars == 1, "HoT drawn once (visible cell only, not the hidden layout's), got " .. visibleBars)
+    check(shownCell:IsVisible(), "the visible cell is the shown one")
+    finish("raid layouts", M)
+end
+
 local names = {}
 for n in pairs(scenarios) do names[#names + 1] = n end
 table.sort(names)

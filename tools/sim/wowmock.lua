@@ -178,6 +178,15 @@ function Frame:Show() self._shown = true; if self._scripts.OnShow then self._scr
 function Frame:Hide() self._shown = false end
 function Frame:SetShown(v) if v then self:Show() else self:Hide() end end
 function Frame:IsShown() return self._shown end
+-- shown AND every parent shown (a hidden container hides its children without changing IsShown)
+function Frame:IsVisible()
+    local f = self
+    while f do
+        if not f._shown then return false end
+        f = f._parent
+    end
+    return true
+end
 function Frame:SetText(t) self._text = t end
 function Frame:GetText() return self._text end
 function Frame:SetChecked(v) self._checked = v end

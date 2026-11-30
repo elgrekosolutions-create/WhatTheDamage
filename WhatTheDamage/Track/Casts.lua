@@ -25,10 +25,19 @@ local OPENER_GRACE = 1.5 -- the opener lands just before PLAYER_REGEN_DISABLED
 -- Meter DamageTaken spell totals / these counts = damage per enemy cast.
 local enemyLanded = {}  -- { name = casterName|nil, class = classification|nil, t }
 
-local function relation(unit, friendly)
+-- last UNIT_SPELLCAST_SENT of ours: { name = cast target's name (nil if secret/none), t }
+local ownSent
+local SENT_WINDOW = 3
+
+local function relation(unit, friendly, rec)
     local S = ns.Secret
     if unit == "player" then
-        -- our own cast: assume it goes to a hostile target
+        -- our own cast: where SENT said it goes (mouseover / focus / self-cast), else our hostile target
+        if rec and rec.destKnown then
+            local tguid = S.Str(UnitGUID("target"))
+            if rec.destGUID and tguid then return false, rec.destGUID == tguid end
+            return false, rec.destTok == "target" and true or false
+        end
         local hostile = S.Bool(UnitCanAttack("player", "target"))
         return false, (UnitExists("target") and hostile) and true or false
     end
@@ -47,6 +56,31 @@ local function spellInfo(rec)
         if info then rec.name, rec.icon = info.name, info.iconID end
     end
 end
+
+--- Our cast's destination from the last SENT: sets rec.destTok / destGUID / destKnown and targetGUID.
+--- Unknown (no name / secret / not found and can't rule out the target) -> old rule: our hostile target.
+local function ownDest(rec)
+    local s = ownSent
+    if not (s and GetTime() - s.t <= SENT_WINDOW and s.name) then return end
+    local tok, guid = ns.Units:ResolveName(s.name)
+    if tok then
+        rec.destTok, rec.destGUID, rec.destKnown = tok, guid, true
+    elseif guid == true then
+        -- named someone we can't see as a unit, and it's not our target: draw it nowhere
+        rec.destTok, rec.destGUID, rec.destKnown = nil, nil, true
+    end
+    if rec.destKnown then
+        rec.targetGUID = rec.destGUID
+        rec.targetsPlayer, rec.targetsTarget = relation("player", true, rec)
+    end
+end
+Casts.OwnDest = ownDest
+
+ns:On("UNIT_SPELLCAST_SENT", function(unit, target)
+    if unit ~= "player" then return end
+    local name = ns.Secret.Str(target)
+    ownSent = { name = (name and name ~= "") and name or nil, t = GetTime() }
+end)
 
 local function newRec(unit)
     local friendly = ns.Units:IsFriendlySource(unit)
@@ -74,6 +108,7 @@ local function begin(unit, channel, castGUID)
     rec.channel = channel
     rec.startDur = rec.endT and (rec.endT - rec.startT) or nil
     rec.castGUID = ns.Secret.Str(castGUID)
+    if unit == "player" then ownDest(rec) end
     spellInfo(rec)
     active[unit] = rec
     if not rec.friendly then lastCast[unit] = GetTime() end
@@ -200,6 +235,7 @@ local function finish(unit, landed, eventSpellID)
         if not landed or not tracked(unit) then return end
         rec = newRec(unit)
         rec.spellID, rec.startT, rec.instant = ns.Secret.Num(eventSpellID), GetTime(), true
+        if unit == "player" then ownDest(rec) end
         spellInfo(rec)
     end
     active[unit] = nil
@@ -293,7 +329,7 @@ function Casts:SinceLastCast(unit)
 end
 ns:On("PLAYER_TARGET_CHANGED", function()
     -- our cast/ally relations to "target" changed: recompute
-    for unit, rec in pairs(active) do rec.targetsPlayer, rec.targetsTarget = relation(unit, rec.friendly) end
+    for unit, rec in pairs(active) do rec.targetsPlayer, rec.targetsTarget = relation(unit, rec.friendly, rec) end
 end)
 
 --- Drop casts whose STOP/SUCCEEDED we never saw (unit died, went out of range, token reused).
@@ -500,6 +536,24 @@ function Casts:DropInFlight(victim)
 end
 
 --- Iterate casts still to land: in progress (active) + in flight. for _, rec in Casts:Pending()
+--- Is one of our casts (casting or in flight) on its way to `unit`? (nameplate overlays for
+--- mouseover / focus casts at mobs that aren't our target)
+function Casts:OwnHeadingTo(unit)
+    local guid = ns.Secret.Str(UnitGUID(unit))
+    if not guid then return false end
+    local function heading(r)
+        if r.unit ~= "player" or r.destGUID ~= guid then return false end
+        -- heals at friendly plates are HoT business (OwnHots), not damage
+        local harmful = r.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(r.spellID))
+        return harmful ~= false
+    end
+    if active.player and heading(active.player) then return true end
+    for _, r in ipairs(inflight) do
+        if heading(r) then return true end
+    end
+    return false
+end
+
 function Casts:Pending()
     prune()
     local now = GetTime()

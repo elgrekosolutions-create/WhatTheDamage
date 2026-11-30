@@ -101,6 +101,32 @@ local function rememberPlayer(unit)
     p.seen = time()
 end
 
+-- Where our cast goes: UNIT_SPELLCAST_SENT names the cast's target (mouseover, focus, @player macros,
+-- click-casting). Matched to a unit token, best guess first (mobs share names: target wins).
+local NAME_TOKENS = { "target", "mouseover", "focus", "player", "pet" }
+for i = 1, 4 do NAME_TOKENS[#NAME_TOKENS + 1] = "party" .. i end
+for i = 1, 40 do NAME_TOKENS[#NAME_TOKENS + 1] = "raid" .. i end
+for i = 1, 40 do NAME_TOKENS[#NAME_TOKENS + 1] = "nameplate" .. i end
+
+local function baseName(n) return n and (n:match("^([^%-]+)") or n) end
+
+--- token, guid for a unit named `name`, or nil. Second return when nil: true if the target's name was
+--- readable and is NOT `name` (the cast definitely went elsewhere), false if we can't tell.
+function Units:ResolveName(name)
+    local S = ns.Secret
+    name = baseName(name)
+    if not name or name == "" then return nil, false end
+    local targetDiffers = false
+    for _, tok in ipairs(NAME_TOKENS) do
+        if UnitExists(tok) then
+            local n = baseName(S.Str(UnitName(tok)))
+            if n == name then return tok, S.Str(UnitGUID(tok)) end
+            if tok == "target" and n then targetDiffers = true end
+        end
+    end
+    return nil, targetDiffers
+end
+
 --- Saved info { class, level, guid, seen } for an enemy player name ("Name" or "Name-Realm"), or nil.
 function Units:Player(name)
     local store = ns.store.players

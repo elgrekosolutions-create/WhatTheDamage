@@ -152,6 +152,7 @@ end
 
 local function syncRect(o)
     if not o.source then return end
+    if o.frameRef and not o.frameRef:IsVisible() then return end -- hidden layout: rect is stale
     local S = ns.Secret
     local l, b = S.Num(o.source:GetLeft()), S.Num(o.source:GetBottom())
     local w, h = S.Num(o.source:GetWidth()), S.Num(o.source:GetHeight())
@@ -308,7 +309,12 @@ function Overlay:Update(key)
     if not o then return end
     if o.frameRef then
         -- party/raid frame: whoever it shows right now (Blizzard reassigns units on roster changes)
-        if not o.frameRef:IsShown() then return hideAll(o) end
+        -- IsVisible, not IsShown: in a raid Blizzard keeps both layouts (CompactRaidFrameN and
+        -- CompactRaidGroupXMemberY); the unused one's container is hidden but its frames still say
+        -- "shown", with stale positions -> segments drawn in the wrong cells
+        if not o.frameRef:IsVisible() then o.hiddenRef = true; o.ghost:Hide(); return hideAll(o) end
+        if o.hiddenRef then o.hiddenRef = false; syncRect(o) end -- layout switched: its position now
+        o.ghost:Show()
         o.unit = o.frameRef.displayedUnit or o.frameRef.unit or o.defaultUnit
         if not o.unit then return hideAll(o) end
     end
@@ -442,7 +448,8 @@ function Overlay:Update(key)
     for i = healShown + 1, #o.healSegs do o.healSegs[i]:Hide() end
     if not o.plate and not o.healOnly then Overlay:LogChange(unit, o, segs, total) end
     -- "+24" / "-60": HoTs + shields - DoTs (hardcasts and autos excluded); they cancel out
-    local net = ns.db.showNet and not o.plate and ns.Estimator:Net(segs) or 0
+    -- (player/target bars only: on party/raid cells it covers the name)
+    local net = ns.db.showNet and not o.plate and not o.frameRef and ns.Estimator:Net(segs) or 0
     if net >= 1 then
         o.netText:SetText("|cff40ff60+" .. ns.Util.Short(net) .. "|r")
     elseif net <= -1 then
@@ -641,7 +648,8 @@ local function ensureFriendlyPlates()
         local key = "plate:" .. np
         local o = attached[key]
         local hots = ns.db.showHots and ns.OwnHots:Has(np)
-        local dots = ns.OwnDots:Has(np)
+        -- damage of ours on this plate: our DoTs, or a cast heading to it (mouseover / focus)
+        local dots = ns.OwnDots:Has(np) or ns.Casts:OwnHeadingTo(np)
         if not o and (hots or dots) then
             Overlay:Attach(np, nil, newPlateGhost(), key, true)
             o = attached[key]

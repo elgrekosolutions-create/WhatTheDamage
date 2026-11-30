@@ -116,6 +116,12 @@ directory. CurseForge/Wago pick it automatically.
   `WhatTheDamageDB.channelChild[child] = channel`. Learned as `mychanfull:<id>` (one whole cast). A proc halves
   the channel but keeps every hit (log22: 2.5s casts did 5 x tooltip). Hits per cast = `Priors.CHANNEL_BASE`
   (Classic, UNCONFIRMED) or the longest channel seen (`channelBase`). FAILED never ends a channel (key spam).
+- Own cast destination: UNIT_SPELLCAST_SENT target name -> `Units:ResolveName` (target, mouseover, focus, player,
+  pet, party, raid, nameplates) at cast START (instants: at SUCCEEDED), stored as rec.destTok/destGUID/destKnown.
+  `targetsTarget`, OwnDots (guid) and OwnHots (recipient) use it, so mouseover/focus/self casts and target
+  switches mid-cast go to the right unit. Unknown name -> old rule (hostile target / friendly target / self).
+  A harmful cast at a non-target mob is drawn on its nameplate (`Casts:OwnHeadingTo` attaches the plate overlay;
+  the target's own plate is skipped, plate:target draws it).
 - Pushback: UNIT_SPELLCAST_DELAYED / CHANNEL_UPDATE re-read endT; the pace stays from the start length.
 - Flight: travel learned cast end -> next UNIT_HEALTH on target, also per range band (`Track/Range.lua`, from our
   own spells' `IsSpellInRange`; in-combat readability UNCONFIRMED). Cap `travelTime` 1.5s; bias/linger/fade are

@@ -38,7 +38,8 @@ powershell -NoProfile -Command "$s=Get-Content CHANGELOG.md; $o=@(); $in=$false;
     echo build:   %BUILD%
     echo commit:  %COMMIT%
     echo.
-    dir /s /b "%STAGE%\WhatTheDamage"
+    rem paths relative to the stage dir: absolute ones would leak the local user name
+    pushd "%STAGE%" && forfiles /s /c "cmd /c echo @relpath" & popd
 )
 rmdir /s /q "%STAGE%"
 echo.

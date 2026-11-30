@@ -36,7 +36,11 @@ local function relation(unit, friendly, rec)
         if rec and rec.destKnown then
             local tguid = S.Str(UnitGUID("target"))
             if rec.destGUID and tguid then return false, rec.destGUID == tguid end
-            return false, rec.destTok == "target" and true or false
+            -- GUIDs secret (instance combat): the target's nameplate frame tells whether it's the same mob
+            local tplate = rec.destPlate and ns.Units:PlateOf("target")
+            if tplate then return false, tplate == rec.destPlate end
+            -- GUIDs unreadable: still "target" only until the target changes (pinned at start)
+            return false, (rec.destTok == "target" and not rec.targetChanged) and true or false
         end
         local hostile = S.Bool(UnitCanAttack("player", "target"))
         return false, (UnitExists("target") and hostile) and true or false
@@ -61,10 +65,24 @@ end
 --- Unknown (no name / secret / not found and can't rule out the target) -> old rule: our hostile target.
 local function ownDest(rec)
     local s = ownSent
-    if not (s and GetTime() - s.t <= SENT_WINDOW and s.name) then return end
-    local tok, guid = ns.Units:ResolveName(s.name)
+    local tok, guid
+    if s and GetTime() - s.t <= SENT_WINDOW and s.name then
+        tok, guid = ns.Units:ResolveName(s.name)
+    else
+        -- no readable cast target (names are secret in instance combat): it went to our target as it is
+        -- NOW, so pin that; a target switch mid-cast must not move it (log 20:59 Stockade, Starfire)
+        -- Only when the spell fits the target (harmful -> hostile, helpful -> friendly); else the old
+        -- fallbacks decide (a heal with a hostile target goes to us / the mouseover).
+        local S = ns.Secret
+        if not UnitExists("target") then return end
+        local harmful = rec.spellID and C_Spell.IsSpellHarmful and S.Bool(C_Spell.IsSpellHarmful(rec.spellID))
+        local hostile = S.Bool(UnitCanAttack("player", "target"))
+        if hostile == nil or (harmful == false) == hostile then return end
+        tok, guid = "target", S.Str(UnitGUID("target"))
+    end
     if tok then
         rec.destTok, rec.destGUID, rec.destKnown = tok, guid, true
+        rec.destPlate = ns.Units:PlateOf(tok) -- the mob's plate frame: comparable even when GUIDs are secret
     elseif guid == true then
         -- named someone we can't see as a unit, and it's not our target: draw it nowhere
         rec.destTok, rec.destGUID, rec.destKnown = nil, nil, true
@@ -120,6 +138,7 @@ local function begin(unit, channel, castGUID)
         ns.Log:Info("cast", "own start", rec.name, rec.spellID, channel and "channel" or "cast",
             "dur=" .. (rec.endT and string.format("%.1f", rec.endT - rec.startT) or "?"),
             "toTarget=" .. tostring(rec.targetsTarget), "harmful=" .. tostring(harmful),
+            "dest=" .. (rec.destKnown and tostring(rec.destTok) or "?") .. (rec.destGUID and "+guid" or ""),
             "tooltip=" .. tostring(rec.spellID and P:ForMySpell(rec.spellID)),
             "learned=" .. tostring(learned and learned.n or 0),
             "text=" .. tostring(rec.spellID and P:DescriptionText(rec.spellID)))
@@ -329,7 +348,10 @@ function Casts:SinceLastCast(unit)
 end
 ns:On("PLAYER_TARGET_CHANGED", function()
     -- our cast/ally relations to "target" changed: recompute
-    for unit, rec in pairs(active) do rec.targetsPlayer, rec.targetsTarget = relation(unit, rec.friendly, rec) end
+    for unit, rec in pairs(active) do
+        if unit == "player" then rec.targetChanged = true end
+        rec.targetsPlayer, rec.targetsTarget = relation(unit, rec.friendly, rec)
+    end
 end)
 
 --- Drop casts whose STOP/SUCCEEDED we never saw (unit died, went out of range, token reused).
@@ -539,10 +561,10 @@ end
 --- Is one of our casts (casting or in flight) on its way to `unit`? (nameplate overlays for
 --- mouseover / focus casts at mobs that aren't our target)
 function Casts:OwnHeadingTo(unit)
-    local guid = ns.Secret.Str(UnitGUID(unit))
-    if not guid then return false end
+    local guid = ns.Secret.Str(UnitGUID(unit)) -- (secret in instance combat: plate frames match instead)
     local function heading(r)
-        if r.unit ~= "player" or r.destGUID ~= guid then return false end
+        if r.unit ~= "player" or not r.destKnown then return false end
+        if not ((guid and r.destGUID == guid) or ns.Units:PlateIsDest(unit, r)) then return false end
         -- heals at friendly plates are HoT business (OwnHots), not damage
         local harmful = r.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(r.spellID))
         return harmful ~= false

@@ -9,28 +9,48 @@ ns.OwnDots = OwnDots
 
 -- [key] = { spellID, name, icon, expires, guid }, key = "<mob GUID>:<spellID>".
 -- Per mob, so DoTs on the mob you just left survive a target change (and show on its nameplate).
--- Mob GUID unreadable (secret, e.g. instance combat): key "?:<spellID>", bound to the current target
--- and dropped on target change, like before.
+-- Mob GUID unreadable (secret, e.g. instance combat): tied to the mob's NAMEPLATE FRAME instead (frames
+-- compare fine), key "plate:<frame>:<spellID>"; dropped when that plate goes away (it gets reused).
+-- Neither: key "?:<spellID>", bound to the current target and dropped on target change.
 local dots = {}
 
-local function keyOf(guid, spellID) return (guid or "?") .. ":" .. spellID end
+local function keyOf(guid, spellID, plate)
+    return (guid or (plate and ("plate:" .. tostring(plate))) or "?") .. ":" .. spellID
+end
 
 local function targetGUID()
     return ns.Secret.Str(UnitGUID("target"))
 end
 
+--- Is DoT `d` on `unit`? By GUID when both are readable, else by nameplate frame, else (no mob tie at
+--- all) only on the target.
+local function isOn(d, unit, guid)
+    if d.guid then
+        if guid then return d.guid == guid end
+        -- this unit's GUID is secret: fall through to the plate
+    end
+    if d.plate then
+        local p = ns.Units:PlateOf(unit)
+        if unit == "target" and not p then return false end
+        return p ~= nil and p == d.plate
+    end
+    return not d.guid and unit == "target"
+end
+
 ns:On("ID_CAST_LANDED", function(rec)
     if rec.unit ~= "player" or not rec.spellID then return end
     -- on whoever the cast went to (mouseover / focus DoTs too), else our target
-    if not rec.destGUID and rec.targetsTarget ~= true then return end
+    if not rec.destGUID and not rec.destPlate and rec.targetsTarget ~= true then return end
     local parts = ns.Priors:OwnSpellParts(rec.spellID)
     if not (parts and parts.dot and parts.over) then return end
     local applied = GetTime() + ns.Util.Latency()
     -- Early reapplication (classic-style): the DoT restarts with full duration and a new tick
     -- timer; the old application's unticked damage is lost. Keep the old one in `prev` so a
     -- resisted recast restores it instead of wiping a DoT that is still ticking.
-    local guid = rec.destGUID or targetGUID()
-    local key = keyOf(guid, rec.spellID)
+    -- (a cast pinned to a plate keeps it even if the target changed meanwhile)
+    local guid = rec.destGUID or (not rec.destPlate and targetGUID()) or nil
+    local plate = rec.destPlate or (rec.targetsTarget and ns.Units:PlateOf("target")) or nil
+    local key = keyOf(guid, rec.spellID, plate)
     local old = dots[key]
     if old and old.expires <= GetTime() then old = nil end
     if old then old.prev = nil end -- only one level of history
@@ -38,7 +58,7 @@ ns:On("ID_CAST_LANDED", function(rec)
         key = key,
         spellID = rec.spellID, name = rec.name, icon = rec.icon, origin = "mine",
         castT = GetTime(), applied = applied, applied0 = applied, expires = applied + parts.over,
-        over = parts.over, interval = ns.Priors:TickInterval(rec.spellID), guid = guid,
+        over = parts.over, interval = ns.Priors:TickInterval(rec.spellID), guid = guid, plate = plate,
         prev = old,
     }
     if old then ns.Log:Debug("owndot", "refreshed", rec.name, string.format("%.1fs early", old.expires - GetTime())) end
@@ -49,7 +69,7 @@ end)
 ns:On("PLAYER_TARGET_CHANGED", function()
     -- DoTs on a known mob stay (they keep ticking there); ones we couldn't tie to a mob can't follow it
     for key, d in pairs(dots) do
-        if not d.guid then dots[key] = nil end
+        if not d.guid and not d.plate then dots[key] = nil end
     end
 end)
 
@@ -78,7 +98,7 @@ ns:On("UNIT_HEALTH", function(unit)
     local tguid = targetGUID()
     local match, matchDelta, matches = nil, nil, 0
     for _, d in pairs(dots) do
-        if d.guid == tguid then
+        if isOn(d, "target", tguid) then
         local k = math.floor((now - d.applied) / d.interval + 0.5)
         if k >= 1 and now < d.expires + SYNC_WINDOW then
             local delta = now - (d.applied + k * d.interval)
@@ -91,7 +111,7 @@ ns:On("UNIT_HEALTH", function(unit)
     end
     -- tick witness: any health change near a predicted tick counts as "that tick happened"
     for _, d in pairs(dots) do
-        if d.guid == tguid then
+        if isOn(d, "target", tguid) then
             local k = math.floor((now - d.applied) / d.interval + 0.5)
             if k >= 1 and math.abs(now - (d.applied + k * d.interval)) <= WITNESS_WINDOW then
                 d.hits = d.hits or {}
@@ -134,7 +154,7 @@ local function checkSilence()
         local due = math.floor((now - WITNESS_WINDOW - d.applied) / d.interval)
         if due > (d.checkedK or 0) then
             -- only judge ticks we could have seen: the DoT's mob is our live target
-            local watching = alive and d.guid ~= nil and d.guid == tguid
+            local watching = alive and (d.guid ~= nil or d.plate ~= nil) and isOn(d, "target", tguid)
             for k = (d.checkedK or 0) + 1, due do
                 if d.applied + k * d.interval > d.expires + 0.01 then break end
                 if not watching then
@@ -195,15 +215,14 @@ function OwnDots:On(unit)
     if ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then
         -- it died: its DoTs are over
         for key, d in pairs(dots) do
-            if d.guid == guid or (not d.guid and unit == "target") then dots[key] = nil end
+            if isOn(d, unit, guid) then dots[key] = nil end
         end
         return out
     end
-    if not guid and unit ~= "target" then return out end
     local now = GetTime()
     prune(now)
     for _, d in pairs(dots) do
-        if d.guid == guid then out[#out + 1] = d end
+        if isOn(d, unit, guid) then out[#out + 1] = d end
     end
     table.sort(out, byApplied)
     return out
@@ -214,10 +233,23 @@ function OwnDots:OnTarget() return self:On("target") end
 --- Does `unit` have any of our DoTs? (decides which enemy nameplates get an overlay)
 function OwnDots:Has(unit)
     local guid = ns.Secret.Str(UnitGUID(unit))
-    if not guid then return false end
     local now = GetTime()
     for _, d in pairs(dots) do
-        if d.guid == guid and d.expires > now then return true end
+        if d.expires > now and (d.guid or d.plate) and isOn(d, unit, guid) then return true end
     end
     return false
 end
+
+-- a plate that went away gets reused for another mob: DoTs tied only to it can't be found again
+ns:On("NAME_PLATE_UNIT_REMOVED", function()
+    C_Timer.After(0, function()
+        local live = {}
+        for np in pairs(ns.Units:Nameplates()) do
+            local p = ns.Units:PlateOf(np)
+            if p then live[p] = true end
+        end
+        for key, d in pairs(dots) do
+            if d.plate and not d.guid and not live[d.plate] then dots[key] = nil end
+        end
+    end)
+end)

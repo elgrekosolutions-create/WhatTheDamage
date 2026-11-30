@@ -10,7 +10,8 @@ ns.Estimator:Register({
         if unit ~= "target" and not plate then return end
         if not ns.db.showMyDots then return end
         -- the target's nameplate already shows them through the target overlay
-        if plate and ns.Secret.Bool(UnitIsUnit(unit, "target")) ~= false then return end
+        -- (plate frames, not UnitIsUnit: that one is secret in instance combat)
+        if plate and ns.Units:PlateIsTarget(unit) ~= false then return end
         for _, d in ipairs(ns.OwnDots:On(unit)) do
             local interval = d.interval
             local totalTicks = math.max(1, math.floor(d.over / interval))

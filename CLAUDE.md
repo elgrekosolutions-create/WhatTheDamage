@@ -119,9 +119,12 @@ directory. CurseForge/Wago pick it automatically.
 - Own cast destination: UNIT_SPELLCAST_SENT target name -> `Units:ResolveName` (target, mouseover, focus, player,
   pet, party, raid, nameplates) at cast START (instants: at SUCCEEDED), stored as rec.destTok/destGUID/destKnown.
   `targetsTarget`, OwnDots (guid) and OwnHots (recipient) use it, so mouseover/focus/self casts and target
-  switches mid-cast go to the right unit. Unknown name -> old rule (hostile target / friendly target / self).
+  switches mid-cast go to the right unit. Secret/no name (instance combat): pinned to the target at cast start
+  when the spell fits it (harmful+hostile, helpful+friendly), else the old fallbacks (friendly target / self).
   A harmful cast at a non-target mob is drawn on its nameplate (`Casts:OwnHeadingTo` attaches the plate overlay;
-  the target's own plate is skipped, plate:target draws it).
+  the target's own plate is skipped, plate:target draws it). In instance combat GUIDs and UnitIsUnit are secret:
+  casts (rec.destPlate) and own DoTs (d.plate) are tied to the nameplate FRAME (`Units:PlateOf`, comparable),
+  plate-only DoTs drop when their plate goes away (frames are reused).
 - Pushback: UNIT_SPELLCAST_DELAYED / CHANNEL_UPDATE re-read endT; the pace stays from the start length.
 - Flight: travel learned cast end -> next UNIT_HEALTH on target, also per range band (`Track/Range.lua`, from our
   own spells' `IsSpellInRange`; in-combat readability UNCONFIRMED). Cap `travelTime` 1.5s; bias/linger/fade are

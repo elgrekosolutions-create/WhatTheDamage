@@ -101,6 +101,29 @@ local function rememberPlayer(unit)
     p.seen = time()
 end
 
+--- The nameplate frame showing `unit`, or nil. Unlike GUIDs and UnitIsUnit (secret in instance combat,
+--- log 20:59 Stockade), plate frames can always be compared: they identify a mob while its plate is up.
+function Units:PlateOf(unit)
+    if not (unit and C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return nil end
+    local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+    return ok and plate or nil
+end
+
+--- Is the nameplate unit `np` the same mob as the cast's destination? true / false
+function Units:PlateIsDest(np, rec)
+    local plate = self:PlateOf(np)
+    if not plate then return false end
+    if rec.destPlate then return plate == rec.destPlate end
+    return rec.destGUID ~= nil and ns.Secret.Str(UnitGUID(np)) == rec.destGUID
+end
+
+--- Is the nameplate unit `np` our target? true / false / nil (np has no plate)
+function Units:PlateIsTarget(np)
+    local plate = self:PlateOf(np)
+    if not plate then return nil end
+    return plate == self:PlateOf("target") -- target without a plate -> it isn't this one
+end
+
 -- Where our cast goes: UNIT_SPELLCAST_SENT names the cast's target (mouseover, focus, @player macros,
 -- click-casting). Matched to a unit token, best guess first (mobs share names: target wins).
 local NAME_TOKENS = { "target", "mouseover", "focus", "player", "pet" }

@@ -2174,6 +2174,53 @@ scenarios["own casts go where SENT says: mouseover enemy, target switch mid-cast
     M.advance(0.3)
     check(kinds("party1").hot, "Regrowth HoT on Ally after switching target mid-cast")
     check(not kinds("target").hot and not kinds("player").hot, "not on the new target or me")
+    -- instance combat: the cast's target name is secret -> pinned to the target at cast start
+    M.setTarget("nameplate1")
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg4", 133)
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate1")
+    M.advance(0.3)
+    check(kinds("target").outgoing, "secret SENT name: on the target it started on")
+    M.setTarget("nameplate2")
+    M.advance(0.3)
+    check(not kinds("target").outgoing, "switching target mid-cast doesn't move it to the new target")
+    check(kinds("nameplate1").outgoing, "it stays on the first mob's nameplate")
+    M.finishCast("player")
+    M.advance(3)
+    -- same in instance combat where GUIDs are secret too: matched by the plate frame
+    M.units.nameplate1.guid, M.units.nameplate2.guid = M.secret(), M.secret()
+    M.setTarget("nameplate1")
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg5", 133)
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate1")
+    M.advance(0.3)
+    M.setTarget("nameplate2")
+    M.advance(0.3)
+    check(not kinds("target").outgoing, "secret GUIDs: not on the new target")
+    check(kinds("nameplate1").outgoing, "secret GUIDs: still on the first mob's plate (matched by plate frame)")
+    M.setTarget("nameplate1")
+    M.advance(0.3)
+    check(kinds("target").outgoing, "switching back: on the target bar again")
+    M.finishCast("player")
+    M.advance(1)
+    -- our DoT on the first mob (secret GUIDs): stays on its plate after switching target
+    M.descriptions[8921] = "Burns the enemy for 100 Arcane damage and then an additional 300 Arcane damage over 12 sec."
+    M.spellNames[8921] = "Moonfire"
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg6", 8921)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cg6", 8921)
+    M.advance(0.5)
+    check(kinds("target")["dot:mine"], "Moonfire on the target")
+    M.setTarget("nameplate2")
+    M.advance(0.5)
+    check(not kinds("target")["dot:mine"], "not on the new target")
+    check(kinds("nameplate1")["dot:mine"], "Moonfire stays on the first mob's plate (secret GUIDs)")
+    check(ns.OwnDots:Has("nameplate1"), "plate overlay trigger for the DoT")
+    -- its plate goes away (out of range): the DoT can't be found again -> dropped
+    M.units.nameplate1 = nil
+    M.plates.nameplate1 = nil
+    M.fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+    M.advance(0.1)
+    M.setTarget("nameplate2")
+    M.advance(0.3)
+    check(not kinds("target")["dot:mine"], "dropped after its plate went away")
     finish("own dest", M)
 end
 

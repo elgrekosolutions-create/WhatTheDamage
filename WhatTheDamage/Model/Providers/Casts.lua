@@ -18,9 +18,9 @@ local function hits(rec, unit)
     if unit:find("^nameplate%d") then
         -- our cast at a mob that is NOT our target (mouseover / focus): on that mob's plate. The target's
         -- plate shows our target's casts through the plate:target overlay, so skip it here.
-        if not (rec.unit == "player" and rec.destGUID) then return false end
-        if ns.Secret.Bool(UnitIsUnit(unit, "target")) ~= false then return false end
-        if ns.Secret.Str(UnitGUID(unit)) ~= rec.destGUID then return false end
+        if not (rec.unit == "player" and rec.destKnown) then return false end
+        if ns.Units:PlateIsTarget(unit) ~= false then return false end
+        if not ns.Units:PlateIsDest(unit, rec) then return false end
         return harmfulOrUnknown(rec)
     end
     if ns.Units:IsPet(unit) then return ns.Casts:TargetsUnit(rec, unit) end

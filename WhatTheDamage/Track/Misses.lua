@@ -1,7 +1,7 @@
 -- Misses: UNIT_COMBAT reports MISS / RESIST / IMMUNE / DODGE / ... for a unit. When one arrives
 -- for our target right after our cast (or for us right after an enemy cast), that cast did no
 -- damage: drop its in-flight segment and (for our DoTs) the DoT timer, on that frame.
--- Registered on its own frame at login (option detectMisses) so a client that forbids it can't
+-- Registered on its own frame at login (always on) so a client that forbids it can't
 -- break the rest; payload fields may be secret in combat -> the first event is logged for checking.
 local _, ns = ...
 
@@ -53,7 +53,6 @@ local function onCombat(unit, action, flagText, amount)
 end
 
 ns:On("ID_LOGIN", function()
-    if not ns.db.detectMisses then return end
     local f = CreateFrame("Frame")
     local ok, err = pcall(f.RegisterUnitEvent, f, "UNIT_COMBAT", "target", "player")
     if not ok then

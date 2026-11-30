@@ -41,6 +41,8 @@ ns.Defaults = {
         dotSilence = false,           -- drop my DoT after 2 due ticks with no target health event (heuristic)
         pvpArmor = false,             -- my physical hits on enemy players scaled by armor group, learned per group
         armorModel = true,            -- rescale melee by armor (Classic formula, unconfirmed for Forever)
+        showMyCasts = true,           -- my casts on my target
+        showMyDots = true,            -- my DoTs (remaining ticks)
         showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
         exceptions = {},              -- [exception id] = "on" | "off" (default auto: detected per character, Model/Exceptions.lua)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
@@ -62,7 +64,9 @@ ns.Defaults = {
         },
         minimap = { shown = true, angle = 225 },  -- round button on the minimap edge
         -- data sharing: accept data other players send from these channels (custom channels: strangers)
-        share = { accept = { whisper = true, strangers = false, group = true, guild = true, channel = false }, channel = "", player = "" },
+        share = { accept = { whisper = true, strangers = false, group = true, guild = true, channel = false }, channel = "", player = "",
+            to = { group = true }, channels = {} }, -- Options: send targets + custom channels (multi-select)
+        preview = true,         -- example segments on your bars while the options page is open
         explorer = { point = "CENTER", x = 0, y = 0 },
         bar = { point = "CENTER", x = 0, y = -240 },          -- standalone player bar
         targetBar = { point = "CENTER", x = 0, y = -265 },    -- standalone target bar

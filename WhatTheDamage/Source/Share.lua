@@ -285,6 +285,23 @@ function Share:Chunks(payload)
 end
 
 --- Send our data. Returns true, or nil, reason (also printed).
+--- Send to several targets one after the other: list = { { kind, target }, ... }.
+--- Returns how many were queued (the first starts now).
+function Share:SendMany(list)
+    if #list == 0 then say("not shared: pick where to send it first"); return 0 end
+    if self.sending then say("not shared: still sending to " .. self.sending.label); return 0 end
+    self.queue = {}
+    for i = 2, #list do self.queue[i - 1] = list[i] end
+    if not self:Send(list[1][1], list[1][2]) then
+        -- first one failed (not in a guild, ...): try the rest
+        local rest = self.queue
+        self.queue = nil
+        if #rest > 0 then return self:SendMany(rest) end
+        return 0
+    end
+    return #list
+end
+
 function Share:Send(kind, target)
     local _, _, comm = libs()
     local function fail(why) say("not shared: " .. why); return nil, why end
@@ -309,6 +326,11 @@ function Share:Send(kind, target)
             job.done = job.done + 1
             if job.done >= job.parts then
                 self.sending = nil
+                -- more targets queued by SendMany: next one shortly after
+                if self.queue and #self.queue > 0 then
+                    local nxt = table.remove(self.queue, 1)
+                    C_Timer.After(0.5, function() self:Send(nxt[1], nxt[2]) end)
+                end
                 say(string.format("shared with %s (%.1f KB).", label, job.bytes / 1024))
                 ns.Log:Info("share", "sent", label, "bytes=" .. job.bytes)
             end

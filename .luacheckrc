@@ -19,7 +19,7 @@ files["WhatTheDamage/**"] = {
         "GetInventoryItemID", "GetShapeshiftFormID", "GetShapeshiftForm", "IsEquippedItemType", "GetShapeshiftFormInfo",
         "GetNumShapeshiftForms", "C_Item", "UnitResistance", "PetFrame",
         "UnitGetIncomingHeals", "UnitIsDeadOrGhost", "UnitAffectingCombat", "UnitAttackSpeed", "UnitGetTotalAbsorbs", "UnitCastingInfo", "UnitChannelInfo",
-        "InCombatLockdown", "IsInGroup", "IsInRaid", "IsInGuild", "GetChannelName", "Ambiguate", "LE_PARTY_CATEGORY_INSTANCE", "LE_PARTY_CATEGORY_HOME", "GetNetStats", "debugprofilestop", "GetFramerate", "UpdateAddOnMemoryUsage", "GetAddOnMemoryUsage", "IsInInstance", "GetRealZoneText", "GetBuildInfo",
+        "InCombatLockdown", "IsInGroup", "IsInRaid", "IsInGuild", "GetChannelName", "GetChannelList", "SettingsPanel", "HideUIPanel", "EnumerateServerChannels", "AUTOCOMPLETE_LIST", "GetAutoCompleteResults", "AutoCompleteEditBox_SetAutoCompleteSource", "AutoCompleteEditBox_OnTextChanged", "AutoCompleteEditBox_OnChar", "AutoCompleteEditBox_OnEditFocusLost", "AutoCompleteEditBox_OnEscapePressed", "AutoCompleteEditBox_OnTabPressed", "AutoCompleteEditBox_OnEnterPressed", "Ambiguate", "LE_PARTY_CATEGORY_INSTANCE", "LE_PARTY_CATEGORY_HOME", "GetNetStats", "debugprofilestop", "GetFramerate", "UpdateAddOnMemoryUsage", "GetAddOnMemoryUsage", "IsInInstance", "GetRealZoneText", "GetBuildInfo",
         "RAID_CLASS_COLORS", "DebuffTypeColor", "AbbreviateNumbers", "PlayerFrame", "TargetFrame", "PartyFrame", "C_NamePlate",
         "ChatFontSmall", "GameFontHighlightSmall",
     },

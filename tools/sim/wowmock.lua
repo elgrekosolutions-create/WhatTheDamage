@@ -552,7 +552,10 @@ function M.loadAddon(dir, name)
         local d = LibStub:NewLibrary("AceConfigDialog-3.0", 0)
         d.added, d.opened = {}, {}
         function d:AddToBlizOptions(app, label) self.added[#self.added + 1] = app; return {}, label end
-        function d:Open(app) self.opened[#self.opened + 1] = app end
+        d.OpenFrames = {}
+        function d:Open(app) self.opened[#self.opened + 1] = app; self.OpenFrames[app] = {} end
+        function d:Close(app) self.OpenFrames[app] = nil end
+        function d:SetDefaultSize() end
     end
     return ns
 end

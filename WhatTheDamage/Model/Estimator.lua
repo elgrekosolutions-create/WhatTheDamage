@@ -24,6 +24,8 @@ function Estimator:Amount(key, prior)
 end
 
 function Estimator:Predict(unit)
+    -- options page open: example segments that follow the settings live (UI/Preview.lua)
+    if ns.Preview and ns.Preview:Active(unit) then return ns.Preview:Segments(unit) end
     local segs = {}
     if not UnitExists(unit) or ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then return segs end
     local ctx = {

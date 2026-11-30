@@ -1,12 +1,16 @@
 -- Options: Game Menu > Options > AddOns > WhatTheDamage?  (built with AceConfig-3.0)
---   General    — what a normal user needs: where to show, how it looks
---   Developer  — tuning, diagnostics, experimental switches (only meaningful with Developer mode)
+--   General    — what a normal user needs: where to show, what to predict, how it looks, sharing
+--   Developer  — diagnostics, saved data, bar alignment fixes, timing/model tuning, experimental switches
 -- Every option is a config path into ns.db (see Config:Get/Set); the table below is pure data,
--- so the sim can check it without the Ace libraries.
+-- so the sim can check it without the Ace libraries. While a page is open, UI/Preview.lua draws
+-- example segments on the player/target bars that follow the settings live.
 local _, ns = ...
 
 local Options = {}
 ns.Options = Options
+
+local WINDOW = "WhatTheDamage-Window" -- our movable options window (both pages as tabs)
+Options.WINDOW = WINDOW
 
 local order = 0
 local function nextOrder() order = order + 1; return order end
@@ -33,41 +37,63 @@ end
 local function header(name) return { type = "header", name = name, order = nextOrder() } end
 local function note(text) return { type = "description", name = text, order = nextOrder(), fontSize = "medium" } end
 
+local function trim(s) return ((s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+
+--- Custom chat channels we're in (world channels like General/Trade left out), as select values.
+--- Channels ticked earlier but not joined now stay listed, so they can be unticked.
+function Options:ChannelValues()
+    local vals, server = {}, {}
+    if EnumerateServerChannels then
+        for _, name in ipairs({ EnumerateServerChannels() }) do server[name] = true end
+    end
+    local list = GetChannelList and { GetChannelList() } or {}
+    for i = 1, #list, 3 do
+        local name = list[i + 1]
+        if type(name) == "string" and not server[name] then vals[name] = name end
+    end
+    for name, on in pairs(ns.db.share.channels or {}) do
+        if on and not vals[name] then vals[name] = name .. " |cff888888(not joined)|r" end
+    end
+    return vals
+end
+
+--- Where "Send now" sends: { { kind, target }, ... } from the ticked targets.
+function Options:ShareTargets()
+    local s, list = ns.db.share, {}
+    if s.to.group then list[#list + 1] = { "group" } end
+    if s.to.guild then list[#list + 1] = { "guild" } end
+    if s.to.player and trim(s.player) ~= "" then list[#list + 1] = { "whisper", trim(s.player) } end
+    if s.to.channel then
+        local names = {}
+        for name, on in pairs(s.channels or {}) do if on then names[#names + 1] = name end end
+        table.sort(names)
+        for _, name in ipairs(names) do list[#list + 1] = { "channel", name } end
+    end
+    return list
+end
+
+local function setIn(path, key, v)
+    local t = ns.Config:Get(path) or {}
+    t[key] = v and true or nil
+    ns.Config:Set(path, t)
+end
+
 function Options:GeneralTable()
     order = 0
+    local share = ns.db.share
     return {
         type = "group", name = "WhatTheDamage? " .. tostring(ns.version),
         args = {
             intro = note("Shows predicted damage on health bars: enemy casts, DoTs and auto-attacks on you, "
                 .. "and your own damage on your target."),
-            explore = { type = "execute", name = "Open learned data", order = nextOrder(),
-                desc = "Browse everything the addon has learned: your spells, enemy players, mobs, zones.",
-                func = function() ns.Explorer:Toggle() end },
+            window = { type = "execute", name = "Movable window", order = nextOrder(),
+                desc = "Open these options in a window you can drag aside, to watch the preview on your bars.",
+                hidden = function() return ns.Preview:WindowOpen() end,
+                func = function() Options:Open() end },
             minimap = check("Minimap button", { "minimap", "shown" }, nil, 1.2),
-            hShare = header("Share learned data"),
-            shareNote = note("Send what you learned to other players who use the addon. They add what they don't "
-                .. "know yet; data anyone learned themselves is never overwritten. Your own spells are not sent "
-                .. "(they depend on your gear). Works out of combat. Also: /wtd share group | guild | whisper <name> | "
-                .. "channel <name>."),
-            sendGroup = { type = "execute", name = "Send to party / raid", order = nextOrder(),
-                func = function() ns.Share:Send("group") end },
-            sendGuild = { type = "execute", name = "Send to guild", order = nextOrder(),
-                func = function() ns.Share:Send("guild") end },
-            sharePlayer = { type = "input", name = "Player", order = nextOrder(), width = 1,
-                get = function() return ns.db.share.player end,
-                set = function(_, v) ns.Config:Set({ "share", "player" }, v) end },
-            sendPlayer = { type = "execute", name = "Send to player", order = nextOrder(),
-                func = function() ns.Share:Send("whisper", ns.db.share.player) end },
-            shareChannel = { type = "input", name = "Channel (joined)", order = nextOrder(), width = 1,
-                get = function() return ns.db.share.channel end,
-                set = function(_, v) ns.Config:Set({ "share", "channel" }, v) end },
-            sendChannel = { type = "execute", name = "Send to channel", order = nextOrder(),
-                func = function() ns.Share:Send("channel", ns.db.share.channel) end },
-            accWhisper = check("Accept whispers from friends, guild, group and my share partner", { "share", "accept", "whisper" }, nil, 2),
-            accStrangers = check("Also accept whispers from strangers", { "share", "accept", "strangers" }, nil, 1.6),
-            accGroup = check("Accept from party / raid", { "share", "accept", "group" }, nil, 1.2),
-            accGuild = check("Accept from guild", { "share", "accept", "guild" }, nil, 1.2),
-            accChannel = check("Accept from custom channels (anyone in them)", { "share", "accept", "channel" }, nil, 1.6),
+            preview = check("Preview on my bars while this page is open", { "preview" },
+                "Your health bar (and your target's, if you have one) shows example predictions that follow "
+                    .. "these settings as you change them. Out of combat only.", "full"),
             hShow = header("Show on"),
             enabled = check("Enabled", { "enabled" }),
             player = check("My health bar (incoming damage)", { "units", "player" }),
@@ -78,8 +104,9 @@ function Options:GeneralTable()
             raid = check("Raid frames (my HoTs)", { "units", "raid" }),
             hWhat = header("What to predict"),
             melee = check("Enemy auto-attacks", { "includeMelee" }, "Next auto-attack of each mob hitting you."),
+            myCasts = check("My casts", { "showMyCasts" }, "Your own casts on your target."),
+            myDots = check("My DoTs", { "showMyDots" }, "Remaining ticks of your DoTs."),
             hots = check("My HoTs (green, like heal prediction)", { "showHots" }),
-            misses = check("Remove missed / resisted spells (reload)", { "detectMisses" }),
             hDisplay = header("Display"),
             text = check("Show amount next to the bar", { "showText" }, "\"-447  38/s\": predicted loss and damage per second."),
             textX = range("Amount offset right of bar (px)", { "textOffsetX" }, -200, 200, 1),
@@ -90,23 +117,6 @@ function Options:GeneralTable()
                 "Hits too small to see on a big health bar (raid bosses) are not drawn. 0 = draw all. "
                     .. "The amount next to the bar still counts them."),
             sep = check("Thin separator between segments", { "separators" }),
-            hNudge = header("Bar alignment"),
-            nudgeNote = note("Only if the prediction sits a few pixels off the health bar."),
-            nudgePX = range("Player bar: move right (px)", { "nudge", "player", "x" }, -20, 20, 1),
-            nudgePY = range("Player bar: move up (px)", { "nudge", "player", "y" }, -20, 20, 1),
-            nudgeTX = range("Target bar: move right (px)", { "nudge", "target", "x" }, -20, 20, 1),
-            nudgeTY = range("Target bar: move up (px)", { "nudge", "target", "y" }, -20, 20, 1),
-            hTiming = header("Hit timing"),
-            timingNote = note("If a segment vanishes before the health bar moves, raise these a little."),
-            linger = range("Fade out after the hit (s)", { "hitLinger" }, 0, 1, 0.05,
-                "After a cast's hit is seen, its segment fades out over this long, so the health bar drops first."),
-            bias = range("Projectile flight time bias (s)", { "flightBias" }, -0.5, 1, 0.05,
-                "Added to every learned flight time (Arcane Missiles steps). Positive = later."),
-            fade = range("In-flight segment fades to (opacity)", { "flightFade" }, 0, 1, 0.05,
-                "While a spell flies, its pinned segment fades to this opacity by the time it should land. 1 = no fade."),
-            travelCap = range("Wait for a hit at most (s)", { "travelTime" }, 0, 5, 0.1,
-                "A finished cast stays on the bar until its hit, or this long if no hit is seen."),
-            inset = range("Shrink drawing inside the bar (px)", { "barInset" }, 0, 10, 1),
             hColors = header("Colors"),
             cNpc = color("Enemy cast", { "colors", "npc" }),
             cMelee = color("Enemy auto-attack", { "colors", "melee" }),
@@ -119,19 +129,52 @@ function Options:GeneralTable()
             classColor = check("Class color for player casts", { "colors", "useClassColor" }),
             spellColor = check("Different color per spell (my and allies' casts)", { "colors", "spellColor" },
                 "With class color: each spell is its own shade of it. Without: each spell gets its own color. "
-                .. "Both off: the flat cast color below."),
+                .. "Both off: the flat cast color."),
             dotIcon = check("Spell icon for DoTs", { "colors", "dotIcon" }),
             castIcon = check("Spell icon when class unknown", { "colors", "castIcon" }),
             debuffColor = check("Debuff type color for enemy DoTs", { "colors", "useDebuffColor" }),
-            hData = header("Saved data"),
-            keepDays = range("Forget data not seen for (days)", { "keepDays" }, 0, 1095, 15,
-                "Learned values, shared copies and remembered players unseen this long are dropped at login, "
-                .. "so the saved file stays small. 0 = keep forever (the store is still capped)."),
-            logLevel = { type = "select", name = "Log detail", order = nextOrder(), width = 1.5,
-                desc = "What the addon log keeps (/wtd log). Developer mode always keeps everything.",
-                values = { "Errors only", "Errors and warnings", "Everything" },
-                get = function() return ns.db.logLevel or 2 end,
-                set = function(_, v) ns.Config:Set({ "logLevel" }, v) end },
+            hShare = header("Share learned data"),
+            shareNote = note("Send what you learned to other players who use the addon. They add what they don't "
+                .. "know yet; data anyone learned themselves is never overwritten. Your own spells are not sent "
+                .. "(they depend on your gear). Works out of combat."),
+            send = {
+                type = "group", inline = true, name = "Send", order = nextOrder(),
+                args = {
+                    to = { type = "multiselect", name = "Send to", order = nextOrder(), width = "full",
+                        values = { group = "Party / raid", guild = "Guild", player = "A player", channel = "Channels" },
+                        get = function(_, k) return share.to[k] and true or false end,
+                        set = function(_, k, v) setIn({ "share", "to" }, k, v) end },
+                    player = { type = "input", name = "Player", order = nextOrder(), width = 1.2,
+                        dialogControl = "WTD_NameInput",
+                        desc = "Start typing: friends, guild and group members are suggested.",
+                        hidden = function() return not share.to.player end,
+                        get = function() return share.player end,
+                        set = function(_, v) ns.Config:Set({ "share", "player" }, trim(v)) end },
+                    channels = { type = "multiselect", name = "Channels", order = nextOrder(), width = "full",
+                        desc = "Custom channels you have joined.",
+                        hidden = function() return not share.to.channel end,
+                        values = function() return Options:ChannelValues() end,
+                        get = function(_, k) return share.channels[k] and true or false end,
+                        set = function(_, k, v) setIn({ "share", "channels" }, k, v) end },
+                    noChannels = { type = "description", order = nextOrder(), fontSize = "medium",
+                        name = "|cff888888You haven't joined a custom channel (/join <name>).|r",
+                        hidden = function() return not share.to.channel or next(Options:ChannelValues()) ~= nil end },
+                    go = { type = "execute", name = "Send now", order = nextOrder(),
+                        disabled = function() return #Options:ShareTargets() == 0 end,
+                        func = function() ns.Share:SendMany(Options:ShareTargets()) end },
+                },
+            },
+            receive = {
+                type = "group", inline = true, name = "Receive", order = nextOrder(),
+                args = {
+                    accGroup = check("From party / raid", { "share", "accept", "group" }, nil, 1.2),
+                    accGuild = check("From guild", { "share", "accept", "guild" }, nil, 1.2),
+                    accWhisper = check("Whispers from friends, guild, group and my share partner",
+                        { "share", "accept", "whisper" }),
+                    accStrangers = check("Also whispers from strangers", { "share", "accept", "strangers" }),
+                    accChannel = check("From custom channels (anyone in them)", { "share", "accept", "channel" }),
+                },
+            },
         },
     }
 end
@@ -147,6 +190,32 @@ function Options:DeveloperTable()
             devMode = check("Developer mode", { "devMode" }, "Log access, automatic API probes, bar/performance log lines."),
             debug = check("Verbose debug logging", { "debug" }),
             probe = check("Auto-probe secret values on combat start", { "autoProbe" }),
+            logLevel = { type = "select", name = "Log detail", order = nextOrder(), width = 1.5,
+                desc = "What the addon log keeps (/wtd log). Developer mode always keeps everything.",
+                values = { "Errors only", "Errors and warnings", "Everything" },
+                get = function() return ns.db.logLevel or 2 end,
+                set = function(_, v) ns.Config:Set({ "logLevel" }, v) end },
+            hData = header("Saved data"),
+            keepDays = range("Forget data not seen for (days)", { "keepDays" }, 0, 1095, 15,
+                "Learned values, shared copies and remembered players unseen this long are dropped at login, "
+                .. "so the saved file stays small. 0 = keep forever (the store is still capped)."),
+            hNudge = header("Bar alignment"),
+            nudgeNote = note("Bars are positioned automatically. These are only for when that fails."),
+            nudgePX = range("Player bar: move right (px)", { "nudge", "player", "x" }, -20, 20, 1),
+            nudgePY = range("Player bar: move up (px)", { "nudge", "player", "y" }, -20, 20, 1),
+            nudgeTX = range("Target bar: move right (px)", { "nudge", "target", "x" }, -20, 20, 1),
+            nudgeTY = range("Target bar: move up (px)", { "nudge", "target", "y" }, -20, 20, 1),
+            inset = range("Shrink drawing inside the bar (px)", { "barInset" }, 0, 10, 1),
+            hTiming = header("Hit timing"),
+            timingNote = note("If a segment vanishes before the health bar moves, raise these a little."),
+            linger = range("Fade out after the hit (s)", { "hitLinger" }, 0, 1, 0.05,
+                "After a cast's hit is seen, its segment fades out over this long, so the health bar drops first."),
+            bias = range("Projectile flight time bias (s)", { "flightBias" }, -0.5, 1, 0.05,
+                "Added to every learned flight time (Arcane Missiles steps). Positive = later."),
+            fade = range("In-flight segment fades to (opacity)", { "flightFade" }, 0, 1, 0.05,
+                "While a spell flies, its pinned segment fades to this opacity by the time it should land. 1 = no fade."),
+            travelCap = range("Wait for a hit at most (s)", { "travelTime" }, 0, 5, 0.1,
+                "A finished cast stays on the bar until its hit, or this long if no hit is seen."),
             hModel = header("Model"),
             window = range("Average of last N values", { "sampleWindow" }, 1, 50, 1),
             prior = range("Prior weight (shrinkage)", { "priorWeight" }, 0, 50, 1),
@@ -164,7 +233,20 @@ function Options:DeveloperTable()
     }
 end
 
+--- One-time move of the old single channel name into the channel multi-select.
+function Options:MigrateShare()
+    local share = ns.db.share
+    share.to = share.to or { group = true }
+    share.channels = share.channels or {}
+    if share.channel and share.channel ~= "" then
+        share.channels[share.channel] = true
+        share.to.channel = true
+        share.channel = ""
+    end
+end
+
 local function build()
+    Options:MigrateShare()
     local LS = LibStub
     local reg = LS and LS("AceConfigRegistry-3.0", true)
     local dialog = LS and LS("AceConfigDialog-3.0", true)
@@ -174,23 +256,50 @@ local function build()
     end
     reg:RegisterOptionsTable("WhatTheDamage", function() return Options:GeneralTable() end)
     reg:RegisterOptionsTable("WhatTheDamage-Dev", function() return Options:DeveloperTable() end)
-    local _, id = dialog:AddToBlizOptions("WhatTheDamage", "WhatTheDamage?")
-    Options.devCategory = select(2, dialog:AddToBlizOptions("WhatTheDamage-Dev", "Developer", "WhatTheDamage?"))
+    reg:RegisterOptionsTable(WINDOW, function() return Options:WindowTable() end)
+    dialog:SetDefaultSize(WINDOW, 720, 640)
+    local frame, id = dialog:AddToBlizOptions("WhatTheDamage", "WhatTheDamage?")
+    local devFrame, devID = dialog:AddToBlizOptions("WhatTheDamage-Dev", "Developer", "WhatTheDamage?")
+    Options.devCategory = devID
     Options.categoryID = id
     Options.reg = reg
+    ns.Preview:Watch(frame)
+    ns.Preview:Watch(devFrame)
 end
 
+--- Both pages as tabs, for our own movable window (the game's settings panel can't be moved, so the
+--- preview on the bars behind it couldn't be seen).
+function Options:WindowTable()
+    local g, d = self:GeneralTable(), self:DeveloperTable()
+    g.name, g.order = "General", 1
+    d.order = 2
+    return { type = "group", name = "WhatTheDamage? " .. tostring(ns.version), childGroups = "tab",
+        args = { general = g, developer = d } }
+end
+
+--- Open the options in our own draggable window (minimap right-click, /wtd options, Options buttons).
 function Options:Open()
-    if self.categoryID and Settings and Settings.OpenToCategory then
+    local dialog = LibStub and LibStub("AceConfigDialog-3.0", true)
+    if dialog and self.reg then
+        if dialog.OpenFrames and dialog.OpenFrames[WINDOW] then dialog:Close(WINDOW) return end
+        if SettingsPanel and SettingsPanel:IsShown() then HideUIPanel(SettingsPanel) end
+        dialog:Open(WINDOW)
+    elseif self.categoryID and Settings and Settings.OpenToCategory then
         Settings.OpenToCategory(self.categoryID)
-    elseif LibStub and LibStub("AceConfigDialog-3.0", true) then
-        LibStub("AceConfigDialog-3.0"):Open("WhatTheDamage")
     end
 end
 
 -- keep the open page in sync when something else changes a setting
 ns:On("ID_CONFIG_CHANGED", function()
-    if Options.reg then Options.reg:NotifyChange("WhatTheDamage"); Options.reg:NotifyChange("WhatTheDamage-Dev") end
+    if Options.reg then
+        Options.reg:NotifyChange("WhatTheDamage"); Options.reg:NotifyChange("WhatTheDamage-Dev")
+        Options.reg:NotifyChange(WINDOW)
+    end
+end)
+
+-- joining/leaving a channel changes the channel list
+ns:On("CHANNEL_UI_UPDATE", function()
+    if Options.reg then Options.reg:NotifyChange("WhatTheDamage"); Options.reg:NotifyChange(WINDOW) end
 end)
 
 ns:On("ID_LOGIN", build)

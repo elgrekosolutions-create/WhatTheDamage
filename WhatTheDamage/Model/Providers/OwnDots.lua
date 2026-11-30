@@ -8,6 +8,7 @@ ns.Estimator:Register({
     Collect = function(_, unit, ctx, out)
         local plate = unit:find("^nameplate%d") ~= nil
         if unit ~= "target" and not plate then return end
+        if not ns.db.showMyDots then return end
         -- the target's nameplate already shows them through the target overlay
         if plate and ns.Secret.Bool(UnitIsUnit(unit, "target")) ~= false then return end
         for _, d in ipairs(ns.OwnDots:On(unit)) do

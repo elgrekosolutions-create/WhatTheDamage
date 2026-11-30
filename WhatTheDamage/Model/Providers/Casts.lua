@@ -172,7 +172,7 @@ ns.Estimator:Register({
     name = "casts",
     Collect = function(_, unit, ctx, out)
         for _, rec in ns.Casts:Pending() do
-            if hits(rec, unit) then
+            if hits(rec, unit) and not (rec.unit == "player" and rec.friendly and not ns.db.showMyCasts) then
                 local amount, conf, air, spacer, airFade = estimate(rec, unit)
                 if unit == "player" or ns.Units:IsPet(unit) then amount = amount * ctx.factor end
                 local label = rec.name or (rec.friendly and "Cast" or "Enemy cast")

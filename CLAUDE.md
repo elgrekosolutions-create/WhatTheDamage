@@ -157,6 +157,13 @@ directory. CurseForge/Wago pick it automatically.
   diagnostics, model tuning, experimental and not-yet-implemented switches.
 - `deploy.bat` writes `ns.devInstall = true` into the deployed Build.lua, and Config.lua then forces devMode on.
   `release.bat` writes its own Build.lua without that flag, so released zips are unaffected.
+- General = only what a player would want to change. Workarounds for automation (bar nudge/inset, hit timing),
+  saved-data/log settings and tuning go on Developer. Missed-spell removal is always on (no toggle).
+- `UI/Preview.lua`: while an options page is shown (out of combat, `preview` setting), `Estimator:Predict` returns
+  example segments for player/target built with the live Colors/settings. Add new visual options to it.
+- Share UI: `share.to` (multi-select targets), `share.channels` (custom channels from GetChannelList minus
+  EnumerateServerChannels), player box = `UI/NameInput.lua` (AceGUI widget `WTD_NameInput` with Blizzard's
+  AutoComplete, UNCONFIRMED on Forever), "Send now" -> `Share:SendMany` (queued one after another).
 - `devMode` (default false; on for the developer's profile via migration v6) gates the log button, auto probes,
   `bar` composition lines and `perf` lines. Put new diagnostics behind it, and new user-facing settings on General.
 

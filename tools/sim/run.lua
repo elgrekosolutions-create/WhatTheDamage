@@ -120,7 +120,7 @@ scenarios["ui builds and commands run"] = function()
     check(ns.Options.categoryID == "WhatTheDamage?", "options registered (AceConfig)")
     local reg = LibStub("AceConfigRegistry-3.0")
     -- the registry validates the whole table (types, get/set, orders) and errors on mistakes
-    for _, app in ipairs({ "WhatTheDamage", "WhatTheDamage-Dev" }) do
+    for _, app in ipairs({ "WhatTheDamage", "WhatTheDamage-Dev", "WhatTheDamage-Window" }) do
         local ok, err = pcall(reg:GetOptionsTable(app), "dialog", "WTDTest-1.0")
         check(ok, app .. " options table valid: " .. tostring(err))
     end
@@ -2065,6 +2065,47 @@ scenarios["spec number in explorer, enemy player data split by spec"] = function
     check(ns.Spec:Detect() == "r1" and ns.Spec:Name() == "Arms", "single tree from node talents")
     C_ClassTalents, C_Traits = nil, nil
     finish("spec split", M)
+end
+
+scenarios["options: preview follows settings, share targets, dev-only items moved"] = function()
+    local M, ns = setup()
+    local gen, dev = ns.Options:GeneralTable().args, ns.Options:DeveloperTable().args
+    check(not gen.misses and not gen.nudgePX and not gen.keepDays and not gen.linger, "dev items gone from General")
+    check(dev.nudgePX and dev.keepDays and dev.linger and dev.logLevel, "dev items on Developer")
+    -- preview: only while the page is shown, out of combat, and it follows the toggles
+    check(not ns.Preview:Active("player"), "no preview while closed")
+    ns.Preview.shown = 1
+    local segs = ns.Estimator:Predict("player")
+    local kinds = {}
+    for _, s in ipairs(segs) do kinds[s.kind] = true end
+    check(kinds.cast and kinds.dot and kinds.melee, "preview shows cast, DoT, auto-attack")
+    ns.Config:Set({ "includeMelee" }, false)
+    kinds = {}
+    for _, s in ipairs(ns.Estimator:Predict("player")) do kinds[s.kind] = true end
+    check(not kinds.melee, "turning auto-attacks off removes them from the preview")
+    check(ns.Options:GeneralTable().args.myCasts and ns.Options:GeneralTable().args.myDots, "my casts / my DoTs toggles")
+    M.setCombat(true)
+    check(not ns.Preview:Active("player"), "no preview in combat")
+    M.setCombat(false)
+    ns.Config:Set({ "preview" }, false)
+    check(not ns.Preview:Active("player"), "preview can be switched off")
+    ns.Preview.shown = 0
+    ns.Config:Set({ "preview" }, true)
+    local ok, err = pcall(ns.Options.WindowTable, ns.Options)
+    check(ok and err.args.general and err.args.developer, "window table has both pages as tabs")
+    ns.Options:Open()
+    check(ns.Preview:Active("player"), "preview while the movable window is open")
+    ns.Options:Open()
+    check(not ns.Preview:Active("player"), "second click closes it, preview stops")
+    -- share: ticked targets -> send list; old single channel migrated
+    ns.db.share.channel = "wtdshare"
+    ns.Options:MigrateShare()
+    check(ns.db.share.channels.wtdshare and ns.db.share.to.channel and ns.db.share.channel == "", "old channel migrated")
+    ns.db.share.to = { group = true, player = true, channel = true }
+    ns.db.share.player = "  Bob "
+    local list = ns.Options:ShareTargets()
+    check(#list == 3 and list[1][1] == "group" and list[2][2] == "Bob" and list[3][2] == "wtdshare", "share targets")
+    finish("options", M)
 end
 
 local names = {}

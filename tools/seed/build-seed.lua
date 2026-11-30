@@ -101,12 +101,17 @@ for k, e in pairs(samples) do
 end
 L[#L + 1] = "    meleeCurve = {"
 local nCurve = 0
+local MIN_MOBS = 10 -- fewer mobs: too easily skewed by a few bad samples (0.14.0: old by-time melee values)
 for _, c in ipairs(sorted(perClass)) do
     local v = perClass[c].vals
+    if #v < MIN_MOBS then
+        print(string.format("curve %s skipped: %d mobs (< %d)", c, #v, MIN_MOBS))
+    else
     table.sort(v)
     local med = v[math.floor((#v + 1) / 2)]
     L[#L + 1] = string.format("        [%q] = { perLevel = %.3f, n = %d, mobs = %d },", c, med, perClass[c].n, #v)
     nCurve = nCurve + 1
+    end
 end
 L[#L + 1] = "    },"
 L[#L + 1] = "    npcSpells = {"

@@ -83,11 +83,66 @@ local function fromApi()
     return "s" .. id, name, r and r:lower(), "api"
 end
 
+-- 2/3 rule shared by both talent paths: trees = { { i, pts, name, role }, ... } with pts > 0
+local function pickTrees(trees, via)
+    if #trees == 0 then return end
+    table.sort(trees, function(a, b) return a.pts > b.pts end)
+    local a, b = trees[1], trees[2]
+    -- hybrid: the second tree has at least 2/3 of the top tree's points (and a real investment)
+    if b and b.pts >= 5 and b.pts * 3 >= a.pts * 2 then
+        if b.i < a.i then a, b = b, a end
+        return "h" .. a.i .. "-" .. b.i, "Hybrid " .. a.name .. " / " .. b.name, nil, via
+    end
+    return "t" .. a.i, a.name, a.role, via
+end
+
+--- Points per tree from Forever's node talents (C_Traits), using Data/TalentTrees.lua.
+--- Returns { { i, pts, name, role } } or nil when unreadable. UNCONFIRMED on Forever: logged by Detect.
+function Spec:TreePoints()
+    local list = ns.TalentTrees and ns.TalentTrees[class() or ""]
+    if not list or not (C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetNodeInfo) then return end
+    local ok, cfg = pcall(C_ClassTalents.GetActiveConfigID)
+    cfg = ok and ns.Secret.Num(cfg)
+    if not cfg then return end
+    local trees, any = {}, false
+    for i, t in ipairs(list) do
+        local pts = 0
+        for _, node in ipairs(t.nodes) do
+            local ok2, info = pcall(C_Traits.GetNodeInfo, cfg, node)
+            if ok2 and type(info) == "table" then
+                local r = ns.Secret.Num(info.activeRank or info.currentRank or info.ranksPurchased)
+                if r then any = true; pts = pts + r end
+            end
+        end
+        trees[#trees + 1] = { i = i, pts = pts, name = t.name, role = t.role == "damage" and nil or t.role }
+    end
+    return any and trees or nil
+end
+
+local function fromTraits()
+    local all = Spec:TreePoints()
+    if not all then return end
+    local parts, trees = {}, {}
+    for _, t in ipairs(all) do
+        parts[#parts + 1] = t.name .. "=" .. t.pts
+        if t.pts > 0 then trees[#trees + 1] = t end
+    end
+    local line = table.concat(parts, " ")
+    if line ~= Spec.lastTreeLine then
+        Spec.lastTreeLine = line
+        ns.Log:Info("spec", "talent points: " .. line)
+    end
+    -- the reference's tree order is ours: "r" tokens so they never mix with talent-tab "t" tokens
+    local token, name, role, via = pickTrees(trees, "talent nodes")
+    if token then token = "r" .. token:sub(2) end
+    return token, name, role, via
+end
+
 local function fromTalents()
     if not GetNumTalentTabs or not GetTalentTabInfo then return end
     local ok, n = pcall(GetNumTalentTabs)
     if not ok or not n or n <= 0 then return end
-    local best, bestPts, bestName = nil, 0, nil
+    local trees = {}
     for i = 1, n do
         -- Classic returns name, icon, pointsSpent; later clients id, name, desc, icon, pointsSpent: take
         -- the first number after the name-like fields
@@ -99,10 +154,10 @@ local function fromTalents()
                 if type(v) == "string" and not name and not v:find("/", 1, true) and not v:find("\\", 1, true) then name = v end
                 if type(v) == "number" and j > 2 and v < 100 and not pts and name then pts = v end
             end
-            if pts and pts > bestPts then best, bestPts, bestName = i, pts, name end
+            if pts and pts > 0 then trees[#trees + 1] = { i = i, pts = pts, name = name } end
         end
     end
-    if best then return "t" .. best, bestName, nil, "talents" end
+    return pickTrees(trees, "talents")
 end
 
 local function fromSignature()
@@ -120,7 +175,8 @@ local function roleFor(name)
 end
 
 function Spec:Detect()
-    local token, name, role, via = fromApi()
+    local token, name, role, via = fromTraits()
+    if not token then token, name, role, via = fromApi() end
     if not token then token, name, role, via = fromTalents() end
     if not token then token, name, role, via = fromSignature() end
     role = role or roleFor(name)
@@ -132,9 +188,16 @@ function Spec:Detect()
     if cur.token and InCombatLockdown() then return cur.token end
     if not token then
         if cur.token then return cur.token end
+        -- (a saved class-wide API spec, "s<id>" named like the class, came from before that was ignored)
+        if saved and saved.token and saved.token:find("^s%d") then saved = nil end
         if saved then token, name, role, via = saved.token, saved.name, saved.role, "saved (" .. tostring(saved.via) .. ")" end
     elseif WhatTheDamageCharDB and not InCombatLockdown() then
         WhatTheDamageCharDB.spec = { token = token, name = name, role = role, via = via }
+    end
+    -- remember the readable name of this token for this class (the explorer's Spec column)
+    if token and name and ns.store then
+        ns.store.specNames = ns.store.specNames or {}
+        ns.store.specNames[(class() or "?") .. ":" .. token] = name
     end
     if token ~= cur.token then
         local old = cur.name
@@ -147,6 +210,59 @@ function Spec:Detect()
 end
 
 --- Short key suffix for the current spec ("s105", "t3", "nRestoration"), nil when unknown.
+--- Spec token ("n<Spec>") whose signature list holds `spellName` for `class`, or nil.
+function Spec:TokenForSpell(cls, spellName)
+    local lname = spellName:lower()
+    for _, s in ipairs(SIGNATURE[cls or ""] or {}) do
+        for i = 3, #s do
+            if s[i]:lower() == lname then return "n" .. s[1]:gsub("%W", "") end
+        end
+    end
+end
+
+--- Readable name of a spec token for the explorer: a talent tree ("Fire"), "Hybrid Fire / Frost",
+--- or "" when unknown. Names come from detection (saved per class) or the signature lists.
+function Spec:Label(token, cls)
+    if not token then return "" end
+    local saved = ns.store and ns.store.specNames and ns.store.specNames[(cls or "?") .. ":" .. token]
+    if saved then return saved end
+    local n = token:match("^n(.+)$")
+    if n then
+        for _, s in ipairs(SIGNATURE[cls or ""] or {}) do
+            if s[1]:gsub("%W", "") == n then return s[1] end
+        end
+        return n
+    end
+    local t = token:match("^t(%d+)$")
+    if t then return "Talent tree " .. t end -- tab order may differ from SIGNATURE order: no guessing
+    local trees = ns.TalentTrees and ns.TalentTrees[cls or ""] or {}
+    local r = token:match("^r(%d+)$")
+    if r then return trees[tonumber(r)] and trees[tonumber(r)].name or ("Talent tree " .. r) end
+    local ra, rb = token:match("^rh?(%d+)%-(%d+)$")
+    if ra and trees[tonumber(ra)] and trees[tonumber(rb)] then
+        return "Hybrid " .. trees[tonumber(ra)].name .. " / " .. trees[tonumber(rb)].name
+    end
+    -- class-wide API spec (Forever has one per class): learned before the tree was known
+    if token:find("^s%d") then return "Not detected" end
+    local a, b = token:match("^h(%d+)%-(%d+)$")
+    if a then return "Hybrid (trees " .. a .. " + " .. b .. ")" end
+    return token
+end
+
+--- Number shown for a spec token (talent tab / signature tree order, 1-3), or nil.
+--- "t2" -> 2, "nFire" with class MAGE -> 1; API tokens ("s<id>") have no number.
+function Spec:Index(token, cls)
+    if not token then return nil end
+    local t = token:match("^t(%d+)$")
+    if t then return tonumber(t) end
+    local n = token:match("^n(.+)$")
+    if n then
+        for i, s in ipairs(SIGNATURE[cls or ""] or {}) do
+            if s[1]:gsub("%W", "") == n then return i end
+        end
+    end
+end
+
 function Spec:Token() return cur.token end
 function Spec:Name() return cur.name end
 function Spec:Role() return cur.role end
@@ -154,7 +270,7 @@ function Spec:Role() return cur.role end
 local function redetect() if ns.store then Spec:Detect() end end
 ns:On("PLAYER_ENTERING_WORLD", redetect)
 for _, ev in ipairs({ "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_SPECIALIZATION_CHANGED",
-    "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED", "LEARNED_SPELL_IN_TAB" }) do
+    "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED" }) do -- no LEARNED_SPELL_IN_TAB here
     ns:On(ev, redetect)
 end
 

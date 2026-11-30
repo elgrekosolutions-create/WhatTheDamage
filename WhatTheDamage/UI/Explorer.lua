@@ -26,6 +26,7 @@ local CATS = {
 local COLS = {
     { id = "name",  label = "Ability",  width = 180 },
     { id = "group", label = "Source",   width = 130 },
+    { id = "spec",  label = "Spec",     width = 120 },
     { id = "mean",  label = "Learned",  width = 65, num = true },
     { id = "used",  label = "Predicts", width = 65, num = true },
     { id = "direct", label = "Instant", width = 60, num = true },
@@ -48,7 +49,25 @@ local function className(token)
 end
 
 --- Turn a sample key into display parts: ability name, group label, class token (for colour).
+local describeBase
+--- describe() plus the spec the data was learned in (own keys "...@<token>", enemy player keys
+--- "plr:Name@<token>:id"), as a readable label for the Spec column ("" when not known).
 local function describe(key, e)
+    local base, spec = key:match("^([^@]*)@([^:]+)$")
+    if base then
+        local name, group, class = describeBase(base, e)
+        return name, group, class, ns.Spec:Label(spec, class)
+    end
+    local name, group, class = describeBase(key, e)
+    local who, pspec = tostring(group):match("^(.-)@(.+)$")
+    if who then
+        local p = ns.Units:Player(who)
+        return name, who, class, ns.Spec:Label(pspec, class or (p and p.class))
+    end
+    return name, group, class, ""
+end
+
+describeBase = function(key, e)
     local p = { strsplit(":", key) }
     local kind = p[1]
     if kind == "tick" then
@@ -156,12 +175,12 @@ function Explorer:Rows(catId, search, classFilter, sourceFilter)
     local rows, now = {}, time()
     for key, e in pairs(ns.store.samples) do
         if e.n and e.n > 0 and inCat(key, cat) then
-            local name, group, class = describe(key, e)
+            local name, group, class, spec = describe(key, e)
             if not class and cat.player then
                 local who = ns.Units:Player(sourceName(key))
                 class = who and who.class
             end
-            local hay = (tostring(name) .. " " .. tostring(group) .. " " .. key):lower()
+            local hay = (tostring(name) .. " " .. tostring(group) .. " " .. spec .. " " .. key):lower()
             if (not search or hay:find(search, 1, true)) and (not classFilter or class == classFilter)
                 and (not sourceFilter or tostring(group) == sourceFilter) then
                 local mean = ns.Samples:Mean(key, ns.db.sampleWindow)
@@ -178,7 +197,7 @@ function Explorer:Rows(catId, search, classFilter, sourceFilter)
                 rows[#rows + 1] = {
                     learned = learned, floor = floor,
                     used = (floor and mean and floor > mean) and floor or (mean or 0),
-                    key = key, e = e, name = tostring(name), group = tostring(group), class = class,
+                    key = key, e = e, name = tostring(name), group = tostring(group), class = class, spec = spec,
                     mean = mean or 0, min = lo or 0, max = hi or 0, n = used, total = e.n, direct = direct or -1, over = over or -1,
                     age = e.lastSeen and (now - e.lastSeen) or math.huge,
                 }
@@ -219,7 +238,7 @@ function Explorer:Build()
     local W = ns.Widgets
     ns.db.explorer = ns.db.explorer or { point = "CENTER", x = 0, y = 0 }
     local f = CreateFrame("Frame", "WhatTheDamageExplorer", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(1060, 560)
+    f:SetSize(1186, 560)
     f:SetFrameStrata("DIALOG")
     f:SetToplevel(true) -- clicking it brings it above the log window
     -- the window opened or clicked last is drawn on top (both are DIALOG strata)
@@ -305,7 +324,7 @@ function Explorer:Build()
     self.count:SetPoint("LEFT", self.nextPage, "RIGHT", 8, 0)
     self.summary = W.Label(f, "", "GameFontHighlightSmall")
     self.summary:SetPoint("TOPLEFT", 148, -58)
-    self.summary:SetWidth(890); self.summary:SetJustifyH("LEFT")
+    self.summary:SetWidth(1016); self.summary:SetJustifyH("LEFT")
 
     -- column headers (click to sort)
     local x = 148
@@ -378,15 +397,16 @@ function Explorer:InitRow(row, data)
     c[2]:SetText(data.group)
     local cc = data.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[data.class]
     if cc then c[2]:SetTextColor(cc.r, cc.g, cc.b) else c[2]:SetTextColor(0.8, 0.8, 0.8) end
-    c[3]:SetText(fmt(data.mean))
-    c[4]:SetText(fmt(data.used))
+    c[3]:SetText(data.spec); c[3]:SetTextColor(0.55, 0.8, 1)
+    c[4]:SetText(fmt(data.mean))
+    c[5]:SetText(fmt(data.used))
     -- prediction above what was learned (tooltip floor for overhealed heals): highlight
-    if data.used > data.mean + 0.5 then c[4]:SetTextColor(0.4, 1, 0.4) else c[4]:SetTextColor(1, 1, 1) end
-    c[5]:SetText(data.direct >= 0 and fmt(data.direct) or "")
-    c[6]:SetText(data.over >= 0 and fmt(data.over) or "")
-    c[7]:SetText(fmt(data.min)); c[8]:SetText(fmt(data.max))
-    c[9]:SetText(data.e.seeded and (data.n .. "*") or tostring(data.n))
-    c[10]:SetText(ageText(data.age))
+    if data.used > data.mean + 0.5 then c[5]:SetTextColor(0.4, 1, 0.4) else c[5]:SetTextColor(1, 1, 1) end
+    c[6]:SetText(data.direct >= 0 and fmt(data.direct) or "")
+    c[7]:SetText(data.over >= 0 and fmt(data.over) or "")
+    c[8]:SetText(fmt(data.min)); c[9]:SetText(fmt(data.max))
+    c[10]:SetText(data.e.seeded and (data.n .. "*") or tostring(data.n))
+    c[11]:SetText(ageText(data.age))
     -- striped rows, selected row brighter
     local stripe = (data.index or 0) % 2 == 0 and 0.06 or 0.0
     row.bg:SetColorTexture(1, 1, 1, data.key == self.selected and 0.18 or stripe)
@@ -430,7 +450,7 @@ function Explorer:ShowDetail(r)
     local hits = parts .. ((e.noDamage or 0) > 0 and string.format("  |  hit chance %d%%", 100 * ns.Samples:HitChance(r.key)) or "")
     self.detail:SetText(string.format("|cffffd100%s|r  —  %s   |cff888888(%s)|r\n"
         .. "Average, low and high over the last %d of %d samples%s%s\nUsed, newest first (average %s): %s\n%s",
-        r.name, r.group, r.key, r.n, r.total, hits, origin(e),
+        r.name, r.group .. (r.spec ~= "" and (", " .. r.spec) or ""), r.key, r.n, r.total, hits, origin(e),
         fmt(r.mean), table.concat(vals, ", "), #ctx > 0 and ("Learned at: " .. table.concat(ctx, "  ")) or ""))
 end
 

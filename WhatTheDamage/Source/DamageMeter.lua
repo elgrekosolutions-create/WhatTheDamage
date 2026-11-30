@@ -161,15 +161,16 @@ local function learnTaken(sp, fightDuration, fctx)
             local only = fctx and fctx.spellsBy and fctx.spellsBy[name] == 1
             local casts = ns.Casts:EnemySpellCasts(name, id, only)
             local meta = { name = spellName, kind = "player", srcName = name, level = plr.level }
+            local pk = ns.Units:PlayerKey(name) -- per spec once known
             if casts then
-                ns.Samples:Add("plr:" .. name .. ":" .. id, amount / casts, 1, meta)
+                ns.Samples:Add("plr:" .. pk .. ":" .. id, amount / casts, 1, meta)
                 local school = ns.Priors:SchoolOf(id)
                 ns.EnemyPower:Learn(name, plr.class, plr.level, id, amount / casts,
                     ns.Mitigation:DefenseAdjust({ school = school, resist = 0, armor = 0 }, plr.level))
                 ns.Log:Info("learn", "plr:" .. name .. ":" .. id, spellName or "?", "perCast=" .. math.floor(amount / casts + 0.5),
                     "casts=" .. casts)
             else
-                ns.Samples:Add("plrfight:" .. name .. ":" .. id, amount, 1, meta)
+                ns.Samples:Add("plrfight:" .. pk .. ":" .. id, amount, 1, meta)
                 ns.Log:Info("learn", "plrfight:" .. name .. ":" .. id, spellName or "?", "perFight=" .. amount, "casts not countable")
             end
         end

@@ -150,6 +150,7 @@ local function estimate(rec, unit)
     else
         -- enemy: spell id/name are secret in combat; learned per caster name (open world) or per zone
         keys = {
+            enemyPlayer and rec.spellID and rec.src.name and ("plr:" .. ns.Units:PlayerKey(rec.src.name) .. ":" .. rec.spellID) or nil,
             enemyPlayer and rec.spellID and rec.src.name and ("plr:" .. rec.src.name .. ":" .. rec.spellID) or nil,
             rec.spellID and ns.Samples:Key("spell", rec.spellID, rec.src),
             rec.src.name and ("cast:name:" .. rec.src.name),

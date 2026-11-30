@@ -144,8 +144,7 @@ function Options:DeveloperTable()
             intro = note("Diagnostics and model tuning. Leave these alone unless you're working on the addon. "
                 .. "Shift-click the icon or /wtd log opens the log."),
             hDiag = header("Diagnostics"),
-            devMode = check("Developer mode", { "devMode" }, "Log button, automatic API probes, bar/performance log lines."),
-            button = check("Show log button", { "button", "shown" }),
+            devMode = check("Developer mode", { "devMode" }, "Log access, automatic API probes, bar/performance log lines."),
             debug = check("Verbose debug logging", { "debug" }),
             probe = check("Auto-probe secret values on combat start", { "autoProbe" }),
             hModel = header("Model"),

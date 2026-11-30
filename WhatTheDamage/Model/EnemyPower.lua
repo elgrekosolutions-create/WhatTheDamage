@@ -98,8 +98,11 @@ end
 --- Spell power of a caster. Returns value, source ("player" | "guess").
 function EP:SpellPower(name, class, level)
     local prior = self:PriorSP(level, class)
-    local e = name and ns.store.samples["sp:plr:" .. name]
-    if e and e.n > 0 then return ns.Samples:Expected("sp:plr:" .. name, prior + 1) - 1, "player" end
+    -- this spec's value once learned, else the player's older (pre-spec) value
+    for _, k in ipairs(name and { ns.Units:PlayerKey(name), name } or {}) do
+        local e = ns.store.samples["sp:plr:" .. k]
+        if e and e.n > 0 then return ns.Samples:Expected("sp:plr:" .. k, prior + 1) - 1, "player" end
+    end
     return prior, "guess"
 end
 
@@ -194,7 +197,8 @@ function EP:Learn(name, class, level, spellID, perCast, defense)
         local bd, bo = self:Base(spellID)
         if bd then
             local sp = math.min(SP_MAX, math.max(0, (raw - bd - bo) / coef))
-            ns.Samples:Add("sp:plr:" .. name, sp + 1, 1, { name = "Spell power", kind = "sp", srcName = name, level = level })
+            ns.Samples:Add("sp:plr:" .. ns.Units:PlayerKey(name), sp + 1, 1,
+                { name = "Spell power", kind = "sp", srcName = name, level = level })
             ns.Log:Info("learn", "spellpower", name, tostring(class), "lvl=" .. tostring(level), "spell=" .. spellID,
                 "perCast=" .. math.floor(perCast + 0.5), "sp=" .. math.floor(sp + 0.5),
                 "mod=" .. (predicted and string.format("%.2f", raw / predicted) or "?"))

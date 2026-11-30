@@ -1116,7 +1116,7 @@ scenarios["normal user (dev mode off): no log button, no probes, no bar/perf log
         if l:find("%] bar") or l:find("%] probe") or l:find("%] perf") then noisy = noisy + 1 end
     end
     check(noisy == 0, "no dev log lines for normal users, got " .. noisy)
-    check(not ns.MainButton:IsShown(), "log button hidden")
+    check(ns.MainButton == nil, "no square button (minimap icon replaces it)")
     check(ns.Options.devCategory ~= nil, "developer page registered as a sub-page")
     finish("user", M)
 end
@@ -2023,6 +2023,48 @@ scenarios["share: send, validate, merge"] = function()
     check(not samples["melee:name:Bad"] and not samples["my:1"] and not samples["x|cff"], "bad keys/values dropped")
     check(samples["melee:name:Ok"] and samples["melee:name:Ok"].name == nil, "bad meta field dropped")
     finish("share receive", M)
+end
+
+scenarios["spec number in explorer, enemy player data split by spec"] = function()
+    local M, ns = setup()
+    check(ns.Spec:Index("t2") == 2 and ns.Spec:Index("nFire", "MAGE") == 1 and ns.Spec:Index("s1482") == nil, "spec index")
+    check(ns.Spec:TokenForSpell("MAGE", "Ice Barrier") == "nFrost", "signature spell -> token")
+    WhatTheDamageDB.players = { Zed = { class = "MAGE", level = 30, seen = time() } }
+    check(ns.Units:PlayerKey("Zed") == "Zed", "no spec yet: plain name")
+    ns.Samples:Add("plr:Zed:133", 300, 1, { name = "Fireball" })
+    WhatTheDamageDB.players.Zed.spec = "nFrost"
+    check(ns.Units:PlayerKey("Zed") == "Zed@nFrost" and ns.Units:Player("Zed@nFrost").class == "MAGE", "spec'd key")
+    ns.Samples:Add("plr:" .. ns.Units:PlayerKey("Zed") .. ":133", 500, 1, { name = "Fireball" })
+    check(WhatTheDamageDB.samples["plr:Zed:133"].n == 1, "old spec data kept apart")
+    local groups = {}
+    for _, r in ipairs(ns.Explorer:Rows("players")) do groups[r.group] = r.class end
+    local specs = {}
+    for _, r in ipairs(ns.Explorer:Rows("players")) do
+        check(r.group == "Zed" and r.class == "MAGE", "player name without spec suffix")
+        specs[r.spec] = true
+    end
+    check(specs[""] and specs["Frost"], "Spec column: tree name, blank for pre-spec data")
+    ns.Samples:Add("my:116@t3", 200, 1, { name = "Frostbolt" })
+    check(ns.Explorer:Rows("mine", "frostbolt")[1].spec == "Talent tree 3", "unknown tab name: tree number")
+    WhatTheDamageDB.specNames = { ["WARRIOR:t3"] = "Protection", ["WARRIOR:h1-2"] = "Hybrid Arms / Fury" }
+    ns.Samples:Add("my:116@h1-2", 200, 1, { name = "Frostbolt" })
+    local got = {}
+    for _, r in ipairs(ns.Explorer:Rows("mine", "frostbolt")) do got[r.spec] = true end
+    check(got["Protection"] and got["Hybrid Arms / Fury"], "saved tree names and hybrid label")
+    check(ns.Spec:Label("s1482", "MAGE") == "Not detected", "class-wide API spec shown as not detected")
+    -- Forever node talents: points per tree from C_Traits -> tree or hybrid
+    local trees = ns.TalentTrees.WARRIOR
+    local ranks = {}
+    for k, node in ipairs(trees[1].nodes) do if k <= 6 then ranks[node] = 3 end end   -- Arms 18
+    for k, node in ipairs(trees[3].nodes) do if k <= 5 then ranks[node] = 3 end end   -- Protection 15
+    C_ClassTalents = { GetActiveConfigID = function() return 1 end }
+    C_Traits = { GetNodeInfo = function(_, node) return { activeRank = ranks[node] or 0 } end }
+    check(ns.Spec:Detect() == "r1-3" and ns.Spec:Name() == "Hybrid Arms / Protection", "hybrid from node talents")
+    check(ns.Spec:Label("r1-3", "WARRIOR") == "Hybrid Arms / Protection" and ns.Spec:Label("r2", "WARRIOR") == "Fury", "r labels")
+    for k, node in ipairs(trees[3].nodes) do if k <= 5 then ranks[node] = 1 end end  -- Protection 5
+    check(ns.Spec:Detect() == "r1" and ns.Spec:Name() == "Arms", "single tree from node talents")
+    C_ClassTalents, C_Traits = nil, nil
+    finish("spec split", M)
 end
 
 local names = {}

@@ -105,8 +105,43 @@ end
 function Units:Player(name)
     local store = ns.store.players
     if not store or not name then return nil end
+    name = name:gsub("@.*$", "") -- per-spec key part ("Name@nFire")
     return store[name] or store[(name:match("^([^%-]+)%-"))]
 end
+
+--- Spec token last detected for an enemy player ("nFire"), or nil.
+function Units:PlayerSpec(name)
+    local p = self:Player(name)
+    return p and p.spec
+end
+
+--- Name part of an enemy player's learned keys: "Name@<spec>" once their spec is known, so data
+--- learned in a new spec is kept apart from the old one. Reads fall back to the plain name.
+function Units:PlayerKey(name)
+    local s = name and self:PlayerSpec(name)
+    return s and (name .. "@" .. s) or name
+end
+
+-- enemy player spec: a signature spell (Spec.SIGNATURE, deep talent of one tree) seen cast with a
+-- readable spell ID (mostly out of combat). A new spec only changes where new data is written.
+local function enemySpec(unit, spellID)
+    if not unit or unit == "player" or not ns.store or not ns.Spec then return end
+    local S = ns.Secret
+    local id = S.Num(spellID)
+    if not id or not S.Bool(UnitIsPlayer(unit)) or not S.Bool(UnitCanAttack("player", unit)) then return end
+    local name, realm = UnitName(unit)
+    name, realm = S.Str(name), S.Str(realm)
+    if not name then return end
+    local p = Units:Player((realm and realm ~= "") and (name .. "-" .. realm) or name)
+    if not p or not p.class then return end
+    local sname = C_Spell and C_Spell.GetSpellName and S.Str(C_Spell.GetSpellName(id))
+    local tok = sname and ns.Spec:TokenForSpell(p.class, sname)
+    if tok and tok ~= p.spec then
+        ns.Log:Info("spec", "enemy spec:", name, p.class, tostring(p.spec), "->", tok, "(" .. sname .. ")")
+        p.spec = tok
+    end
+end
+ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID) enemySpec(unit, spellID) end)
 
 ns:On("PLAYER_TARGET_CHANGED", function() rememberPlayer("target") end)
 ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(unit); rememberPlayer(unit) end)

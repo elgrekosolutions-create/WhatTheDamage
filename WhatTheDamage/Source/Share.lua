@@ -18,9 +18,16 @@ ns.Share = Share
 local PREFIX = "WTD1"
 local PROTO = 1
 local RING_SENT = 10
-local MAX_KEYS = 8000
-local MAX_BYTES = 2000000 -- encoded size we are willing to decode
-local MAX_PENDING = 64 -- parts received in combat, decoded after it
+local MAX_KEYS = 8000      -- keys we build into one send
+-- Receive limits (anyone can send addon messages, so assume a bad actor). A real part is CHUNK keys, ~6 KB.
+local MAX_BYTES = 64000      -- encoded size of one message we are willing to decode
+local MAX_MSG_KEYS = 600     -- keys per message (real parts have CHUNK)
+local MAX_PENDING = 64       -- parts received in combat, decoded after it
+local MAX_PENDING_BYTES = 512000
+local WINDOW = 600           -- s: rate window
+local SENDER_MSGS, SENDER_BYTES = 60, 600000  -- per sender per window (a full share is ~17 parts, ~100 KB)
+local ALL_MSGS = 200         -- every sender together per window (many alts)
+local SENDER_NEW_KEYS = 10000 -- new keys one sender may add per session; past that only known keys update
 local CHUNK = 250       -- keys per message: ~15 ms to encode, a few ms to decode
 local LEVEL = 3         -- deflate level: 9 was 40x slower for 3% smaller
 local MAX_PEERS = 5 -- senders kept per key (the oldest copy is dropped)
@@ -159,9 +166,16 @@ function Share:Merge(t, sender)
     local seen = 0
     for key, s in pairs(type(t.samples) == "table" and t.samples or {}) do
         seen = seen + 1
-        if seen > MAX_KEYS then break end
+        if seen > MAX_MSG_KEYS then break end
         local peer, meta = nil, nil
         if shareableKey(key) then peer, meta = cleanSample(s) end
+        if peer then
+            local e = store.samples[key]
+            local isNew = not e
+            local quota = Share.newKeys[from] or 0
+            if isNew and quota >= SENDER_NEW_KEYS then peer = nil end
+            if isNew and peer then Share.newKeys[from] = quota + 1 end
+        end
         if peer then
             local e = store.samples[key]
             local isNew = not e
@@ -195,7 +209,7 @@ function Share:Merge(t, sender)
     local n = 0
     for name, spells in pairs(type(t.npcSpells) == "table" and t.npcSpells or {}) do
         n = n + 1
-        if n > MAX_KEYS then break end
+        if n > MAX_MSG_KEYS then break end
         name = cleanString(name)
         if name and type(spells) == "table" then
             local known = store.npcSpells[name] or {}
@@ -318,12 +332,95 @@ local function isMe(sender)
     return sender == full or sender == me
 end
 
-function Share:Receive(msg, dist, sender)
+Share.newKeys = {} -- [sender] = new keys added this session
+
+---------------------------------------------------------------- who may send / how much
+
+local function baseName(n) return n and (n:match("^([^%-]+)") or n) end
+
+local guild = {} -- [base name] = true, from the roster (GUILD_ROSTER_UPDATE)
+ns:On("GUILD_ROSTER_UPDATE", function()
+    if not GetNumGuildMembers or not GetGuildRosterInfo then return end
+    wipe(guild)
+    for i = 1, (GetNumGuildMembers()) or 0 do
+        local name = ns.Secret.Str((GetGuildRosterInfo(i)))
+        if name then guild[baseName(name)] = true end
+    end
+end)
+
+--- Whispers: accepted from people we know (friend, guild, group, the player we share with), from
+--- strangers only when that option is on.
+function Share:Known(sender)
+    local b = baseName(sender)
+    if guild[b] then return true, "guild" end
+    if (UnitInParty and ns.Secret.Bool(UnitInParty(b))) or (UnitInRaid and ns.Secret.Num(UnitInRaid(b))) then
+        return true, "group"
+    end
+    local partner = ns.db.share.player
+    if partner and partner ~= "" and baseName(partner) == b then return true, "share partner" end
+    if C_FriendList and C_FriendList.GetFriendInfo then
+        local ok, info = pcall(C_FriendList.GetFriendInfo, b)
+        if ok and info then return true, "friend" end
+    end
+    return false
+end
+
+-- rate limits: [sender] = { t0, msgs, bytes, blocked }; all = { t0, msgs }
+local rate, all = {}, { t0 = 0, msgs = 0 }
+local warned = {}
+local function refuse(sender, why)
+    if warned[sender] then return end
+    warned[sender] = true
+    ns.Log:Warn("share", "refusing data from", sender, why)
+    say("ignoring shared data from " .. tostring(sender) .. ": " .. why .. ".")
+end
+
+--- true when this message is within the sender's and everyone's budget
+function Share:Allow(sender, bytes)
+    local now = GetTime()
+    local r = rate[sender]
+    if not r or now - r.t0 > WINDOW then
+        if r and r.blocked then return false end -- blocked for the session
+        r = { t0 = now, msgs = 0, bytes = 0 }
+        rate[sender] = r
+    end
+    if r.blocked then return false end
+    r.msgs, r.bytes = r.msgs + 1, r.bytes + bytes
+    if r.msgs > SENDER_MSGS or r.bytes > SENDER_BYTES then
+        r.blocked = true
+        refuse(sender, "too much data, blocked until you reload")
+        return false
+    end
+    if now - all.t0 > WINDOW then all.t0, all.msgs, all.warned = now, 0, nil end
+    all.msgs = all.msgs + 1
+    if all.msgs > ALL_MSGS then
+        if not all.warned then all.warned = true; ns.Log:Warn("share", "too many shared messages, ignoring until", WINDOW, "s pass") end
+        return false
+    end
+    return true
+end
+
+function Share:Receive(msg, dist, sender, queued)
     local cfg = ns.db.share
     local acc = ACCEPT[dist]
     if not acc or not cfg.accept[acc] or not sender or isMe(sender) then return end
-    if InCombatLockdown() then
-        if #pending < MAX_PENDING then pending[#pending + 1] = { msg, dist, sender } end
+    if not queued then
+        if type(msg) ~= "string" or #msg > MAX_BYTES then
+            refuse(sender, "message too large")
+            return
+        end
+        if acc == "whisper" and not cfg.accept.strangers and not self:Known(sender) then
+            refuse(sender, "whispers only accepted from friends, guild, group or your share partner")
+            return
+        end
+        if not self:Allow(sender, #msg) then return end
+        -- decode later, one message per frame, so a burst can't freeze the game
+        if InCombatLockdown() then
+            pending.bytes = (pending.bytes or 0) + #msg
+            if #pending < MAX_PENDING and pending.bytes <= MAX_PENDING_BYTES then pending[#pending + 1] = { msg, dist, sender } end
+            return
+        end
+        ns.Util.Queue(function() Share:Receive(msg, dist, sender, true) end)
         return
     end
     local t, why = self:Decode(msg)
@@ -354,7 +451,7 @@ ns:On("PLAYER_REGEN_ENABLED", function()
     local list = pending
     pending = {}
     for _, p in ipairs(list) do
-        ns.Util.Queue(function() Share:Receive(p[1], p[2], p[3]) end)
+        ns.Util.Queue(function() Share:Receive(p[1], p[2], p[3], true) end)
     end
 end)
 

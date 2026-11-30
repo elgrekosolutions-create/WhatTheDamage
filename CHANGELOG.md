@@ -3,6 +3,12 @@
 Newest first. `release.bat` copies the section for the version being released into
 `releases/<version>/CHANGELOG.md`, so write it before releasing.
 
+## 0.19.1
+- Data sharing is safer against bad actors: whispered data is accepted only from friends, guild members, your
+  group and your share partner (new option to also accept it from strangers, off by default). Oversized messages
+  are refused, senders that send too much are ignored until you reload, and received data is processed a little
+  at a time so it can't freeze the game.
+
 ## 0.19.0
 - Your own spells are now learned separately for each spec (talent tree). Switching from a healing to a damage
   spec no longer mixes their numbers. Values learned before this version are still used until the current spec

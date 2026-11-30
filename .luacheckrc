@@ -15,7 +15,7 @@ files["WhatTheDamage/**"] = {
         "Settings", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
         "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
         "UnitHealth", "UnitHealthMax", "UnitName", "UnitFullName", "GetNormalizedRealmName", "UnitGUID", "UnitLevel", "UnitPowerType", "GetInventoryItemID", "UnitClassification", "UnitIsPlayer",
-        "UnitClass", "C_Traits", "C_ClassTalents", "UnitStat", "GetSpellCritChance", "IsPlayerSpell", "GetSpecialization", "GetSpecializationInfo", "C_SpecializationInfo", "GetNumTalentTabs", "GetTalentTabInfo", "UnitCanAttack", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",
+        "UnitClass", "GetNumGuildMembers", "GetGuildRosterInfo", "C_FriendList", "UnitInParty", "UnitInRaid", "C_Traits", "C_ClassTalents", "UnitStat", "GetSpellCritChance", "IsPlayerSpell", "GetSpecialization", "GetSpecializationInfo", "C_SpecializationInfo", "GetNumTalentTabs", "GetTalentTabInfo", "UnitCanAttack", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",
         "GetInventoryItemID", "GetShapeshiftFormID", "GetShapeshiftForm", "IsEquippedItemType", "GetShapeshiftFormInfo",
         "GetNumShapeshiftForms", "C_Item", "UnitResistance", "PetFrame",
         "UnitGetIncomingHeals", "UnitIsDeadOrGhost", "UnitAffectingCombat", "UnitAttackSpeed", "UnitGetTotalAbsorbs", "UnitCastingInfo", "UnitChannelInfo",

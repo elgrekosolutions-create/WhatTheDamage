@@ -103,6 +103,9 @@ directory. CurseForge/Wago pick it automatically.
   in weight every 14 days, starter data counts as 30 days old, and their weight is capped at
   (window - own n) x 0.5, so they drop out once our own data fills the window.
   The first own `Add` on a seeded/shared entry starts a fresh own ring (starter values move to `peers["(starter data)"]`).
+  Receive limits (bad actors): 64 KB and 600 keys per message, 60 msgs / 600 KB per sender per 10 min (then blocked
+  for the session), 200 msgs total per 10 min, 10000 new keys per sender per session, one message decoded per frame.
+  Whispers only from friends/guild/group/share partner unless `share.accept.strangers`.
   Nothing is sent in combat, and received data is processed after combat. Addon-message limits in Midnight
   instances are UNCONFIRMED.
 - Not done yet: enemy heals (imported, unused), pet abilities.

@@ -63,7 +63,7 @@ ns.Defaults = {
         button = { point = "CENTER", x = 0, y = -200, shown = true },
         minimap = { shown = true, angle = 225 },  -- round button on the minimap edge
         -- data sharing: accept data other players send from these channels (custom channels: strangers)
-        share = { accept = { whisper = true, group = true, guild = true, channel = false }, channel = "", player = "" },
+        share = { accept = { whisper = true, strangers = false, group = true, guild = true, channel = false }, channel = "", player = "" },
         explorer = { point = "CENTER", x = 0, y = 0 },
         bar = { point = "CENTER", x = 0, y = -240 },          -- standalone player bar
         targetBar = { point = "CENTER", x = 0, y = -265 },    -- standalone target bar

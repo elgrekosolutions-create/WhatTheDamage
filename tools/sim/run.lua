@@ -1903,6 +1903,48 @@ scenarios["HoT/DoT ticks: learned per tick, capped (overheal) and killing ticks 
     finish("ticks", M)
 end
 
+
+scenarios["share: bad actors can't flood (size, rate, strangers, new-key quota)"] = function()
+    local M, ns = setup()
+    local function payload(prefix, n)
+        local s = {}
+        for i = 1, n do s["melee:name:" .. prefix .. i] = { r = { 50 } } end
+        return ns.Share:Encode({ v = 1, samples = s })
+    end
+    local small = payload("A", 5)
+    -- oversize message: refused before decoding
+    M.deliver("WTD1", string.rep("x", 70000), "GUILD", "Big")
+    M.advance(0.2)
+    local big = false
+    for _, l in ipairs(WhatTheDamageDB.log) do if l:find("refusing data from Big message too large", 1, true) then big = true end end
+    check(big, "oversize refused before decoding")
+    -- stranger whisper refused; share partner accepted
+    M.deliver("WTD1", small, "WHISPER", "Rando-Realm"); M.advance(0.2)
+    check(not WhatTheDamageDB.samples["melee:name:A1"], "stranger whisper refused")
+    WhatTheDamageDB.profile.share.player = "Pal"
+    M.deliver("WTD1", small, "WHISPER", "Pal-Realm"); M.advance(0.2)
+    check(WhatTheDamageDB.samples["melee:name:A1"] ~= nil, "share partner's whisper accepted")
+    -- flood: past 60 messages in 10 min the sender is blocked for the session
+    for i = 1, 70 do M.deliver("WTD1", payload("F" .. i .. "x", 1), "GUILD", "Flood") end
+    M.advance(5)
+    check(WhatTheDamageDB.samples["melee:name:F60x1"] and not WhatTheDamageDB.samples["melee:name:F61x1"],
+        "sender cut off after 60 messages")
+    M.advance(700)
+    M.deliver("WTD1", payload("Z", 1), "GUILD", "Flood"); M.advance(0.2)
+    check(not WhatTheDamageDB.samples["melee:name:Z1"], "flooder stays blocked after the window")
+    -- one message is decoded per frame, not all in the same frame
+    local before = ns.Util.QueueLength()
+    for i = 1, 5 do M.deliver("WTD1", payload("Q" .. i .. "x", 1), "GUILD", "Calm") end
+    check(ns.Util.QueueLength() - before == 5, "burst queued, decoded one per frame")
+    M.advance(1)
+    check(WhatTheDamageDB.samples["melee:name:Q5x1"] ~= nil, "queued parts merged")
+    -- too many keys in one message: only the first 600 are read
+    M.deliver("WTD1", payload("Kq", 900), "GUILD", "Wide"); M.advance(0.5)
+    local n = 0
+    for k in pairs(WhatTheDamageDB.samples) do if k:find("^melee:name:Kq") then n = n + 1 end end
+    check(n == 600, "600 keys per message at most, got " .. n)
+    finish("share flood", M)
+end
 scenarios["share: send, validate, merge"] = function()
     local M, ns = setup()
     local S = ns.Samples
@@ -1958,6 +2000,7 @@ scenarios["share: send, validate, merge"] = function()
     check(m > 400 and m < 999, "others' values blended in with less weight, got " .. tostring(m))
     check(not WhatTheDamageDB.samples["my:686"], "no my: key arrived")
     M.deliver("WTD1", text, "GUILD", "Friend-Realm")  -- same copy again: nothing changes
+    M.advance(0.2)
     check(S:Mean("npc:1234:9613", 10) == m, "same copy twice: unchanged")
     -- own data fills the window: others drop out
     for _ = 1, 10 do S:Add("npc:1234:9613", 999, 1) end
@@ -1971,6 +2014,11 @@ scenarios["share: send, validate, merge"] = function()
         ["melee:name:Bad"] = { r = { -5 } }, ["my:1"] = { r = { 10 } }, ["x|cff"] = { r = { 1 } },
         ["melee:name:Ok"] = { r = { 50 }, name = { "table" } } }, npcSpells = { Mob = { [1] = "x" } } })
     M.deliver("WTD1", evil, "WHISPER", "Evil")
+    M.advance(0.2)
+    check(not WhatTheDamageDB.samples["melee:name:Ok"], "whisper from a stranger refused by default")
+    WhatTheDamageDB.profile.share.accept.strangers = true
+    M.deliver("WTD1", evil, "WHISPER", "Evil2")
+    M.advance(0.2)
     local samples = WhatTheDamageDB.samples
     check(not samples["melee:name:Bad"] and not samples["my:1"] and not samples["x|cff"], "bad keys/values dropped")
     check(samples["melee:name:Ok"] and samples["melee:name:Ok"].name == nil, "bad meta field dropped")

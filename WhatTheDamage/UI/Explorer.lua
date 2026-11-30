@@ -244,6 +244,7 @@ function Explorer:Build()
         b:SetText(c.label)
         b:SetScript("OnClick", function()
             Explorer.cat, Explorer.selected, Explorer.classFilter, Explorer.sourceFilter = c.id, nil, nil, nil
+            Explorer.page = 1
             Explorer:Refresh()
         end)
         b.catId = c.id
@@ -254,7 +255,16 @@ function Explorer:Build()
     local search = CreateFrame("EditBox", nil, f, "SearchBoxTemplate")
     search:SetSize(220, 20)
     search:SetPoint("TOPLEFT", 148, -34)
-    search:HookScript("OnTextChanged", function(eb) Explorer.search = eb:GetText(); Explorer:Refresh() end)
+    -- debounced: each refresh scans every learned key, not something to do per keystroke
+    search:HookScript("OnTextChanged", function(eb)
+        local token = {}
+        Explorer.searchToken = token
+        C_Timer.After(0.3, function()
+            if Explorer.searchToken ~= token then return end
+            Explorer.search, Explorer.page = eb:GetText(), 1
+            Explorer:Refresh()
+        end)
+    end)
     -- filters: class and source (player / character / mob), built from the current category's rows
     local function dropdown(width, label, field, anchor)
         local dd = CreateFrame("DropdownButton", nil, f, "WowStyle1DropdownTemplate")
@@ -263,9 +273,9 @@ function Explorer:Build()
         dd:SetDefaultText(label .. ": all")
         dd:SetupMenu(function(_, root)
             root:CreateRadio(label .. ": all", function() return Explorer[field] == nil end,
-                function() Explorer[field] = nil; Explorer:Refresh() end)
+                function() Explorer[field], Explorer.page = nil, 1; Explorer:Refresh() end)
             local seen, list = {}, {}
-            for _, r in ipairs(Explorer:Rows(Explorer.cat, Explorer.search)) do
+            for _, r in ipairs(Explorer:BaseRows()) do
                 local v = field == "classFilter" and r.class or r.group
                 if v and not seen[v] then seen[v] = true; list[#list + 1] = v end
             end
@@ -273,7 +283,7 @@ function Explorer:Build()
             for _, v in ipairs(list) do
                 local text = field == "classFilter" and className(v) or v
                 root:CreateRadio(text, function() return Explorer[field] == v end,
-                    function() Explorer[field] = v; Explorer:Refresh() end)
+                    function() Explorer[field], Explorer.page = v, 1; Explorer:Refresh() end)
             end
         end)
         return dd
@@ -281,7 +291,18 @@ function Explorer:Build()
     self.classDD = dropdown(150, "Class", "classFilter", search)
     self.sourceDD = dropdown(190, "Source", "sourceFilter", self.classDD)
     self.count = W.Label(f, "", "GameFontDisableSmall")
-    self.count:SetPoint("LEFT", self.sourceDD, "RIGHT", 12, 0)
+    -- pages: the scroll box only draws visible rows, but sorting and handing over 20k rows still costs
+    local function pager(text, delta)
+        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        b:SetSize(26, 22); b:SetText(text)
+        b:SetScript("OnClick", function() Explorer.page = (Explorer.page or 1) + delta; Explorer:Refresh() end)
+        return b
+    end
+    self.prevPage = pager("<", -1)
+    self.prevPage:SetPoint("LEFT", self.sourceDD, "RIGHT", 12, 0)
+    self.nextPage = pager(">", 1)
+    self.nextPage:SetPoint("LEFT", self.prevPage, "RIGHT", 2, 0)
+    self.count:SetPoint("LEFT", self.nextPage, "RIGHT", 8, 0)
     self.summary = W.Label(f, "", "GameFontHighlightSmall")
     self.summary:SetPoint("TOPLEFT", 148, -58)
     self.summary:SetWidth(890); self.summary:SetJustifyH("LEFT")
@@ -297,6 +318,7 @@ function Explorer:Build()
         h:SetScript("OnClick", function()
             if Explorer.sortCol == col.id then Explorer.sortDesc = not Explorer.sortDesc
             else Explorer.sortCol, Explorer.sortDesc = col.id, col.num and true or false end
+            Explorer.page = 1
             Explorer:Refresh()
         end)
         x = x + col.width + 6
@@ -412,13 +434,47 @@ function Explorer:ShowDetail(r)
         fmt(r.mean), table.concat(vals, ", "), #ctx > 0 and ("Learned at: " .. table.concat(ctx, "  ")) or ""))
 end
 
+local PAGE = 200
+Explorer.PAGE = PAGE
+
+--- This category's rows for the current search, before the class/source filters. Cached: the
+--- dropdowns and every page/sort/filter click reuse it. Rebuilt when the category or search
+--- changes, the window reopens, or the cache is a few seconds old (new data learned meanwhile).
+function Explorer:BaseRows()
+    local now = GetTime()
+    local c = self.cache
+    if not c or c.cat ~= self.cat or c.search ~= self.search or now - c.t > 5 then
+        c = { cat = self.cat, search = self.search, t = now, rows = self:Rows(self.cat, self.search) }
+        self.cache = c
+    end
+    return c.rows
+end
+
+--- One page of sorted rows. Returns shown, page (clamped), pages, count text. Pure (tested by the sim).
+function Explorer:Page(rows, page)
+    local pages = math.max(1, math.ceil(#rows / PAGE))
+    page = math.max(1, math.min(page or 1, pages))
+    local shown = {}
+    for i = (page - 1) * PAGE + 1, math.min(#rows, page * PAGE) do
+        rows[i].index = i
+        shown[#shown + 1] = rows[i]
+    end
+    local text = pages > 1 and string.format("%d-%d of %d entries", (page - 1) * PAGE + 1,
+        math.min(#rows, page * PAGE), #rows) or (#rows .. " entries")
+    return shown, page, pages, text
+end
+
 function Explorer:Refresh()
     local f = self.frame
     if not f or not f:IsShown() then return end
     for _, b in ipairs(self.catButtons) do
         if b.catId == self.cat then b:LockHighlight() else b:UnlockHighlight() end
     end
-    local rows = self:Rows(self.cat, self.search, self.classFilter, self.sourceFilter)
+    local rows = {}
+    for _, r in ipairs(self:BaseRows()) do
+        if (not self.classFilter or r.class == self.classFilter)
+            and (not self.sourceFilter or r.group == self.sourceFilter) then rows[#rows + 1] = r end
+    end
     if self.classDD then self.classDD:GenerateMenu(); self.sourceDD:GenerateMenu() end
     local col, desc = self.sortCol, self.sortDesc
     table.sort(rows, function(a, b)
@@ -426,9 +482,11 @@ function Explorer:Refresh()
         if desc then return a[col] > b[col] end
         return a[col] < b[col]
     end)
-    for i, r in ipairs(rows) do r.index = i end
-    self.box:SetDataProvider(CreateDataProvider(rows), ScrollBoxConstants.RetainScrollPosition)
-    self.count:SetText(#rows .. " entries")
+    local shown, page, pages, text = self:Page(rows, self.page)
+    self.page = page
+    self.box:SetDataProvider(CreateDataProvider(shown), ScrollBoxConstants.RetainScrollPosition)
+    self.prevPage:SetEnabled(page > 1); self.nextPage:SetEnabled(page < pages)
+    self.count:SetText(text)
 
     local s = ""
     if self.cat == "players" then
@@ -457,5 +515,5 @@ end
 
 function Explorer:Toggle()
     local f = self:Build()
-    if f:IsShown() then f:Hide() else f:Show(); self:Refresh() end
+    if f:IsShown() then f:Hide() else self.cache = nil; f:Show(); self:Refresh() end
 end

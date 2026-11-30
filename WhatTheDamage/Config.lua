@@ -109,6 +109,7 @@ ns:On("ADDON_LOADED", function(name)
     db.channelBase = db.channelBase or {}   -- [channel spellID] = longest channel seen (s), the rank's base time
     db.channelChild = db.channelChild or {} -- [hit spellID] = channel spellID (Arcane Missiles 8419 -> 8416)
     db.npcSpells = db.npcSpells or {} -- [mob name][spellID] = tooltip damage (enemy casts seen readable)
+    db.npcSeen = db.npcSeen or {}     -- [mob name] = last time() its spells were seen (Prune)
     db.log = db.log or {}
     if fresh then db.schema = SCHEMA end
     migrate(db)
@@ -117,8 +118,8 @@ ns:On("ADDON_LOADED", function(name)
     ns.db = db.profile
     ns.store = db
     ns.Log:Attach(db.log)
-    ns.Log:Info("core", "==== session start: WhatTheDamage v" .. ns.version .. " build " .. tostring(ns.build) .. " ====")
-    ns.Log:Info("core", "loaded", ns.version, "secretAPI=" .. tostring(ns.Secret.supported),
+    ns.Log:Note("core", "==== session start: WhatTheDamage v" .. ns.version .. " build " .. tostring(ns.build) .. " ====")
+    ns.Log:Note("core", "loaded", ns.version, "secretAPI=" .. tostring(ns.Secret.supported),
         "build=" .. ns.Secret.DescribeReturns(GetBuildInfo))
     ns:Fire("ID_READY")
 end)

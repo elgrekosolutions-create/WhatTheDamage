@@ -8,6 +8,8 @@ ns.Defaults = {
         enabled = true,
         devMode = false,        -- log button, auto probes, bar/perf log lines (Options > Developer)
         debug = false,          -- verbose per-event log lines
+        logLevel = 2,           -- 1 errors, 2 + warnings, 3 + info (devMode always logs everything)
+        keepDays = 365,         -- forget learned data not seen for this many days (0 = never; Prune)
         autoProbe = true,       -- run the secret-value probe on combat start / encounter start
         units = {
             player = true,

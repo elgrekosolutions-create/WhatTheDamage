@@ -11,6 +11,9 @@ end
 local function setup(opts)
     for k in pairs(package.loaded) do if k == "wowmock" then package.loaded[k] = nil end end
     WhatTheDamageDB, WhatTheDamageCharDB = nil, nil
+    -- developer installs have devMode saved before load (the log level applies from the first line);
+    -- schema 99 = nothing to migrate, as on a fresh install
+    if not (opts and opts.user) then WhatTheDamageDB = { schema = 99, profile = { devMode = true } } end
     local M = require("wowmock")
     M.secretHealth = opts and opts.secret or false
     PlayerFrame, PlayerFrameHealthBar = nil, nil
@@ -1291,6 +1294,79 @@ scenarios["net HP number: HoTs + shields - DoTs, casts/autos excluded, toggle"] 
     check(not shownNet, "toggle off hides it")
     M.advance(4)
     finish("net", M)
+end
+
+scenarios["prune: old data, old shared copies and players go; fresh and unstamped stay"] = function()
+    local M, ns = setup()
+    local now, DAY = time(), 86400
+    local S = WhatTheDamageDB.samples
+    local function e(age) return { n = 1, ring = { 100 }, idx = 1, own = true, lastSeen = age and now - age * DAY } end
+    S["melee:name:Old"] = e(400)
+    S["melee:name:Fresh"] = e(10)
+    S["melee:name:Legacy"] = e(nil)
+    S["melee:name:Shared"] = e(400)
+    S["melee:name:Shared"].peers = { Friend = { r = { 90 }, t = now - 5 * DAY }, Gone = { r = { 80 }, t = now - 200 * DAY } }
+    WhatTheDamageDB.players.Ancient = { class = "MAGE", seen = now - 500 * DAY }
+    WhatTheDamageDB.players.Recent = { class = "MAGE", seen = now }
+    local done
+    ns.Prune:Run(function(stats) done = stats end)
+    for _ = 1, 20 do M.advance(0.05) end
+    check(done ~= nil, "prune finished")
+    check(S["melee:name:Old"] == nil, "unseen for a year: dropped")
+    check(S["melee:name:Fresh"] ~= nil, "seen recently: kept")
+    check(S["melee:name:Legacy"] and S["melee:name:Legacy"].lastSeen, "no timestamp: kept and stamped")
+    local sh = S["melee:name:Shared"]
+    check(sh and sh.peers.Friend and not sh.peers.Gone, "a recent shared copy keeps the entry; a 200-day copy goes")
+    check(not WhatTheDamageDB.players.Ancient and WhatTheDamageDB.players.Recent, "old enemy players dropped")
+    ns.db.keepDays = 0
+    S["melee:name:Old"] = e(4000)
+    ns.Prune:Run()
+    for _ = 1, 20 do M.advance(0.05) end
+    check(S["melee:name:Old"] ~= nil, "keepDays 0: kept forever")
+    finish("prune", M)
+end
+
+scenarios["log level: released installs keep warnings, developers everything"] = function()
+    local M, ns = setup({ user = true })
+    local n0 = #WhatTheDamageDB.log
+    ns.Log:Info("test", "chatty")
+    ns.Log:Warn("test", "worth keeping")
+    check(#WhatTheDamageDB.log == n0 + 1, "info dropped, warning kept by default")
+    local header = false
+    for _, l in ipairs(WhatTheDamageDB.log) do if l:find("session start") then header = true end end
+    check(header, "session header kept at any level")
+    ns.db.logLevel = 3
+    ns.Log:Info("test", "chatty")
+    check(#WhatTheDamageDB.log == n0 + 2, "level 3 keeps info")
+    ns.db.logLevel = 1
+    ns.Log:Warn("test", "dropped")
+    check(#WhatTheDamageDB.log == n0 + 2, "level 1: errors only")
+    for i = 1, 3000 do ns.Log:Error("test", i) end
+    check(#WhatTheDamageDB.log <= 1200, "released installs keep a short log")
+    ns.db.devMode = true
+    ns.Log:Info("test", "dev")
+    check(WhatTheDamageDB.log[#WhatTheDamageDB.log]:find("dev"), "devMode keeps everything")
+    wipe(WhatTheDamageDB.log)
+    finish("log level", M)
+end
+
+scenarios["explorer pages long lists"] = function()
+    local M, ns = setup()
+    for i = 1, 450 do
+        WhatTheDamageDB.samples["melee:name:Mob" .. i] = { n = 1, ring = { i }, idx = 1, own = true, lastSeen = time() }
+    end
+    local E = ns.Explorer
+    E.cat, E.search = "melee", nil
+    local rows = E:BaseRows()
+    check(#rows >= 450 and #rows < 600, "all rows cached for the category (+ starter data)")
+    check(E:BaseRows() == rows, "dropdowns and pages reuse the cached list")
+    local shown, _, pages, text = E:Page(rows, 1)
+    check(#shown == 200 and pages == 3 and text:find("^1%-200 of " .. #rows), "first page: " .. text)
+    shown, _, _, text = E:Page(rows, 3)
+    check(#shown == #rows - 400 and text:find("^401%-"), "last page: " .. text)
+    local _, page = E:Page(rows, 99)
+    check(page == 3, "page clamped to the last one")
+    finish("explorer pages", M)
 end
 
 scenarios["log carries version and build"] = function()

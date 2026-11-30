@@ -3,6 +3,13 @@
 Newest first. `release.bat` copies the section for the version being released into
 `releases/<version>/CHANGELOG.md`, so write it before releasing.
 
+## 0.17.0
+- Saved data stays small over years: data not seen for a year (setting: Saved data, 0 = forever), shared copies
+  older than 180 days and long-unseen enemy players are dropped at login, in small steps. The store is capped.
+- Sharing no longer freezes the game: data goes out in parts, one prepared per frame.
+- Learned data window: 200 rows per page, faster search.
+- Log detail setting: errors and warnings by default, shorter saved log.
+
 ## 0.16.0
 - Channeled spells like Arcane Missiles show the whole channel, not just one hit. The bar steps down one hit
   at a time. A proc that halves the channel time still shows every hit, just twice as fast, and pushback drops

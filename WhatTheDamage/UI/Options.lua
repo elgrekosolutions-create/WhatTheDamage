@@ -119,6 +119,15 @@ function Options:GeneralTable()
             dotIcon = check("Spell icon for DoTs", { "colors", "dotIcon" }),
             castIcon = check("Spell icon when class unknown", { "colors", "castIcon" }),
             debuffColor = check("Debuff type color for enemy DoTs", { "colors", "useDebuffColor" }),
+            hData = header("Saved data"),
+            keepDays = range("Forget data not seen for (days)", { "keepDays" }, 0, 1095, 15,
+                "Learned values, shared copies and remembered players unseen this long are dropped at login, "
+                .. "so the saved file stays small. 0 = keep forever (the store is still capped)."),
+            logLevel = { type = "select", name = "Log detail", order = nextOrder(), width = 1.5,
+                desc = "What the addon log keeps (/wtd log). Developer mode always keeps everything.",
+                values = { "Errors only", "Errors and warnings", "Everything" },
+                get = function() return ns.db.logLevel or 2 end,
+                set = function(_, v) ns.Config:Set({ "logLevel" }, v) end },
         },
     }
 end

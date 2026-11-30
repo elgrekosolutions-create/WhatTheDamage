@@ -18,6 +18,9 @@ echo == luacheck ==
 echo == simulation ==
 "%BIN%\lua5.1.exe" tools\sim\run.lua || set FAIL=1
 
+echo == stress (years of data) ==
+"%BIN%\lua5.1.exe" tools\sim\stress.lua || set FAIL=1
+
 if %FAIL%==1 (
     echo.
     echo TESTS FAILED

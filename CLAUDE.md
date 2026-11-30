@@ -134,6 +134,18 @@ directory. CurseForge/Wago pick it automatically.
   before every deploy.
 - Only schema migrations in Config.lua may delete samples, and only provably bad data (v3/v4 dropped melee
   samples learned with broken formulas). Mention any such migration to the user.
+- Exception, by design: `Model/Prune.lua` (each login, queued jobs) drops entries/players/npcSpells unseen for
+  `keepDays` (default 365, 0 = never), shared copies older than 180 days, and caps samples at `Prune.MAX_KEYS`
+  (5000, oldest first) and npcSpells at 4000. Entries without `lastSeen` are stamped, never dropped on first sight.
+
+## Scale / longevity
+- `tools/sim/stress.lua` (run by test.bat): 20k keys with 5 sharers each, 2000 players. Checks the prune frame
+  cost, saved size, share part cost, per-tick predict cost and the log cap. Re-run after touching stores.
+- Share sends parts of 250 keys, one encoded per frame, deflate level 3 (level 9 took 4.6 s for 8000 keys).
+- Explorer: rows cached per category+search (`BaseRows`), 200 per page, search debounced 0.3 s.
+- Log levels: `logLevel` (1 errors, 2 + warnings = default, 3 everything) and 1000 lines for released installs;
+  devMode logs everything and keeps 3000. `Log:Note` is always kept (session header).
+- Mock frames are 1/30 s: `M.advance` steps shorter than that run no OnUpdate (no queued jobs).
 
 ## Options / developer mode
 - `UI/Options.lua` has two pages. **General** is for anyone who installs the addon. **Developer** (sub-page) holds

@@ -6,6 +6,8 @@
 --   merge: never replaces anything. Each sender's values are kept per key (e.peers[sender], newest copy
 --          per sender, at most MAX_PEERS senders) next to our own ring. Samples:ComputeMean blends them:
 --          our own data first, theirs weighted down by age and faded out as our own data fills the window.
+-- Big stores go out in parts of CHUNK keys, one encoded per frame (encoding 8000 keys at once froze the
+-- game for seconds); each part is a complete payload, merged on its own (part/parts only drive the chat line).
 -- Nothing is sent or decoded in combat: sending refuses, received data waits until combat ends.
 -- Everything received is validated (types, sizes, key prefixes) before it is merged.
 local _, ns = ...
@@ -18,7 +20,9 @@ local PROTO = 1
 local RING_SENT = 10
 local MAX_KEYS = 8000
 local MAX_BYTES = 2000000 -- encoded size we are willing to decode
-local MAX_PENDING = 4
+local MAX_PENDING = 64 -- parts received in combat, decoded after it
+local CHUNK = 250       -- keys per message: ~15 ms to encode, a few ms to decode
+local LEVEL = 3         -- deflate level: 9 was 40x slower for 3% smaller
 local MAX_PEERS = 5 -- senders kept per key (the oldest copy is dropped)
 
 local OWN = { "^my", "^tick:", "^armor:grp:" }
@@ -88,7 +92,7 @@ end
 function Share:Encode(payload)
     local ser, deflate = libs()
     local packed = ser:Serialize(payload)
-    return deflate:EncodeForWoWAddonChannel(deflate:CompressDeflate(packed, { level = 9 }))
+    return deflate:EncodeForWoWAddonChannel(deflate:CompressDeflate(packed, { level = LEVEL }))
 end
 
 --- Payload table from a received message, or nil, reason.
@@ -248,6 +252,24 @@ function Share:Resolve(kind, target)
     return nil, "unknown target \"" .. kind .. "\" (group, party, raid, guild, whisper <name>, channel <name>)"
 end
 
+--- Split a payload into parts of CHUNK keys. The small tables ride with the first part.
+function Share:Chunks(payload)
+    local parts, cur, n = {}, nil, 0
+    for key, s in pairs(payload.samples) do
+        if not cur or n >= CHUNK then
+            cur = { v = payload.v, ver = payload.ver, samples = {} }
+            parts[#parts + 1] = cur
+            n = 0
+        end
+        cur.samples[key] = s
+        n = n + 1
+    end
+    if #parts == 0 then parts[1] = { v = payload.v, ver = payload.ver, samples = {} } end
+    parts[1].npcSpells, parts[1].travel, parts[1].damaging = payload.npcSpells, payload.travel, payload.damaging
+    for i, part in ipairs(parts) do part.part, part.parts = i, #parts end
+    return parts
+end
+
 --- Send our data. Returns true, or nil, reason (also printed).
 function Share:Send(kind, target)
     local _, _, comm = libs()
@@ -259,22 +281,27 @@ function Share:Send(kind, target)
     if not dist then return fail(to) end
     local payload, count = self:Build()
     if count == 0 then return fail("nothing learned yet") end
-    local msg = self:Encode(payload)
-    local job = { label = label, bytes = #msg, keys = count, nextPct = 25 }
+    local parts = self:Chunks(payload)
+    local job = { label = label, keys = count, parts = #parts, done = 0, bytes = 0 }
     self.sending = job
-    say(string.format("sharing %d entries (%.1f KB) with %s...", count, #msg / 1024, label))
-    ns.Log:Info("share", "send", dist, tostring(to), "keys=" .. count, "bytes=" .. #msg)
-    self:SendCommMessage(PREFIX, msg, dist, to, "BULK", function(_, sent, total)
-        local pct = total > 0 and math.floor(100 * sent / total) or 100
-        if sent >= total then
-            self.sending = nil
-            say("shared with " .. label .. ".")
-            ns.Log:Info("share", "sent", label)
-        elseif pct >= job.nextPct then
-            job.nextPct = job.nextPct + 25
-            ns.Log:Info("share", "progress", label, pct .. "%")
-        end
-    end)
+    say(string.format("sharing %d entries with %s (%d part%s)...", count, label, #parts, #parts > 1 and "s" or ""))
+    ns.Log:Info("share", "send", dist, tostring(to), "keys=" .. count, "parts=" .. #parts)
+    -- one part encoded per frame; AceComm queues and throttles the messages themselves
+    local function sendPart(i)
+        local msg = self:Encode(parts[i])
+        job.bytes = job.bytes + #msg
+        self:SendCommMessage(PREFIX, msg, dist, to, "BULK", function(_, sent, total)
+            if sent < total then return end
+            job.done = job.done + 1
+            if job.done >= job.parts then
+                self.sending = nil
+                say(string.format("shared with %s (%.1f KB).", label, job.bytes / 1024))
+                ns.Log:Info("share", "sent", label, "bytes=" .. job.bytes)
+            end
+        end)
+        if i < #parts then C_Timer.After(0, function() sendPart(i + 1) end) end
+    end
+    sendPart(1)
     return true
 end
 
@@ -283,6 +310,7 @@ end
 local ACCEPT = { WHISPER = "whisper", PARTY = "group", RAID = "group", INSTANCE_CHAT = "group",
     GUILD = "guild", CHANNEL = "channel" }
 local pending = {}
+local incoming = {} -- [sender] = { added, updated, kept } summed over the parts of one send
 
 local function isMe(sender)
     local full = ns.Util.FullName("player")
@@ -304,6 +332,16 @@ function Share:Receive(msg, dist, sender)
         return
     end
     local added, updated, kept = self:Merge(t, sender)
+    -- multi-part: add up, report once at the last part
+    local part, parts = tonumber(t.part), tonumber(t.parts)
+    if parts and parts > 1 then
+        local sum = incoming[sender] or { 0, 0, 0 }
+        sum[1], sum[2], sum[3] = sum[1] + added, sum[2] + updated, sum[3] + kept
+        incoming[sender] = sum
+        if part ~= parts then return end
+        incoming[sender] = nil
+        added, updated, kept = sum[1], sum[2], sum[3]
+    end
     ns.Log:Info("share", "received", sender, dist, "v" .. tostring(t.ver),
         "added=" .. added, "updated=" .. updated, "kept=" .. kept)
     say(string.format("received data from %s (%s): %d new, %d updated (blended with yours), %d unchanged.",

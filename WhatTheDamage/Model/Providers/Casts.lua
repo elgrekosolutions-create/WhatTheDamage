@@ -4,6 +4,8 @@
 --   target <- our own cast + allies' casts aimed at our target
 local _, ns = ...
 
+local stamped = {} -- mob names whose npcSeen was refreshed this session (once is enough)
+
 local function hits(rec, unit)
     if unit == "player" then return ns.Casts:TargetsMe(rec) end
     if ns.Units:IsPet(unit) then return ns.Casts:TargetsUnit(rec, unit) end
@@ -129,6 +131,7 @@ local function estimate(rec, unit)
             -- remember what this mob casts, for when its spell IDs are secret (combat, instances)
             local known = ns.store.npcSpells[name]
             if not known then known = {}; ns.store.npcSpells[name] = known end
+            if not stamped[name] then stamped[name] = true; ns.store.npcSeen[name] = time() end
             known[rec.spellID] = math.floor(tooltipPrior + 0.5)
         elseif not rec.spellID then
             tooltipPrior = ns.Priors:ForNpcByName(name)

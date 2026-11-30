@@ -65,6 +65,7 @@ function Units:Seen(name) return name and seen[name] end
 -- Saved account-wide (WhatTheDamageDB.players) so per-player data keeps its class and level.
 -- GUID is stored too: it is the stable ID, but it is secret in combat and the meter never gives it.
 local PLAYERS_MAX = 2000
+local playerCount -- counted once, then kept up to date (Prune may lower it: recounted next session)
 local function rememberPlayer(unit)
     local S = ns.Secret
     if not S.Bool(UnitIsPlayer(unit)) or not S.Bool(UnitCanAttack("player", unit)) then return end
@@ -76,13 +77,19 @@ local function rememberPlayer(unit)
     local key = (realm and realm ~= "") and (name .. "-" .. realm) or name
     local p = store[key]
     if not p then
-        local count = 0
-        for _ in pairs(store) do count = count + 1 end
-        if count >= PLAYERS_MAX then -- drop the longest-unseen one
-            local oldK, oldT
-            for k, v in pairs(store) do if not oldT or (v.seen or 0) < oldT then oldK, oldT = k, v.seen or 0 end end
-            store[oldK] = nil
+        if not playerCount then
+            playerCount = 0
+            for _ in pairs(store) do playerCount = playerCount + 1 end
         end
+        if playerCount >= PLAYERS_MAX then
+            -- full: drop the longest-unseen tenth in one go (not one scan per new player in a battleground)
+            local list = {}
+            for k, v in pairs(store) do list[#list + 1] = { k, v.seen or 0 } end
+            table.sort(list, function(a, b) return a[2] < b[2] end)
+            for i = 1, math.floor(PLAYERS_MAX / 10) do store[list[i][1]] = nil end
+            playerCount = playerCount - math.floor(PLAYERS_MAX / 10)
+        end
+        playerCount = playerCount + 1
         p = {}
         store[key] = p
     end

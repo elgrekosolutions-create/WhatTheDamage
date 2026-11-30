@@ -19,7 +19,7 @@ files["WhatTheDamage/**"] = {
         "GetInventoryItemID", "GetShapeshiftFormID", "GetShapeshiftForm", "IsEquippedItemType", "GetShapeshiftFormInfo",
         "GetNumShapeshiftForms", "C_Item", "UnitResistance", "PetFrame",
         "UnitGetIncomingHeals", "UnitIsDeadOrGhost", "UnitAffectingCombat", "UnitAttackSpeed", "UnitGetTotalAbsorbs", "UnitCastingInfo", "UnitChannelInfo",
-        "InCombatLockdown", "IsInGroup", "GetNetStats", "debugprofilestop", "GetFramerate", "UpdateAddOnMemoryUsage", "GetAddOnMemoryUsage", "IsInInstance", "GetRealZoneText", "GetBuildInfo",
+        "InCombatLockdown", "IsInGroup", "IsInRaid", "IsInGuild", "GetChannelName", "Ambiguate", "LE_PARTY_CATEGORY_INSTANCE", "LE_PARTY_CATEGORY_HOME", "GetNetStats", "debugprofilestop", "GetFramerate", "UpdateAddOnMemoryUsage", "GetAddOnMemoryUsage", "IsInInstance", "GetRealZoneText", "GetBuildInfo",
         "RAID_CLASS_COLORS", "DebuffTypeColor", "AbbreviateNumbers", "PlayerFrame", "TargetFrame", "PartyFrame", "C_NamePlate",
         "ChatFontSmall", "GameFontHighlightSmall",
     },

@@ -322,7 +322,17 @@ function UnitGetIncomingHeals() return 0 end
 function UnitGetTotalAbsorbs() return 0 end
 function InCombatLockdown() return M.inCombat end
 M.grouped = false
-function IsInGroup() return M.grouped end
+function IsInGroup(category)
+    if category == LE_PARTY_CATEGORY_INSTANCE then return M.instanceGroup or false end
+    if category == LE_PARTY_CATEGORY_HOME then return M.grouped end
+    return M.grouped or M.instanceGroup or false
+end
+LE_PARTY_CATEGORY_HOME, LE_PARTY_CATEGORY_INSTANCE = 1, 2
+M.raid, M.guild, M.channels = false, false, {}
+function IsInRaid() return M.raid end
+function IsInGuild() return M.guild end
+function GetChannelName(name) return M.channels[name] or 0, name end
+function Ambiguate(name) return (name:gsub("%-.*$", "")) end
 function IsInInstance() return false, "none" end
 function GetRealZoneText() return "Simland" end
 function GetBuildInfo() return "1.60.1", "sim", "Nov 2026", 16001 end
@@ -473,7 +483,8 @@ end
 ---------------------------------------------------------------- addon loading
 -- .lua runs with (name, ns); .xml follows <Script file> and <Include file> relative to itself
 -- GUI libraries need far more of the frame API than this mock has: they are stubbed instead
-local SKIP = { "/AceGUI%-3%.0/", "/AceConfigDialog%-3%.0/", "/AceConfigCmd%-3%.0/", "/AceConfig%-3%.0%.lua$" }
+local SKIP = { "/AceGUI%-3%.0/", "/AceConfigDialog%-3%.0/", "/AceConfigCmd%-3%.0/", "/AceConfig%-3%.0%.lua$",
+    "/AceComm%-3%.0/" }
 local function loadFile(path, name, ns)
     for _, pat in ipairs(SKIP) do if path:find(pat) then return end end
     if path:find("%.xml$") then
@@ -499,6 +510,23 @@ function M.loadAddon(dir, name)
         if line ~= "" and not line:find("^#") then loadFile(dir .. "/" .. line:gsub("\\", "/"), name, ns) end
     end
     toc:close()
+    -- AceComm: loopback stub. Sent messages are recorded (M.comm.sent); M.deliver hands one to the addon.
+    if LibStub and not LibStub("AceComm-3.0", true) then
+        local c = LibStub:NewLibrary("AceComm-3.0", 0)
+        c.sent, c.handlers = {}, {}
+        function c:Embed(t) t.RegisterComm, t.SendCommMessage = c.RegisterComm, c.SendCommMessage; return t end
+        function c:RegisterComm(prefix, fn) c.handlers[prefix] = fn end
+        function c:SendCommMessage(prefix, text, dist, target, _, cb, arg)
+            c.sent[#c.sent + 1] = { prefix = prefix, text = text, dist = dist, target = target }
+            if cb then cb(arg, #text, #text) end
+        end
+    end
+    -- LibStub outlives one mock (it is a global): reattach the stub to this mock every load
+    M.comm = LibStub and LibStub("AceComm-3.0", true)
+    if M.comm then
+        M.comm.sent = {}
+        function M.deliver(prefix, text, dist, sender) M.comm.handlers[prefix](prefix, text, dist, sender) end
+    end
     if LibStub and not LibStub("AceConfigDialog-3.0", true) then
         local d = LibStub:NewLibrary("AceConfigDialog-3.0", 0)
         d.added, d.opened = {}, {}

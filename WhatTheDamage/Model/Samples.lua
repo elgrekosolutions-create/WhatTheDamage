@@ -7,6 +7,7 @@ local Samples = {}
 ns.Samples = Samples
 
 local RING = 50  -- stored per key; sampleWindow (<= RING) is used for the mean
+Samples.RING = RING
 
 -- Mean cache: samples only change when we learn (after combat), so in combat every lookup is a
 -- table hit instead of copy+sort. Invalidated per key on Add/AddNoDamage, fully on Reset/window change.
@@ -93,6 +94,15 @@ function Samples:Add(key, amount, factor, meta)
     -- Outlier guard: once a key has data, reject values far from its median (a crit-heavy fight,
     -- a mixed-up rank, a mob that barely got a swing in). Three rejections in a row in the same
     -- direction = real change (new gear/level/rank) -> accept and move on.
+    -- first value we learn ourselves: the ring so far held starter / shared data. Keep that as a
+    -- "peer" (blended in, see ComputeMean) and start a ring that is only ours.
+    if not e.own and (e.seeded or e.shared) then
+        if e.seeded and e.n > 0 then
+            e.peers = e.peers or {}
+            e.peers[Samples.STARTER] = { r = { unpack(e.ring, 1, math.min(e.n, RING)) } }
+        end
+        e.n, e.idx, e.ring, e.seeded, e.median = 0, 0, {}, nil, nil
+    end
     local value = amount / (factor or 1)
     local verdict = self:CheckOutlier(e, value)
     if verdict == "reject" then
@@ -103,6 +113,7 @@ function Samples:Add(key, amount, factor, meta)
     e.idx = (e.idx % RING) + 1
     e.ring[e.idx] = math.floor(amount / (factor or 1) + 0.5)
     e.n = e.n + 1
+    e.own = true -- learned here: sharing never overwrites it, and it is what we send
     e.lastSeen = time()
     meanCache[key] = nil
 end
@@ -161,18 +172,55 @@ function Samples:Mean(key, window)
     return mean, n
 end
 
-function Samples:ComputeMean(e, window)
-    local vals = {}
-    local count = math.min(e.n, RING, window or RING)
-    for i = 0, count - 1 do
-        local j = ((e.idx - 1 - i) % RING) + 1
-        vals[#vals + 1] = e.ring[j]
+-- Data other players shared (e.peers[sender] = { r = values, t = their last seen }):
+--   * their values are averaged with weights that halve every PEER_HALF_LIFE days of age
+--   * together they count as at most (window - our own count) x PEER_TRUST samples: they fill in
+--     while we have little data of our own and drop out once our own data fills the window
+Samples.STARTER = "(starter data)"
+local PEER_TRUST = 0.5
+local PEER_HALF_LIFE = 14 * 86400
+local STARTER_AGE = 30 * 86400
+
+local function peerMean(e, now)
+    local sum, wsum, count = 0, 0, 0
+    for who, p in pairs(e.peers) do
+        local age = p.t and math.max(0, now - p.t) or STARTER_AGE
+        if who == Samples.STARTER then age = STARTER_AGE end
+        local w = 0.5 ^ (age / PEER_HALF_LIFE)
+        for _, v in ipairs(p.r) do sum = sum + w * v; wsum = wsum + w; count = count + 1 end
     end
-    table.sort(vals)
-    local trim = (#vals >= 8) and math.floor(#vals * 0.1) or 0
-    local sum, c = 0, 0
-    for i = 1 + trim, #vals - trim do sum = sum + vals[i]; c = c + 1 end
-    return sum / c, #vals
+    if wsum <= 0 then return nil, 0 end
+    return sum / wsum, count
+end
+
+function Samples:ComputeMean(e, window)
+    window = window or RING
+    local own = e.own or not (e.seeded or e.shared) -- old entries carry no flag: ours unless marked
+    local mean, n = nil, 0
+    if own or not e.peers then
+        local vals = {}
+        local count = math.min(e.n, RING, window)
+        for i = 0, count - 1 do
+            local j = ((e.idx - 1 - i) % RING) + 1
+            vals[#vals + 1] = e.ring[j]
+        end
+        table.sort(vals)
+        local trim = (#vals >= 8) and math.floor(#vals * 0.1) or 0
+        local sum, c = 0, 0
+        for i = 1 + trim, #vals - trim do sum = sum + vals[i]; c = c + 1 end
+        if c > 0 then mean, n = sum / c, #vals end
+    end
+    if e.peers and (not own or n < window) then
+        local pm, pc = peerMean(e, time())
+        if pm then
+            local w = math.min(pc, window - n) * (own and PEER_TRUST or 1)
+            if w > 0 then
+                mean = mean and (n * mean + w * pm) / (n + w) or pm
+                n = n + math.min(pc, window - n)
+            end
+        end
+    end
+    return mean or 0, n
 end
 
 --- Prior-blended expectation (unmitigated). Returns value, confidence 0..1.
@@ -202,6 +250,9 @@ function Samples:Dump()
             "mean=" .. (mean and math.floor(mean + 0.5) or "nil"), "window=" .. n, "noDmg=" .. tostring(e.noDamage))
     end
 end
+
+--- Forget every cached mean (after bulk changes such as merging shared data).
+function Samples:ClearCache() wipe(meanCache) end
 
 function Samples:Reset()
     wipe(ns.store.samples)

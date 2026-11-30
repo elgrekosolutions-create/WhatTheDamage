@@ -369,6 +369,18 @@ function Explorer:Paint()
     if self.box then self.box:ForEachFrame(function(row) if row.data then Explorer:InitRow(row, row.data) end end) end
 end
 
+--- Where an entry's values come from (own / starter / other players).
+local function origin(e)
+    local who = {}
+    for name in pairs(e.peers or {}) do who[#who + 1] = name end
+    table.sort(who)
+    local shared = #who > 0 and ("shared by " .. table.concat(who, ", ")) or nil
+    if e.seeded then return "  |  * starter data shipped with the addon" end
+    if e.shared and not e.own then return "  |  " .. (shared or "shared") .. " (none of your own yet)" end
+    if shared then return "  |  yours, " .. shared .. " blended in (less weight, fades as yours grows)" end
+    return ""
+end
+
 function Explorer:ShowDetail(r)
     local e, vals = r.e, {}
     for i = 0, r.n - 1 do
@@ -391,7 +403,7 @@ function Explorer:ShowDetail(r)
     local hits = parts .. ((e.noDamage or 0) > 0 and string.format("  |  hit chance %d%%", 100 * ns.Samples:HitChance(r.key)) or "")
     self.detail:SetText(string.format("|cffffd100%s|r  —  %s   |cff888888(%s)|r\n"
         .. "Average, low and high over the last %d of %d samples%s%s\nUsed, newest first (average %s): %s\n%s",
-        r.name, r.group, r.key, r.n, r.total, hits, e.seeded and "  |  * starter data shipped with the addon" or "",
+        r.name, r.group, r.key, r.n, r.total, hits, origin(e),
         fmt(r.mean), table.concat(vals, ", "), #ctx > 0 and ("Learned at: " .. table.concat(ctx, "  ")) or ""))
 end
 

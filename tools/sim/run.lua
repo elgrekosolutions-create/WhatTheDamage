@@ -1506,6 +1506,80 @@ scenarios["HoT/DoT ticks: learned per tick, capped (overheal) and killing ticks 
     finish("ticks", M)
 end
 
+scenarios["share: send, validate, merge"] = function()
+    local M, ns = setup()
+    local S = ns.Samples
+    for _, v in ipairs({ 100, 110, 120 }) do S:Add("npc:1234:9613", v, 1, { name = "Shadow Bolt", src = "Dark Caster" }) end
+    S:Add("melee:name:Ogre", 80, 1, { level = 30, armor = 1200 })
+    S:Add("my:686", 300, 1)                         -- own spell: gear dependent, never sent
+    WhatTheDamageDB.samples["cast:name:Seeded"] = { n = 1, idx = 1, ring = { 5 }, seeded = true }
+    -- refusals
+    check(ns.Share:Send("guild") == nil, "not in a guild: refused")
+    check(ns.Share:Send("whisper", " ") == nil, "whisper without name: refused")
+    check(ns.Share:Send("channel", "wtd") == nil, "channel not joined: refused")
+    M.setCombat(true)
+    M.guild = true
+    check(ns.Share:Send("guild") == nil, "in combat: refused")
+    M.setCombat(false)
+    check(ns.Share:Send("guild") == true, "guild send ok")
+    local sent = M.comm.sent[#M.comm.sent]
+    check(sent and sent.dist == "GUILD" and sent.prefix == "WTD1", "sent on GUILD with prefix")
+    local t = ns.Share:Decode(sent.text)
+    check(t and t.samples["npc:1234:9613"] and #t.samples["npc:1234:9613"].r == 3, "own learned key sent with values")
+    check(t and not t.samples["my:686"], "my: keys not sent")
+    check(t and not t.samples["cast:name:Seeded"], "starter data not re-sent")
+    M.channels.wtd = 5
+    check(ns.Share:Send("channel", "wtd") == true and M.comm.sent[#M.comm.sent].target == 5, "channel resolved to its id")
+    M.grouped, M.instanceGroup = false, true -- dungeon finder group only
+    ns.Share:Send("group")
+    check(M.comm.sent[#M.comm.sent].dist == "INSTANCE_CHAT", "instance group uses INSTANCE_CHAT")
+    local text = sent.text
+    finish("share send", M)
+
+    -- receiver: own data, starter data and new keys
+    M, ns = setup()
+    S = ns.Samples
+    S:Add("npc:1234:9613", 999, 1)
+    WhatTheDamageDB.samples["melee:name:Ogre"] = { n = 1, idx = 1, ring = { 7 }, seeded = true }
+    M.deliver("WTD1", text, "CHANNEL", "Stranger")   -- custom channels: off by default
+    check(WhatTheDamageDB.samples["melee:name:Ogre"].ring[1] == 7, "channel data ignored by default")
+    M.deliver("WTD1", "garbage!!", "GUILD", "Friend")
+    M.deliver("WTD1", text, "GUILD", "Me")           -- our own echo
+    M.setCombat(true)
+    M.deliver("WTD1", text, "GUILD", "Friend-Realm")
+    check(WhatTheDamageDB.samples["melee:name:Ogre"].ring[1] == 7, "in combat: merge deferred")
+    M.setCombat(false)
+    M.advance(1)
+    local ogre = WhatTheDamageDB.samples["melee:name:Ogre"]
+    check(ogre.shared and not ogre.seeded and ogre.peers["Friend-Realm"] and ogre.peers[S.STARTER]
+        and ogre.armor == 1200, "starter data kept as a low-weight peer next to the shared values")
+    local mean = S:Mean("melee:name:Ogre", 10)
+    check(mean > 60 and mean < 80, "fresh shared value outweighs old starter data, got " .. tostring(mean))
+    local mine = WhatTheDamageDB.samples["npc:1234:9613"]
+    check(mine.n == 1 and mine.ring[1] == 999 and mine.own, "own ring untouched")
+    local m = S:Mean("npc:1234:9613", 10)
+    check(m > 400 and m < 999, "others' values blended in with less weight, got " .. tostring(m))
+    check(not WhatTheDamageDB.samples["my:686"], "no my: key arrived")
+    M.deliver("WTD1", text, "GUILD", "Friend-Realm")  -- same copy again: nothing changes
+    check(S:Mean("npc:1234:9613", 10) == m, "same copy twice: unchanged")
+    -- own data fills the window: others drop out
+    for _ = 1, 10 do S:Add("npc:1234:9613", 999, 1) end
+    check(S:Mean("npc:1234:9613", 10) == 999, "full window of own data: shared data no longer counted")
+    -- learning ourselves on a shared-only key: own ring starts, shared values stay as peers
+    S:Add("melee:name:Ogre", 90, 1)
+    ogre = WhatTheDamageDB.samples["melee:name:Ogre"]
+    check(ogre.own and ogre.n == 1 and ogre.ring[1] == 90 and ogre.peers["Friend-Realm"], "own ring on a shared key")
+    -- hostile payload: bad values and keys are dropped
+    local evil = ns.Share:Encode({ v = 1, samples = {
+        ["melee:name:Bad"] = { r = { -5 } }, ["my:1"] = { r = { 10 } }, ["x|cff"] = { r = { 1 } },
+        ["melee:name:Ok"] = { r = { 50 }, name = { "table" } } }, npcSpells = { Mob = { [1] = "x" } } })
+    M.deliver("WTD1", evil, "WHISPER", "Evil")
+    local samples = WhatTheDamageDB.samples
+    check(not samples["melee:name:Bad"] and not samples["my:1"] and not samples["x|cff"], "bad keys/values dropped")
+    check(samples["melee:name:Ok"] and samples["melee:name:Ok"].name == nil, "bad meta field dropped")
+    finish("share receive", M)
+end
+
 local names = {}
 for n in pairs(scenarios) do names[#names + 1] = n end
 table.sort(names)

@@ -3,6 +3,13 @@
 Newest first. `release.bat` copies the section for the version being released into
 `releases/<version>/CHANGELOG.md`, so write it before releasing.
 
+## 0.15.1
+- Share learned data with a player, your party or raid, your guild, or a custom channel
+  (`/wtd share group | guild | whisper <name> | channel <name>`, or the options page). Data you learned
+  yourself always counts most. Other players' data fills in where you have little, counts for less as it gets
+  older, and fades out as your own data grows. Your own spell data isn't sent. Sharing only runs out of combat,
+  and you choose which channels to accept data from (custom channels are off by default).
+
 ## 0.15.0
 - New data window (click the minimap icon or `/wtd`): browse everything learned, including your spells and heals,
   enemy players, classes, mobs, melee, DoTs and zones. It has class and player filters and search, and shows

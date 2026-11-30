@@ -15,6 +15,14 @@ local commands = {
     meter = function() ns.DamageMeter.Read() end,
     reset = function() ns.Samples:Reset() end,
     perf = function() ns.Perf:Report("manual", 20) end,
+    share = function(rest)
+        local kind, target = (rest or ""):match("^(%S*)%s*(.-)$")
+        if kind == "" then
+            print("|cffff6060/wtd share|r group | party | raid | guild | whisper <name> | channel <name>")
+            return
+        end
+        ns.Share:Send(kind, target)
+    end,
     debug = function()
         ns.Config:Set({ "debug" }, not ns.db.debug)
         print("WhatTheDamage debug:", ns.db.debug)
@@ -24,11 +32,12 @@ local commands = {
 SLASH_WHATTHEDAMAGE1 = "/wtd"
 SLASH_WHATTHEDAMAGE2 = "/idmg" -- old name, kept for muscle memory
 SlashCmdList.WHATTHEDAMAGE = function(msg)
-    local cmd = (msg or ""):lower():match("^(%S+)") or "data"
+    local cmd, rest = (msg or ""):match("^(%S+)%s*(.-)$")
+    cmd = cmd and cmd:lower() or "data"
     local fn = commands[cmd]
     if fn then
-        fn()
+        fn(rest)
     else
-        print("|cffff6060/wtd|r data | log | options | probe | samples | meter | perf | reset | debug")
+        print("|cffff6060/wtd|r data | log | options | share | probe | samples | meter | perf | reset | debug")
     end
 end

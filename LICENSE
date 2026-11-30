@@ -1,0 +1,29 @@
+WhatTheDamage? - World of Warcraft addon
+Copyright (c) 2026 elgrekosolutions-create
+
+This work is licensed under the Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0).
+
+Full legal text: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+Summary:         https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+In short, you are free to:
+  - Share: copy and redistribute this addon in any medium or format.
+  - Adapt: fork, remix, transform and build upon it.
+
+Under these terms:
+  - Attribution: credit the original author, link to this license, and state
+    what you changed.
+  - NonCommercial: you may not use this work, or anything built from it, for
+    commercial purposes. That includes selling it, putting it behind a paywall,
+    donation-locked features, or bundling it into a paid product or service.
+  - ShareAlike: if you distribute a modified version, you must release it, with
+    its source, under this same license.
+  - No additional restrictions: you may not add legal or technical terms that
+    stop others from doing anything this license permits.
+
+The summary above is for convenience only. The legal code at the link above is
+the binding license text.
+
+Third-party libraries in WhatTheDamage/Libs/ (if present) keep their own
+licenses.

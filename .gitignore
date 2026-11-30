@@ -42,3 +42,7 @@ luac.out
 
 # Release zips are tracked (see releases/README.md)
 !releases/**/*.zip
+
+# Personal dev data (logs, SavedVariables backups)
+logs/
+data/

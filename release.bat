@@ -24,6 +24,7 @@ set "STAGE=%TEMP%\WhatTheDamage-release-%BUILD%"
 mkdir "%STAGE%\WhatTheDamage" || exit /b 1
 robocopy WhatTheDamage "%STAGE%\WhatTheDamage" /MIR /NFL /NDL /NJH /NJS /NP
 if !errorlevel! geq 8 ( echo Copy failed & exit /b 1 )
+copy /Y LICENSE "%STAGE%\WhatTheDamage\LICENSE" >nul || exit /b 1
 > "%STAGE%\WhatTheDamage\Build.lua" echo local _, ns = ...; ns.build = "%BUILD%"
 
 mkdir "%OUT%"

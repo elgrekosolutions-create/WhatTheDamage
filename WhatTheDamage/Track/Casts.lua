@@ -115,9 +115,14 @@ local function finish(unit, landed, eventSpellID)
         inflight[#inflight + 1] = rec
     end
     if unit == "player" and rec.spellID then
-        ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = rec.landedT }
+        local onTarget = rec.targetsTarget == true
+        local vsClass, vsLevel
+        if onTarget then vsClass, vsLevel = ns.Mitigation:VictimClass("target") end
+        ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = rec.landedT,
+            vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel }
     elseif not rec.friendly and Casts:TargetsMe(rec) then
-        enemyLanded[#enemyLanded + 1] = { name = rec.src.name, class = rec.src.classification, t = rec.landedT }
+        enemyLanded[#enemyLanded + 1] = { name = rec.src.name, class = rec.src.classification, t = rec.landedT,
+            id = rec.spellID }
     end
     recent[#recent + 1] = rec
     while #recent > 0 and recent[1].landedT < rec.landedT - RECENT_KEEP do table.remove(recent, 1) end
@@ -274,11 +279,51 @@ function Casts:EnemyCounts()
     return #enemyLanded, byName
 end
 
+--- Casts of `spellID` by enemy `name` that landed on us this fight, or nil when unknowable.
+--- Exact when the spell ID was readable on every cast of theirs. When some IDs were secret, it is
+--- still exact if `onlySpell` (the meter shows this was the only spell they hit us with).
+function Casts:EnemySpellCasts(name, spellID, onlySpell)
+    local n, unknown = 0, 0
+    for _, c in ipairs(enemyLanded) do
+        if c.name == name then
+            if c.id == spellID then n = n + 1 elseif not c.id then unknown = unknown + 1 end
+        end
+    end
+    if unknown == 0 then return n > 0 and n or nil end
+    if onlySpell then return n + unknown end
+    return nil
+end
+
 --- How many times we landed `spellID` this fight.
 function Casts:OwnCount(spellID)
     local n = 0
     for _, c in ipairs(ownLanded) do if c.id == spellID then n = n + 1 end end
     return n
+end
+
+--- Enemy player class (and level) all of this fight's `spellID` casts hit, or nil when mixed / unknown / mobs.
+function Casts:OwnVictimClass(spellID)
+    local v, lvl
+    for _, c in ipairs(ownLanded) do
+        if c.id == spellID then
+            if c.vsClass == "?" or (v and v ~= c.vsClass) then return nil end
+            v, lvl = c.vsClass, c.vsLevel or lvl
+        end
+    end
+    return v, lvl
+end
+
+--- What all of this fight's `spellID` casts hit: an enemy player class ("WARRIOR"), "npc",
+--- or nil when mixed / unknown (the meter can't split the total by target then).
+function Casts:OwnVictims(spellID)
+    local v
+    for _, c in ipairs(ownLanded) do
+        if c.id == spellID then
+            if c.vs == "?" or (v and v ~= c.vs) then return nil end
+            v = c.vs
+        end
+    end
+    return v
 end
 
 --- Did we land a DIFFERENT spell ID with the same name (another rank) this fight?

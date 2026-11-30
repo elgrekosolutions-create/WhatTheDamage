@@ -10,10 +10,11 @@ files["WhatTheDamage/**"] = {
         "WhatTheDamage_OnCompartmentClick",
     },
     read_globals = {
-        "CreateFrame", "UIParent", "GameTooltip", "GameTooltip_Hide", "ColorPickerFrame", "UISpecialFrames",
+        "CreateFrame", "UIParent", "LibStub", "Minimap", "GetSpellBonusDamage", "GetCursorPosition", "IsShiftKeyDown", "CreateScrollBoxListLinearView", "ScrollUtil", "CreateDataProvider",
+        "ScrollBoxConstants", "RAID_CLASS_COLORS", "LOCALIZED_CLASS_NAMES_MALE", "GetSpellInfo", "GameTooltip", "GameTooltip_Hide", "ColorPickerFrame", "UISpecialFrames",
         "Settings", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
         "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
-        "UnitHealth", "UnitHealthMax", "UnitName", "UnitGUID", "UnitLevel", "UnitClassification", "UnitIsPlayer",
+        "UnitHealth", "UnitHealthMax", "UnitName", "UnitGUID", "UnitLevel", "UnitPowerType", "GetInventoryItemID", "UnitClassification", "UnitIsPlayer",
         "UnitClass", "UnitCanAttack", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",
         "GetInventoryItemID", "GetShapeshiftFormID", "GetShapeshiftForm", "IsEquippedItemType", "GetShapeshiftFormInfo",
         "GetNumShapeshiftForms", "C_Item", "UnitResistance", "PetFrame",
@@ -28,3 +29,4 @@ files["tools/sim/**"] = { allow_defined_top = true, globals = { "_G" }, ignore =
 
 -- generated data file
 files["WhatTheDamage/Data/Seed.lua"] = { max_line_length = false }
+files["WhatTheDamage/Data/SpellRanks.lua"] = { max_line_length = false }

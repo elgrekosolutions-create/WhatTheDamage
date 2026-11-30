@@ -16,8 +16,6 @@ ns.Seed = {
         ["melee:zone:Loch Modan:normal"] = { ring = { 15, 29, 11, 5 }, name = "Melee", src = "Stonesplinter Scout", kind = "melee", classification = "normal", zone = "Loch Modan", level = 11, plevel = 12, armor = 210, form = 0 },
         ["melee:zone:Stranglethorn Vale:normal"] = { ring = { 2, 2, 28, 3, 55, 13, 30, 12 }, name = "Melee", src = "Bloodsail Raider", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 40, plevel = 38, armor = 902, form = 0 },
         ["melee:zone:The Barrens:normal"] = { ring = { 74 }, name = "Melee", src = "Coi Kabam", kind = "melee" },
-        ["myheal:3627"] = { ring = { 378, 514, 281, 282, 444 }, name = "Rejuvenation", kind = "myheal" },
-        ["myheal:8941"] = { ring = { 901, 660, 604, 661 }, name = "Regrowth", kind = "myheal" },
         ["rate:name:Athrana Felbane:8332"] = { ring = { 2 }, name = "Athrana Felbane", src = "Athrana Felbane", kind = "rate", classification = "normal" },
         ["rate:name:Bloodsail Mage:20823"] = { ring = { 20, 17, 35, 14, 30, 37, 42, 33, 36, 35 }, name = "Bloodsail Mage", src = "Bloodsail Mage", kind = "rate", classification = "normal" },
         ["rate:name:Bloodsail Mage:3054"] = { ring = { 1, 10, 1, 5 }, name = "Bloodsail Mage", src = "Bloodsail Mage", kind = "rate", classification = "normal" },

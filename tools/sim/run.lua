@@ -114,7 +114,22 @@ scenarios["ui builds and commands run"] = function()
     end
     M.advance(1)
     check(ns.LogWindow.frame ~= nil, "log window built")
-    check(ns.Options.category ~= nil, "options registered")
+    check(ns.Options.categoryID == "WhatTheDamage?", "options registered (AceConfig)")
+    local reg = LibStub("AceConfigRegistry-3.0")
+    -- the registry validates the whole table (types, get/set, orders) and errors on mistakes
+    for _, app in ipairs({ "WhatTheDamage", "WhatTheDamage-Dev" }) do
+        local ok, err = pcall(reg:GetOptionsTable(app), "dialog", "WTDTest-1.0")
+        check(ok, app .. " options table valid: " .. tostring(err))
+    end
+    local t = ns.Options:GeneralTable()
+    t.args.melee.set(nil, false)
+    check(ns.db.includeMelee == false and t.args.melee.get() == false, "toggle writes the config path")
+    t.args.cNpc.set(nil, 0.1, 0.2, 0.3, 0.4)
+    check(select(4, t.args.cNpc.get()) == 0.4, "color writes the config path")
+    check(ns.MinimapButton ~= nil and ns.MinimapButton:IsShown(), "minimap button built")
+    ns.Config:Set({ "minimap", "shown" }, false)
+    check(not ns.MinimapButton:IsShown(), "minimap button hides from options")
+    check(LibStub("LibDataBroker-1.1"):GetDataObjectByName("WhatTheDamage") ~= nil, "LDB launcher registered")
     finish("ui", M)
 end
 
@@ -690,6 +705,69 @@ scenarios["miss/resist removes the cast and the DoT on that frame"] = function()
     finish("miss", M)
 end
 
+scenarios["enemy player armor groups: plate/tank/cloth scale my physical hits, learned per group"] = function()
+    local M, ns = setup({})
+    local Mi = ns.Mitigation
+    M.descriptions[12294] = "A vicious strike that deals weapon damage plus 85 and wounds the target." -- Mortal Strike
+    M.unit("target", { name = "Tanky", guid = "Player-1-0099", level = 60, health = 4000, max = 4000,
+        isPlayer = true, hostile = true, class = "WARRIOR" })
+    check(Mi:VictimKind("target") == "plate", "warrior without shield: plate")
+    M.units.target.items = { [17] = 5555 }; M.itemInvType[5555] = 14
+    check(Mi:VictimKind("target") == "tank", "warrior with shield: tank")
+    M.units.target.class = "DRUID"; M.units.target.items = nil
+    check(Mi:VictimKind("target") == "leather", "druid caster/cat: leather")
+    M.units.target.powerType = 1
+    check(Mi:VictimKind("target") == "tank", "bear (rage): tank")
+    M.units.target.class = "MAGE"; M.units.target.powerType = 0
+    check(Mi:VictimKind("target") == "cloth", "mage: cloth")
+    check(Mi:VictimKind("nameplate1") == "npc", "mob: npc")
+    local cloth = Mi:GroupArmorPrior("cloth", 60, 60)
+    local plate, tank = Mi:GroupArmorPrior("plate", 60, 60), Mi:GroupArmorPrior("tank", 60, 60)
+    check(cloth > 1 and plate < 1 and tank < plate, string.format("priors cloth %.2f > 1 > plate %.2f > tank %.2f", cloth, plate, tank))
+    check(Mi:OwnHitFactor(12294, "target") == 1, "switch off: no change")
+    ns.db.pvpArmor = true
+    check(math.abs(Mi:OwnHitFactor(12294, "target") - cloth) < 1e-9, "switch on, cloth mage: prior")
+    -- learning: mob baseline 100 per cast (3 samples), then a fight vs the mage doing 130 per cast
+    for _ = 1, 3 do ns.Samples:Add("my:12294", 100, 1, { kind = "mycast" }) end
+    local before = WhatTheDamageDB.samples["my:12294"].n
+    M.setCombat(true)
+    M.units.player.target = "target"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 12294); M.advance(2)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 12294); M.advance(2)
+    M.meterDone = { { spellID = 12294, totalAmount = 260 } }
+    M.setCombat(false); M.advance(7)
+    local g = WhatTheDamageDB.samples["armor:grp:cloth"]
+    check(g and g.ring[1] == 130, "learned cloth ratio 130%, got " .. tostring(g and g.ring[1]))
+    check(WhatTheDamageDB.samples["my:12294"].n == before, "PvP fight kept out of the mob baseline")
+    finish("pvpArmor", M)
+end
+
+scenarios["DoT silence (dev switch): 2 due ticks with no health event drop it, off by default"] = function()
+    local M, ns = setup({})
+    M.descriptions[5570] = "Swarms the target, causing 108 Nature damage over 12 sec."
+    M.setTarget("nameplate1")
+    M.units.player.target = "nameplate1"
+    local function find() for _, d in ipairs(ns.OwnDots:OnTarget()) do if d.spellID == 5570 then return d end end end
+    check(ns.db.dotSilence == false, "off by default")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5570)
+    M.advance(9.5)
+    check(find() ~= nil, "switch off: silent DoT kept")
+    ns.db.dotSilence = true
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5570)   -- recast, ticks at +3.1, +6.1 ...
+    local d = find()
+    check(d and d.guid, "DoT tied to the mob")
+    M.advance(3.1); M.fire("UNIT_HEALTH", "target")
+    M.advance(3.0); M.fire("UNIT_HEALTH", "target")
+    M.advance(0.5)
+    check(find() ~= nil, "ticks witnessed: kept")
+    M.advance(2.5)                                               -- tick 3 silent
+    M.advance(0.5)
+    check(find() ~= nil, "one silent tick: kept")
+    M.advance(2.6)                                               -- tick 4 silent
+    check(find() == nil, "two silent ticks in a row: dropped")
+    finish("dotSilence", M)
+end
+
 scenarios["DoT tick re-sync is tight: small, capped, unambiguous"] = function()
     local M, ns = setup({ secret = true })
     M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
@@ -823,6 +901,8 @@ scenarios["HoTs: green segment on the recipient, shrinks per tick, learned from 
     end
     -- no friendly target -> Rejuvenation lands on us
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
+    M.units.player.auras.helpful[1] = { spellId = 774, name = "Rejuvenation", icon = 1, duration = 12,
+        expirationTime = M.now + 12, sourceUnit = "player" }
     M.advance(0.2)
     local h = hot("player")
     check(h and h.heal and h.amount == 32, "rejuv on me: +32 (4 ticks of 8), got " .. tostring(h and h.amount))
@@ -831,6 +911,10 @@ scenarios["HoTs: green segment on the recipient, shrinks per tick, learned from 
     local d, healed = ns.Estimator:Total(ns.Estimator:Predict("player"))
     check(d == 0 and healed == 24, "Total() separates damage and heals")
     check(ns.Estimator:Rate(ns.Estimator:Predict("player")) == 0, "heals don't count as damage per second")
+    -- right-click cancel / dispel: buff gone from a readable aura list -> prediction goes too
+    M.units.player.auras.helpful[1] = nil
+    M.fire("UNIT_AURA", "player"); M.advance(0.1)
+    check(hot("player") == nil, "cancelled rejuv: prediction removed")
     -- friendly target -> Regrowth's HoT goes on the target, not on us
     M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 2000, max = 4000, isPlayer = true, class = "MAGE" })
     M.units.target = M.units.party1; M.fire("PLAYER_TARGET_CHANGED")
@@ -854,6 +938,24 @@ scenarios["HoTs: green segment on the recipient, shrinks per tick, learned from 
     local e = WhatTheDamageDB.samples["myheal:774"]
     check(e and e.ring[1] == 40, "learned 40 healing per Rejuvenation, got " .. tostring(e and e.ring[1]))
     finish("hots", M)
+end
+
+scenarios["HoT cancelled in combat (auras blocked): seen via UNIT_AURA removed instance ID"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    local function hot()
+        for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "hot" then return s end end
+    end
+    M.setCombat(true); M.aurasBlocked = true
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
+    M.fire("UNIT_AURA", "player", { addedAuras = { { auraInstanceID = 55, spellId = M.secret(774) } } })
+    M.advance(2)
+    check(hot() ~= nil, "HoT predicted while blocked")
+    M.fire("UNIT_AURA", "player", { removedAuraInstanceIDs = { 77 } }); M.advance(0.1)
+    check(hot() ~= nil, "someone else's aura removed: HoT stays")
+    M.fire("UNIT_AURA", "player", { removedAuraInstanceIDs = { 55 } }); M.advance(0.1)
+    check(hot() == nil, "our aura's instance ID removed: HoT gone")
+    finish("hotCancelCombat", M)
 end
 
 scenarios["HoTs follow the recipient: party frame + friendly nameplate, by cast target name"] = function()
@@ -1254,6 +1356,154 @@ scenarios["own DoTs stay on their mob across target changes (target frame + name
     check(dots("target") == 0, "expires on schedule")
     M.setCombat(false)
     finish("dots per mob", M)
+end
+
+scenarios["explorer lists learned data by category, class summary, search"] = function()
+    local M, ns = setup()
+    ns.Samples:Add("my:12294", 900, 1, { name = "Mortal Strike", kind = "mycast" })
+    ns.Samples:Add("my:12294", 1100, 1)
+    ns.Samples:Add("cls:MAGE:116", 400, 1, { name = "Frostbolt" })
+    ns.Samples:Add("cls:MAGE:133", 600, 1, { name = "Fireball" })
+    ns.Samples:Add("melee:name:Ogre", 150, 1, { srcName = "Ogre" })
+    local mine = ns.Explorer:Rows("mine")
+    check(#mine == 1 and mine[1].name == "Mortal Strike" and mine[1].mean == 1000, "my spell row with mean")
+    check(mine[1].min == 900 and mine[1].max == 1100 and mine[1].n == 2, "low/high/samples")
+    for i = 1, 25 do ns.Samples:Add("my:2", i <= 5 and 90 or 100, 1, { name = "Old rank" }) end
+    local old = ns.Explorer:Rows("mine", "old rank")[1]
+    check(old and old.n == ns.db.sampleWindow and old.total == 25, "samples column limited to the window")
+    check(old.min == 100 and old.max == 100 and old.mean == 100, "low/high/avg from the window only")
+    check(mine[1].group == "Me" and mine[1].class == "WARRIOR", "own data shows the character, not 'You'")
+    M.descriptions[8921] = "Burns the enemy for 100 Arcane damage and then an additional 300 Arcane damage over 12 sec."
+    ns.Samples:Add("my:8921", 400, 1, { name = "Moonfire" })
+    local mf = ns.Explorer:Rows("mine", "moonfire")[1]
+    check(mf and mf.direct == 100 and mf.over == 300, "hybrid spell split into instant + over time")
+    check(#ns.Explorer:Rows("class", nil, "MAGE") == 2 and #ns.Explorer:Rows("class", nil, "ROGUE") == 0, "class filter")
+    check(#ns.Explorer:Rows("mine", nil, nil, "Me") == 3 and #ns.Explorer:Rows("mine", nil, nil, "Alt") == 0, "source filter")
+    local cls = ns.Explorer:Rows("class")
+    check(#cls == 2 and cls[1].class == "MAGE", "enemy player rows carry the class")
+    local sum = ns.Explorer:ClassSummary().MAGE
+    check(sum and sum.spells == 2 and sum.total / sum.spells == 500, "per-class average")
+    check(#ns.Explorer:Rows("class", "frost") == 1, "search filters")
+    local function find(rows, key) for _, r in ipairs(rows) do if r.key == key then return r end end end
+    local ogre = find(ns.Explorer:Rows("melee"), "melee:name:Ogre")
+    check(ogre and ogre.group == "Ogre" and ogre.name == "Melee per hit", "mob melee row")
+    local all = ns.Explorer:Rows("all")
+    check(find(all, "my:12294") and find(all, "cls:MAGE:116") and find(all, "melee:name:Ogre"), "everything")
+    -- per enemy player: remembered when seen, learned from the meter by name
+    M.unit("target", { name = "Gankster", guid = "Player-1-0099", level = 60, isPlayer = true, class = "ROGUE",
+        hostile = true, health = 3000, max = 3000 })
+    M.fire("PLAYER_TARGET_CHANGED")
+    check(ns.Units:Player("Gankster") and ns.Units:Player("Gankster").class == "ROGUE", "enemy player remembered")
+    check(WhatTheDamageDB.players.Gankster.guid == "Player-1-0099", "with GUID, saved account-wide")
+    ns.Samples:Add("plr:Gankster:1752", 800, 1, { name = "Sinister Strike" })
+    ns.Samples:Add("melee:name:Gankster", 120, 1, { srcName = "Gankster" })
+    local pl = ns.Explorer:Rows("players")
+    check(#pl == 2, "player tab shows the player's spell and melee, got " .. #pl)
+    check(pl[1].class == "ROGUE" and pl[2].class == "ROGUE", "class colour from the registry")
+    check(find(ns.Explorer:Rows("melee"), "melee:name:Ogre") and not find(pl, "melee:name:Ogre"), "mobs not in the player tab")
+    finish("explorer", M)
+end
+
+scenarios["enemy player: per cast when casts on me are countable, per fight otherwise"] = function()
+    local M = setup()
+    M.unit("nameplate1", { name = "Pvp Mage", guid = "Player-1-0042", level = 60, isPlayer = true, class = "MAGE",
+        health = 3000, max = 3000, hostile = true })
+    M.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local function fight(spells)
+        M.setCombat(true)
+        for _ = 1, 2 do
+            M.startCast("nameplate1", 20823, "Fireball", 2.0, "player"); M.advance(2)
+            M.finishCast("nameplate1"); M.advance(0.1); M.damage("player", 150); M.advance(1)
+        end
+        M.meterSpells = spells
+        M.setCombat(false); M.advance(6)
+    end
+    fight({ { spellID = 20823, totalAmount = 300, combatSpellDetails = { unitName = "Pvp Mage", amount = 300 } } })
+    local e = WhatTheDamageDB.samples["plr:Pvp Mage:20823"]
+    check(e and e.ring[1] == 150, "2 Fireballs on me, 300 total -> 150 per cast, got " .. tostring(e and e.ring[1]))
+    check(WhatTheDamageDB.samples["plrfight:Pvp Mage:20823"] == nil, "not stored per fight")
+    finish("enemy player per cast", M)
+end
+
+scenarios["enemy player spells: rank by level + spell power guess, learned from combat"] = function()
+    local M, ns = setup()
+    local EP = ns.EnemyPower
+    check(EP:RankFor("Frostbolt", 60) == 25304 and EP:RankFor("Frostbolt", 21) == 7322, "rank by level")
+    local r = EP:Rank(25304)
+    check(r and math.abs(r.direct - 0.814) < 0.001 and r.over == 0 and r.kind == "s", "coefficient from the Forever tables")
+    check(EP:ClassOf(25304) == "MAGE" and EP:ClassOf(21553) == "WARRIOR", "every class mapped")
+    -- gear curve: grows with level, casters > hybrids > physical
+    check(EP:PriorSP(20, "MAGE") < EP:PriorSP(40, "MAGE") and EP:PriorSP(40, "MAGE") < EP:PriorSP(60, "MAGE"), "curve rises")
+    check(EP:PriorSP(60, "MAGE") > EP:PriorSP(60, "PALADIN") and EP:PriorSP(60, "WARRIOR") == 0, "class role")
+    M.descriptions[25304] = "Launches a bolt of frost at the enemy, causing 440 to 476 Frost damage and slowing movement."
+    local guessSP = EP:PriorSP(60, "MAGE")
+    local total = EP:Estimate(25304, { name = "Frosty", class = "MAGE", level = 60 })
+    check(math.abs(total - (458 + guessSP * 0.814)) < 0.01, "base + guessed spell power x coefficient, got " .. tostring(total))
+    -- combat: Frosty hits for 700 per cast -> his spell power; mages at 60 do more than estimated
+    for _ = 1, 3 do EP:Learn("Frosty", "MAGE", 60, 25304, 700, 1) end
+    local sp, from = EP:SpellPower("Frosty", "MAGE", 60)
+    check(from == "player" and sp > guessSP, "learned spell power rises above the guess, got " .. sp)
+    check(EP:DoneMod("MAGE", 60) > 1 and EP:DoneMod("MAGE", 61) == EP:DoneMod("MAGE", 60), "class done-modifier per level band")
+    check(EP:DoneMod("WARLOCK", 60) == 1, "other classes untouched")
+    local other = EP:Estimate(25304, { name = "Other Mage", class = "MAGE", level = 60 })
+    check(other > total, "another level-60 mage gets the class modifier")
+    -- Immolate: hybrid, both parts get spell power
+    M.descriptions[25309] = "Burns the enemy for 279 Fire damage and then an additional 510 Fire damage over 15 sec."
+    local imm, share = EP:Raw(25309, { class = "WARLOCK", level = 60 })
+    local wsp = EP:PriorSP(60, "WARLOCK")
+    check(math.abs(imm - (279 + 510 + wsp * (0.2 + 0.65))) < 0.5 and share < 0.5, "hybrid rank: direct + over time")
+    -- weapon ability: Mortal Strike = their weapon hit + flat bonus
+    M.descriptions[21553] = "A vicious strike that deals weapon damage plus 160 and wounds the target."
+    local ms = EP:Raw(21553, { name = "Smashy", class = "WARRIOR", level = 60 })
+    check(ms and ms > 160, "weapon + flat bonus, got " .. tostring(ms))
+    ns.Samples:Add("melee:name:Smashy", 300, 1)
+    check(math.abs(EP:Raw(21553, { name = "Smashy", class = "WARRIOR", level = 60 }) - 460) < 0.01, "uses their learned melee hit")
+    -- taken: our magic on mages
+    EP:LearnTaken("MAGE", 60, 0.8)
+    check(EP:TakenMod("MAGE", 60) < 1 and EP:TakenMod("ROGUE", 60) == 1, "taken modifier per class")
+    finish("enemy power", M)
+end
+
+scenarios["overheal and overkill: heals floored at the tooltip, overkill added back"] = function()
+    local M, ns = setup()
+    M.descriptions[774] = "Heals the target for 300 over 12 sec."
+    for _ = 1, 4 do ns.Samples:Add("myheal:774", 120, 1, { name = "Rejuvenation" }) end -- mostly overhealed
+    local row = ns.Explorer:Rows("heals", "rejuv")[1]
+    check(row and row.used == 300 and row.mean == 120, "explorer: Learned = meter value, Predicts = tooltip floor")
+    local full = ns.DamageMeter.FullAmount({ overkillAmount = 250 }, 400, "done")
+    check(full == 650, "killing blow: overkill added back")
+    check(ns.DamageMeter.FullAmount({ overkillAmount = 0 }, 400, "done") == 400, "no overkill: unchanged")
+    check(ns.DamageMeter.FullAmount({}, 400, "heal") == 400, "field missing: unchanged")
+    finish("overheal", M)
+end
+
+scenarios["HoT/DoT ticks: learned per tick, capped (overheal) and killing ticks skipped"] = function()
+    local M, ns = setup()
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.units.player.health = 3000
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
+    M.units.player.auras.helpful[1] = { spellId = 774, name = "Rejuvenation", icon = 1, duration = 12,
+        expirationTime = M.now + 12, sourceUnit = "player" }
+    local h = ns.OwnHots:On("player")[1]
+    check(h ~= nil, "rejuv tracked")
+    local function tickAt(k, amount, hp)
+        M.advance(h.applied + 3 * k - M.now)
+        M.units.player.health = hp
+        M.fire("UNIT_COMBAT", "player", "HEAL", "", amount, 8)
+    end
+    tickAt(1, 12, 3012)
+    tickAt(2, 3, 5000)              -- topped off: capped tick (overheal) is not learned
+    tickAt(3, 14, 4000)
+    M.fire("UNIT_COMBAT", "player", "HEAL", "", 500, 8) -- someone else's big heal ON our tick time: too big
+    M.advance(1.5)
+    M.fire("UNIT_COMBAT", "player", "HEAL", "", 9, 8)   -- a small heal between our ticks: no tick due
+    local per, n = ns.Ticks:PerTick(774)
+    check(n == 2 and per == 13, "2 clean ticks -> 13 per tick, got " .. tostring(per) .. " n=" .. tostring(n))
+    -- DoT: the killing tick is skipped
+    local list = { { applied = M.now - 3, interval = 3, over = 12, spellID = 172, name = "Corruption" } }
+    check(ns.Ticks.DueTick(list, M.now) == list[1], "tick due now")
+    check(ns.Ticks.DueTick(list, M.now + 1.5) == nil, "between ticks: none")
+    finish("ticks", M)
 end
 
 local names = {}

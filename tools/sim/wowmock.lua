@@ -169,6 +169,8 @@ end
 function Frame:CreateTexture() return regionOn(self, "Texture") end
 function Frame:CreateFontString() return regionOn(self, "FontString") end
 function Frame:GetWidth() return self._w end
+function Frame:SetToplevel(v) self._toplevel = v end
+function Frame:Raise() self._raised = (self._raised or 0) + 1 end
 function Frame:GetHeight() return self._h end
 function Frame:SetWidth(w) self._w = w end
 function Frame:SetSize(w, h) self._w, self._h = w, h end
@@ -225,6 +227,11 @@ function Frame:SetValue(v) self._value = v end                             -- se
 function CreateFrame(kind, name, parent, template) return newFrame(kind, name, parent, template) end
 
 UIParent = newFrame("Frame", "UIParent")
+Minimap = newFrame("Frame", "Minimap", UIParent); Minimap:SetSize(140, 140)
+function Minimap:GetEffectiveScale() return 1 end
+function Minimap:GetCenter() return 1000, 700 end
+function GetCursorPosition() return 1100, 700 end
+function IsShiftKeyDown() return M.shift == true end
 GameTooltip = newFrame("GameTooltip", "GameTooltip")
 function GameTooltip_Hide() end
 ColorPickerFrame = newFrame("Frame", "ColorPickerFrame")
@@ -275,6 +282,11 @@ function UnitGUID(u) local x = U(u); return x and x.guid end
 function UnitLevel(u) local x = U(u); return x and x.level or 0 end
 function UnitClassification(u) local x = U(u); return x and (x.classification or "normal") end
 function UnitIsPlayer(u) local x = U(u); return x and x.isPlayer or false end
+function UnitPowerType(u) local x = U(u); return x and x.powerType or 0 end
+function GetInventoryItemID(u, slot) local x = U(u); return x and x.items and x.items[slot] end
+C_Item = C_Item or {}
+M.itemInvType = {}
+C_Item.GetItemInventoryTypeByID = function(id) return M.itemInvType[id] end
 function UnitClass(u) local x = U(u); if x and x.class then return x.class, x.class end end
 function UnitCanAttack(_, u) local x = U(u); return x and x.hostile or false end
 function UnitIsFriend(_, u) local x = U(u); return x ~= nil and not x.hostile end
@@ -459,20 +471,40 @@ function M.setCombat(v)
 end
 
 ---------------------------------------------------------------- addon loading
+-- .lua runs with (name, ns); .xml follows <Script file> and <Include file> relative to itself
+-- GUI libraries need far more of the frame API than this mock has: they are stubbed instead
+local SKIP = { "/AceGUI%-3%.0/", "/AceConfigDialog%-3%.0/", "/AceConfigCmd%-3%.0/", "/AceConfig%-3%.0%.lua$" }
+local function loadFile(path, name, ns)
+    for _, pat in ipairs(SKIP) do if path:find(pat) then return end end
+    if path:find("%.xml$") then
+        local f = assert(io.open(path, "r")); local xml = f:read("*a"); f:close()
+        xml = xml:gsub("<!%-%-.-%-%->", "")
+        local base = path:match("^(.*)/[^/]*$") or "."
+        for tag, file in xml:gmatch("<(%a+)%s+file=\"([^\"]+)\"") do
+            if tag == "Script" or tag == "Include" then loadFile(base .. "/" .. file:gsub("\\", "/"), name, ns) end
+        end
+        return
+    end
+    local chunk, err = loadfile(path)
+    if not chunk then error("load " .. path .. ": " .. err) end
+    local ok, rerr = pcall(chunk, name, ns)
+    if not ok then error("run " .. path .. ": " .. tostring(rerr)) end
+end
+
 function M.loadAddon(dir, name)
     local ns = {}
     local toc = assert(io.open(dir .. "/" .. name .. ".toc", "r"))
     for line in toc:lines() do
         line = line:gsub("\r", ""):gsub("^\239\187\191", "") -- strip CR and UTF-8 BOM
-        if line ~= "" and not line:find("^#") then
-            local path = dir .. "/" .. line:gsub("\\", "/")
-            local chunk, err = loadfile(path)
-            if not chunk then error("load " .. path .. ": " .. err) end
-            local ok, rerr = pcall(chunk, name, ns)
-            if not ok then error("run " .. path .. ": " .. tostring(rerr)) end
-        end
+        if line ~= "" and not line:find("^#") then loadFile(dir .. "/" .. line:gsub("\\", "/"), name, ns) end
     end
     toc:close()
+    if LibStub and not LibStub("AceConfigDialog-3.0", true) then
+        local d = LibStub:NewLibrary("AceConfigDialog-3.0", 0)
+        d.added, d.opened = {}, {}
+        function d:AddToBlizOptions(app, label) self.added[#self.added + 1] = app; return {}, label end
+        function d:Open(app) self.opened[#self.opened + 1] = app end
+    end
     return ns
 end
 

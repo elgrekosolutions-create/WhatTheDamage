@@ -137,3 +137,91 @@ function Mitigation:ArmorAdjust(learnedArmor, attackerLevel)
     local was = 1 - self:ArmorDR(learnedArmor, attackerLevel)
     return (1 - self:ArmorDR(now, attackerLevel)) / math.max(0.25, was)
 end
+
+-- Target armor for OUR physical hits on enemy players, in 5 groups: cloth, leather, mail, plate,
+-- tank (bear-form druid = rage power, or plate class with a shield). Our "my:<id>" values are
+-- learned mostly on mobs; prior = group armor vs a same-level mob's, through ArmorDR. All numbers
+-- UNCONFIRMED for Forever (rough Classic level-60 gear, scaled by level). Learned per group
+-- ("armor:grp:<group>" = observed per cast / usual per cast) from fights where every cast of that
+-- spell hit players of one group. Bleeds/DoTs are not touched.
+local GROUP_ARMOR_60 = { cloth = 1500, leather = 3000, mail = 4500, plate = 6500, tank = 9000 }
+local CLASS_GROUP = {
+    MAGE = "cloth", PRIEST = "cloth", WARLOCK = "cloth",
+    ROGUE = "leather", DRUID = "leather",
+    HUNTER = "mail", SHAMAN = "mail",
+    WARRIOR = "plate", PALADIN = "plate", DEATHKNIGHT = "plate",
+}
+local MOB_ARMOR_PER_LEVEL = 60 -- ~3700 at 60-63
+local SHIELD_SLOT = 17
+local shieldByGUID = {} -- remembered while readable (off-hand items of other players)
+
+local function hasShield(unit, guid)
+    local id = ns.Secret.Num(GetInventoryItemID and GetInventoryItemID(unit, SHIELD_SLOT))
+    if id and C_Item and C_Item.GetItemInventoryTypeByID then
+        local inv = ns.Secret.Num(C_Item.GetItemInventoryTypeByID(id))
+        local shield = Enum and Enum.InventoryType and Enum.InventoryType.IndexShieldType or 14
+        if inv then
+            if guid then shieldByGUID[guid] = (inv == shield) end
+            return inv == shield
+        end
+    end
+    return guid and shieldByGUID[guid] or false
+end
+
+--- "npc", one of the 5 groups, or "?" (not an enemy player / unreadable).
+function Mitigation:VictimKind(unit)
+    local S = ns.Secret
+    if not UnitExists(unit) then return "?" end
+    local isPlayer = S.Bool(UnitIsPlayer(unit))
+    if isPlayer == false then return "npc" end
+    if isPlayer ~= true or S.Bool(UnitCanAttack("player", unit)) ~= true then return "?" end
+    local _, class = UnitClass(unit)
+    class = S.Str(class)
+    local group = class and CLASS_GROUP[class]
+    if not group then return "?" end
+    if class == "DRUID" then
+        -- bear form uses rage (power type 1); readable when the power type isn't secret
+        if S.Num(UnitPowerType(unit)) == 1 then return "tank" end
+    elseif group == "plate" and hasShield(unit, S.Str(UnitGUID(unit))) then
+        return "tank"
+    end
+    return group
+end
+
+--- Class and level of an enemy player unit (nil for mobs / unreadable).
+function Mitigation:VictimClass(unit)
+    local S = ns.Secret
+    if not UnitExists(unit) or S.Bool(UnitIsPlayer(unit)) ~= true or S.Bool(UnitCanAttack("player", unit)) ~= true then
+        return nil
+    end
+    local _, class = UnitClass(unit)
+    local level = S.Num(UnitLevel(unit))
+    return S.Str(class), (level and level > 0) and level or nil
+end
+
+--- Prior multiplier for our physical damage on armor group `group` relative to a mob, both at `level`.
+function Mitigation:GroupArmorPrior(group, level, myLevel)
+    local a60 = GROUP_ARMOR_60[group]
+    if not a60 then return 1 end
+    level = math.max(1, level or 60)
+    local pl = 1 - self:ArmorDR(a60 * level / 60, myLevel)
+    local mob = 1 - self:ArmorDR(MOB_ARMOR_PER_LEVEL * level, myLevel)
+    return pl / math.max(0.25, mob)
+end
+
+--- Multiplier for our own `spellID` landing on `unit` (1 unless it lands on an enemy player).
+function Mitigation:OwnHitFactor(spellID, unit)
+    if not ns.db.pvpArmor then return 1 end
+    if ns.Priors:SchoolOf(spellID) ~= "Physical" then
+        -- magic: learned per enemy class and level band (their talents, resistances)
+        local class, level = self:VictimClass(unit)
+        return class and ns.EnemyPower:TakenMod(class, level) or 1
+    end
+    local kind = self:VictimKind(unit)
+    if kind == "npc" or kind == "?" then return 1 end
+    local myLevel = ns.Secret.Num(UnitLevel("player")) or 60
+    local level = ns.Secret.Num(UnitLevel(unit))
+    if not level or level <= 0 then level = myLevel end
+    -- stored in percent (samples are whole numbers)
+    return (ns.Samples:Expected("armor:grp:" .. kind, 100 * self:GroupArmorPrior(kind, level, myLevel))) / 100
+end

@@ -61,7 +61,48 @@ end
 --- { level, classification } last seen for a mob name, or nil.
 function Units:Seen(name) return name and seen[name] end
 
-ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(unit) end)
+-- Enemy players we have seen, by name (the damage meter reports sources by name only).
+-- Saved account-wide (WhatTheDamageDB.players) so per-player data keeps its class and level.
+-- GUID is stored too: it is the stable ID, but it is secret in combat and the meter never gives it.
+local PLAYERS_MAX = 2000
+local function rememberPlayer(unit)
+    local S = ns.Secret
+    if not S.Bool(UnitIsPlayer(unit)) or not S.Bool(UnitCanAttack("player", unit)) then return end
+    local name, realm = UnitName(unit)
+    name, realm = S.Str(name), S.Str(realm)
+    if not name then return end
+    local store = ns.store.players or {}
+    ns.store.players = store
+    local key = (realm and realm ~= "") and (name .. "-" .. realm) or name
+    local p = store[key]
+    if not p then
+        local count = 0
+        for _ in pairs(store) do count = count + 1 end
+        if count >= PLAYERS_MAX then -- drop the longest-unseen one
+            local oldK, oldT
+            for k, v in pairs(store) do if not oldT or (v.seen or 0) < oldT then oldK, oldT = k, v.seen or 0 end end
+            store[oldK] = nil
+        end
+        p = {}
+        store[key] = p
+    end
+    local _, class = UnitClass(unit)
+    p.class = S.Str(class) or p.class
+    local level = S.Num(UnitLevel(unit))
+    if level and level > 0 then p.level = level end
+    p.guid = S.Str(UnitGUID(unit)) or p.guid
+    p.seen = time()
+end
+
+--- Saved info { class, level, guid, seen } for an enemy player name ("Name" or "Name-Realm"), or nil.
+function Units:Player(name)
+    local store = ns.store.players
+    if not store or not name then return nil end
+    return store[name] or store[(name:match("^([^%-]+)%-"))]
+end
+
+ns:On("PLAYER_TARGET_CHANGED", function() rememberPlayer("target") end)
+ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(unit); rememberPlayer(unit) end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) nameplates[unit] = nil end)
 function Units:Nameplates()
     return nameplates

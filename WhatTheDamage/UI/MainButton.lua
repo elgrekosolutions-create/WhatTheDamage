@@ -1,4 +1,4 @@
--- MainButton: small draggable button. Left-click: log window. Right-click: options.
+-- MainButton: small draggable button. Left-click: data explorer, Shift-click: log. Right-click: options.
 -- Also reachable from the addon compartment (minimap addons menu) and /wtd.
 local _, ns = ...
 
@@ -13,12 +13,12 @@ local function build()
     ns.Widgets.Movable(b, ns.db.button)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b:SetScript("OnClick", function(_, mouse)
-        if mouse == "RightButton" then ns.Options:Open() else ns.LogWindow:Toggle() end
+        ns.OnIconClick(mouse)
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("WhatTheDamage?")
-        GameTooltip:AddLine("Left-click: log  |  Right-click: options  |  Drag: move", 1, 1, 1)
+        GameTooltip:AddLine("Left-click: learned data  |  Shift-click: log  |  Right-click: options  |  Drag: move", 1, 1, 1)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
@@ -36,5 +36,5 @@ end)
 
 -- referenced by ## AddonCompartmentFunc in the .toc
 function WhatTheDamage_OnCompartmentClick(_, mouse)
-    if mouse == "RightButton" then ns.Options:Open() else ns.LogWindow:Toggle() end
+    ns.OnIconClick(mouse)
 end

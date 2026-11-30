@@ -6,7 +6,7 @@ ns.Config = Config
 
 -- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
 -- (otherwise e.g. v6 would turn devMode on for every new user).
-local SCHEMA = 7
+local SCHEMA = 8
 
 local function migrate(db)
     db.schema = db.schema or 1
@@ -47,6 +47,14 @@ local function migrate(db)
         -- v7: party/raid frames implemented (our HoTs)
         if db.profile and db.profile.units then db.profile.units.party = true; db.profile.units.raid = true end
         db.schema = 7
+    end
+    if db.schema < 8 then
+        -- v8: shipped starter "myheal:" values were one character's healing minus overhealing (too low, and
+        -- gear-dependent like "my:"). Remove the seeded copies only; the user's own learned ones stay.
+        for k, e in pairs(db.samples or {}) do
+            if k:find("^myheal:") and type(e) == "table" and e.seeded then db.samples[k] = nil end
+        end
+        db.schema = 8
     end
 end
 
@@ -93,6 +101,7 @@ ns:On("ADDON_LOADED", function(name)
     db.probes = db.probes or {}     -- secret-value probe results per context
     db.meter = db.meter or {}       -- C_DamageMeter post-combat dumps
     db.damaging = db.damaging or {} -- [spellID] = true: seen dealing damage (meter), i.e. a real DoT
+    db.players = db.players or {}   -- [enemy player name] = { class, level, guid, seen } (Units)
     db.travel = db.travel or {}     -- [spellID] = { n, avg }: cast end -> hit delay (own spells)
     db.npcSpells = db.npcSpells or {} -- [mob name][spellID] = tooltip damage (enemy casts seen readable)
     db.log = db.log or {}

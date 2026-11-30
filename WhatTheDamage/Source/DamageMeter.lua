@@ -58,6 +58,23 @@ local READ_DELAY = 5       -- meter totals lag behind combat end (1.5s read got 
 ---   melee:zone:<zone>:<class>      (usable in instance combat: zone + classification readable)
 --- Every non-melee spell seen here is remembered as "damaging" (lets Dots tell real DoTs from
 --- harmless debuffs like Infected Wound).
+--- Meter total for one spell entry, plus what it left out:
+---  * damage: overkillAmount (the killing blow's damage beyond the target's remaining health), so a
+---    kill doesn't drag the per-cast average down
+---  * healing: there is no overhealing field. A heal can't overkill, so a nonzero overkillAmount on a
+---    HealingDone entry can only be overhealing and is added back too (unconfirmed: logged in devMode).
+--- UNCONFIRMED whether totalAmount already includes overkill; the devMode line shows both to check.
+local function fullAmount(sp, amount, what)
+    local over = ns.Secret.Num(sp.overkillAmount)
+    if not over or over <= 0 then return amount end
+    if ns.db.devMode then
+        ns.Log:Info("meter", what, "overkill", "id=" .. tostring(ns.Secret.Num(sp.spellID)), "total=" .. tostring(amount),
+            "overkill=" .. over)
+    end
+    return amount + over
+end
+ns.DamageMeter.FullAmount = fullAmount
+
 local function learnTaken(sp, fightDuration, fctx)
     local S = ns.Secret
     local id = S.Num(sp.spellID)
@@ -66,6 +83,7 @@ local function learnTaken(sp, fightDuration, fctx)
     local name = S.Str(d.unitName)
     local amount = S.Num(d.amount) or S.Num(sp.totalAmount)
     if not amount or amount <= 0 then return end
+    amount = fullAmount(sp, amount, "taken")
     local class = S.Str(d.classification) or "normal"
 
     if id ~= MELEE_SPELL then
@@ -136,6 +154,25 @@ local function learnTaken(sp, fightDuration, fctx)
             "total=" .. amount, string.format("active=%s hits=%d %s", tostring(active and math.floor(active * 10) / 10), hits,
                 method))
     elseif fightDuration and fightDuration >= 3 then
+        local plr = ns.Units:Player(name)
+        if plr then
+            -- per enemy player: per cast when their casts of it on us can be counted, else per fight
+            local spellName = (C_Spell.GetSpellInfo(id) or {}).name
+            local only = fctx and fctx.spellsBy and fctx.spellsBy[name] == 1
+            local casts = ns.Casts:EnemySpellCasts(name, id, only)
+            local meta = { name = spellName, kind = "player", srcName = name, level = plr.level }
+            if casts then
+                ns.Samples:Add("plr:" .. name .. ":" .. id, amount / casts, 1, meta)
+                local school = ns.Priors:SchoolOf(id)
+                ns.EnemyPower:Learn(name, plr.class, plr.level, id, amount / casts,
+                    ns.Mitigation:DefenseAdjust({ school = school, resist = 0, armor = 0 }, plr.level))
+                ns.Log:Info("learn", "plr:" .. name .. ":" .. id, spellName or "?", "perCast=" .. math.floor(amount / casts + 0.5),
+                    "casts=" .. casts)
+            else
+                ns.Samples:Add("plrfight:" .. name .. ":" .. id, amount, 1, meta)
+                ns.Log:Info("learn", "plrfight:" .. name .. ":" .. id, spellName or "?", "perFight=" .. amount, "casts not countable")
+            end
+        end
         local key = "rate:name:" .. name .. ":" .. id
         ns.Samples:Add(key, amount / fightDuration, 1, { name = name, kind = "rate", srcName = name, classification = class })
         ns.Log:Info("learn", key, "dps=" .. math.floor(amount / fightDuration + 0.5))
@@ -148,6 +185,7 @@ local function learnHeal(sp)
     local S = ns.Secret
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
     if not id or not amount or amount <= 0 or not ns.Priors:OwnHot(id) then return end
+    amount = fullAmount(sp, amount, "heal")
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 then return end
     local info = C_Spell.GetSpellInfo(id)
@@ -160,6 +198,7 @@ local function learnDone(sp)
     local S = ns.Secret
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
     if not id or id == MELEE_SPELL or not amount or amount <= 0 then return end
+    amount = fullAmount(sp, amount, "done")
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 then return end
     local info = C_Spell.GetSpellInfo(id)
@@ -170,7 +209,36 @@ local function learnDone(sp)
         ns.Log:Info("learn", "my:" .. id, info.name, "skipped: several ranks cast this fight, meter can't split them")
         return
     end
-    ns.Samples:Add("my:" .. id, amount / casts, 1, { name = info and info.name, kind = "mycast" })
+    local perCast = amount / casts
+    -- physical spell that only hit enemy players of one armor group this fight: learn that group's armor
+    -- as a ratio to our usual per cast, and keep it out of "my:" (that stays the mob baseline)
+    local vs = ns.db.pvpArmor and ns.Priors:SchoolOf(id) == "Physical" and ns.Casts:OwnVictims(id)
+    if vs and vs ~= "npc" then
+        local base = ns.store.samples["my:" .. id]
+        local mean, n = ns.Samples:Mean("my:" .. id, ns.db.sampleWindow)
+        if base and mean and n >= 3 then
+            ns.Samples:Add("armor:grp:" .. vs, 100 * perCast / mean, 1, -- percent: samples are whole numbers
+                { name = vs, kind = "grouparmor" })
+            ns.Log:Info("learn", "armor:grp:" .. vs, info and info.name or "?", string.format("ratio=%.2f", perCast / mean))
+            return
+        end
+        -- no mob baseline yet: store it as a mob-equivalent hit using the class prior
+        local f = ns.Mitigation:GroupArmorPrior(vs, ns.Secret.Num(UnitLevel("player")), ns.Secret.Num(UnitLevel("player")))
+        perCast = perCast / f
+    end
+    -- magic spell that only hit enemy players of one class: learn that class's "taken" modifier
+    if ns.db.pvpArmor and ns.Priors:SchoolOf(id) ~= "Physical" then
+        local cls, lvl = ns.Casts:OwnVictimClass(id)
+        if cls then
+            local mean, n = ns.Samples:Mean("my:" .. id, ns.db.sampleWindow)
+            if mean and n >= 3 then
+                ns.EnemyPower:LearnTaken(cls, lvl, perCast / mean)
+                ns.Log:Info("learn", "mod:taken:" .. cls, info and info.name or "?", string.format("ratio=%.2f", perCast / mean))
+            end
+            return -- keep player fights out of the mob baseline
+        end
+    end
+    ns.Samples:Add("my:" .. id, perCast, 1, { name = info and info.name, kind = "mycast" })
     ns.Log:Info("learn", "my:" .. id, info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
         "total=" .. amount, "casts=" .. casts)
 end
@@ -222,6 +290,14 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
             if sid ~= MELEE_SPELL then onlyMelee = false elseif tot then meleeTotal = meleeTotal + tot end
         end
         fctx.onlyMelee, fctx.meleeTotal = onlyMelee and fctx.unreadable == 0, meleeTotal
+        -- distinct non-melee spells per source: one spell = all that source's casts were it
+        local spellsBy = {}
+        for _, sp in ipairs(spells) do
+            local sid, d = ns.Secret.Num(sp.spellID), sp.combatSpellDetails
+            local who = type(d) == "table" and not ns.Secret.Is(d) and ns.Secret.Str(d.unitName)
+            if sid and sid ~= MELEE_SPELL and who then spellsBy[who] = (spellsBy[who] or 0) + 1 end
+        end
+        fctx.spellsBy = spellsBy
     end
     local saved = {}
     for i, sp in ipairs(spells) do

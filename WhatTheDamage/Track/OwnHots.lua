@@ -4,7 +4,7 @@
 --
 -- Recipient: UNIT_SPELLCAST_SENT names the cast's target (covers mouseover / click-casting); we
 -- resolve that name to a group member's GUID. Fallbacks: friendly target -> friendly mouseover -> us.
--- HoTs can't miss; a dispel/purge can't be seen, so a dispelled HoT stays until its timer ends.
+-- HoTs can't miss. Early removal (cancel, dispel) is seen only where buffs are readable (see end of file).
 -- Refresh = restart (classic-style). Death of the recipient clears it when drawn.
 local _, ns = ...
 
@@ -79,6 +79,7 @@ ns:On("ID_CAST_LANDED", function(rec)
         applied = applied, expires = applied + over, over = over, interval = ns.Priors:TickInterval(rec.spellID),
     }
     ns.Log:Debug("ownhot", "applied", rec.name, rec.spellID, "on", tostring(tok), tostring(guid), "for", over)
+    ns:Fire("ID_OWN_AURA_APPLIED", ns.OwnHots, who .. ":" .. rec.spellID, rec.spellID, tok, guid)
 end)
 
 -- token-only HoTs on "target" lose their meaning when the target changes
@@ -124,4 +125,36 @@ function OwnHots:Has(unit)
         if h.guid == guid and h.expires > now then return true end
     end
     return false
+end
+
+-- Removed early (cancelled by right-click, dispelled, purged): when the unit's buffs are readable
+-- (player/target/focus, mostly out of combat), drop our HoTs that are no longer among them.
+local VERIFY_GRACE = 1 -- s after applying before the aura must be visible
+ns:On("ID_AURAS_CHANGED", function(unit)
+    if next(hots) == nil then return end
+    local st = ns.Auras:Get(unit)
+    if not st or st.blocked or not st.helpful then return end
+    local present = {}
+    for _, a in ipairs(st.helpful) do
+        if not a.spellId and not a.name then return end -- secret entry: can't prove absence
+        if a.spellId then present[a.spellId] = true end
+        if a.name then present[a.name] = true end
+    end
+    local now = GetTime()
+    local guid = ns.Secret.Str(UnitGUID(unit))
+    for key, h in pairs(hots) do
+        local mine = (guid and h.guid == guid) or (not h.guid and h.token == unit)
+        if mine and now - h.applied > VERIFY_GRACE and not present[h.spellID] and not present[h.name or false] then
+            hots[key] = nil
+            ns.Log:Debug("ownhot", "removed early", h.name, h.spellID, "on", unit)
+        end
+    end
+end)
+
+--- Our HoT was removed early (seen by AuraDelta: cancel / dispel).
+function OwnHots:Remove(key, why)
+    local h = hots[key]
+    if not h then return end
+    hots[key] = nil
+    ns.Log:Debug("ownhot", "removed early", h.name, h.spellID, why or "")
 end

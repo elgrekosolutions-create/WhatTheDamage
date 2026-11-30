@@ -1,7 +1,7 @@
 -- Builds WhatTheDamage/Data/Seed.lua (shipped starter data) from one or more SavedVariables files.
 -- Usage: tools\bin\lua5.1.exe tools\seed\build-seed.lua <SV file> [<SV file> ...]
 -- Accepts WhatTheDamage.lua and old IncomingDamage.lua files. Per key, the copy with the most samples wins.
--- Skips "my:" keys (the contributor's own spells: depends on their gear/talents, useless to others).
+-- Skips "my:" and "myheal:" keys (the contributor's own spells: depends on their gear/talents, useless to others).
 local KEEP = 10 -- values per sample key; small so a user's own learning takes over after a few fights
 local OUT = "WhatTheDamage/Data/Seed.lua"
 
@@ -13,7 +13,7 @@ for _, path in ipairs(arg) do
     if db then
         nfiles = nfiles + 1
         for k, e in pairs(db.samples or {}) do
-            if not k:find("^my:") and type(e) == "table" and (e.n or 0) > 0 then
+            if not k:find("^my") and not k:find("^tick:") and type(e) == "table" and (e.n or 0) > 0 then
                 local cur = samples[k]
                 if not cur or e.n > cur.n then samples[k] = e end
             end

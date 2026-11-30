@@ -28,6 +28,7 @@ local function estimate(rec, unit)
         local learned = ns.store.samples["my:" .. rec.spellID]
         if not tooltip and not (learned and learned.n > 0) then return 0, 0 end
         local perCast, conf = ns.Samples:Expected("my:" .. rec.spellID, tooltip or 0)
+        if unit == "target" then perCast = perCast * ns.Mitigation:OwnHitFactor(rec.spellID, "target") end
         -- still casting: show everything this cast will do (direct + DoT; Corruption/Immolate have a cast
         -- time). Once it lands the DoT segment (OwnDots) takes over, so only the direct part stays in flight.
         if ns.Casts:IsCasting(rec) then return perCast, conf end
@@ -42,8 +43,21 @@ local function estimate(rec, unit)
         -- "increases ranged damage by 70" is only the bonus: add an estimated weapon hit for this level
         tooltipPrior = tooltipPrior + ns.Priors:Estimate("melee", rec.src.level, rec.src.classification)
     end
+    -- enemy player casting a known rank: base + their (estimated / learned) spell power x coefficient.
+    -- Replaces the tooltip, which includes OUR spell power, not theirs.
+    local enemyPlayer = not rec.friendly and rec.src and rec.src.isPlayer
+    if enemyPlayer and rec.spellID then
+        local who = ns.Units:Player(rec.src.name) or {}
+        local total = ns.EnemyPower:Estimate(rec.spellID,
+            { name = rec.src.name, class = rec.src.class or who.class, level = rec.src.level or who.level })
+        if total then
+            local school = ns.Priors:SchoolOf(rec.spellID)
+            local level = rec.src.level or who.level
+            tooltipPrior = total * ns.Mitigation:DefenseAdjust({ school = school, resist = 0, armor = 0 }, level)
+        end
+    end
     local name = rec.src and rec.src.name
-    if not rec.friendly and name then
+    if not rec.friendly and name and not enemyPlayer then
         if tooltipPrior then
             -- remember what this mob casts, for when its spell IDs are secret (combat, instances)
             local known = ns.store.npcSpells[name]
@@ -63,6 +77,7 @@ local function estimate(rec, unit)
     else
         -- enemy: spell id/name are secret in combat; learned per caster name (open world) or per zone
         keys = {
+            enemyPlayer and rec.spellID and rec.src.name and ("plr:" .. rec.src.name .. ":" .. rec.spellID) or nil,
             rec.spellID and ns.Samples:Key("spell", rec.spellID, rec.src),
             rec.src.name and ("cast:name:" .. rec.src.name),
             "cast:zone:" .. tostring(GetRealZoneText() or "?"),

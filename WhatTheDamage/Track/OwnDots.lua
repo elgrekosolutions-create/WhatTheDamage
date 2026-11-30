@@ -41,6 +41,7 @@ ns:On("ID_CAST_LANDED", function(rec)
     }
     if old then ns.Log:Debug("owndot", "refreshed", rec.name, string.format("%.1fs early", old.expires - GetTime())) end
     ns.Log:Debug("owndot", "applied", rec.name, rec.spellID, "for", parts.over)
+    ns:Fire("ID_OWN_AURA_APPLIED", ns.OwnDots, key, rec.spellID, "target", guid)
 end)
 
 ns:On("PLAYER_TARGET_CHANGED", function()
@@ -62,6 +63,13 @@ end)
 local SYNC_WINDOW = 0.25
 local SYNC_GAIN = 0.5
 local MAX_DRIFT = 0.4
+-- Silence detection: target health is secret, but UNIT_HEALTH still FIRES. Each of our ticks moves
+-- the target's HP, so a due tick with no health event around it didn't happen. MISSES_TO_DROP
+-- silent ticks in a row -> the DoT is gone (dispel, purge, immune). Busy targets never look
+-- silent, so this only catches it when nobody else is hitting at that instant: false drops need
+-- nothing at all to change the HP twice in a row exactly when a tick was due.
+local WITNESS_WINDOW = 0.2
+local MISSES_TO_DROP = 2
 ns:On("UNIT_HEALTH", function(unit)
     if unit ~= "target" then return end
     local now = GetTime()
@@ -77,6 +85,16 @@ ns:On("UNIT_HEALTH", function(unit)
                 match, matchDelta = d, delta
             end
         end
+        end
+    end
+    -- tick witness: any health change near a predicted tick counts as "that tick happened"
+    for _, d in pairs(dots) do
+        if d.guid == tguid then
+            local k = math.floor((now - d.applied) / d.interval + 0.5)
+            if k >= 1 and math.abs(now - (d.applied + k * d.interval)) <= WITNESS_WINDOW then
+                d.hits = d.hits or {}
+                d.hits[k] = true
+            end
         end
     end
     if matches ~= 1 or matchDelta == 0 then return end
@@ -103,6 +121,43 @@ function OwnDots:Cancel(key)
         dots[key] = nil
         ns.Log:Info("owndot", "cancelled (miss)", d.name, d.spellID)
     end
+end
+
+local function checkSilence()
+    if not ns.db.dotSilence or next(dots) == nil then return end
+    local now = GetTime()
+    local tguid = targetGUID()
+    local alive = UnitExists("target") and not ns.Secret.Bool(UnitIsDeadOrGhost("target"))
+    for key, d in pairs(dots) do
+        local due = math.floor((now - WITNESS_WINDOW - d.applied) / d.interval)
+        if due > (d.checkedK or 0) then
+            -- only judge ticks we could have seen: the DoT's mob is our live target
+            local watching = alive and d.guid ~= nil and d.guid == tguid
+            for k = (d.checkedK or 0) + 1, due do
+                if d.applied + k * d.interval > d.expires + 0.01 then break end
+                if not watching then
+                    d.silent = 0
+                elseif d.hits and d.hits[k] then
+                    d.silent = 0
+                else
+                    d.silent = (d.silent or 0) + 1
+                end
+            end
+            d.checkedK = due
+            if (d.silent or 0) >= MISSES_TO_DROP then
+                OwnDots:Remove(key, "no health change at " .. MISSES_TO_DROP .. " ticks")
+            end
+        end
+    end
+end
+ns:On("ID_LOGIN", function() ns.Util.Ticker("owndots:silence", 0.1, checkSilence) end)
+
+--- Our DoT was removed early (seen by AuraDelta: dispel / purge / death of the effect).
+function OwnDots:Remove(key, why)
+    local d = dots[key]
+    if not d then return end
+    dots[key] = nil
+    ns.Log:Info("owndot", "removed early", d.name, d.spellID, why or "")
 end
 
 --- Most recently cast own DoT within `window` seconds (to match a miss report to it).

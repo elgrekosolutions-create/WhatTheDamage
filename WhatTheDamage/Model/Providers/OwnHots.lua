@@ -1,6 +1,6 @@
 -- Provider: our HoTs on `unit` -> green heal segments (seg.heal = true), drawn growing RIGHT
 -- from the HP edge like Blizzard's heal prediction. All remaining ticks, shrinking per tick.
--- Per tick = learned healing per cast ("myheal:<id>", meter HealingDone / our casts) x HoT share
+-- Per tick = max(learned healing per cast, tooltip) ("myheal:<id>", meter HealingDone / our casts) x HoT share
 -- / ticks, falling back to the tooltip's HoT amount.
 local _, ns = ...
 
@@ -18,8 +18,16 @@ ns.Estimator:Register({
             local totalTicks = math.max(1, math.floor(h.over / interval))
             local tooltipHot = ns.Priors:OwnHot(h.spellID) or 0
             local share = ns.Priors:HotShare(h.spellID)
-            local perCast, conf = ns.Samples:Expected("myheal:" .. h.spellID, tooltipHot / share)
+            -- The meter counts EFFECTIVE healing only (no overhealing field), so learned values run low
+            -- whenever a HoT ticked on a full-health target. Overhealing can only lower them, and Forever
+            -- tooltips already include our spell power: the tooltip is the floor.
+            local tooltipCast = tooltipHot / share
+            local perCast, conf = ns.Samples:Expected("myheal:" .. h.spellID, tooltipCast)
+            perCast = math.max(perCast, tooltipCast)
             local perTick = perCast * share / totalTicks
+            -- best: learned per tick from ticks that didn't overheal (Track/Ticks.lua)
+            local tick, tn = ns.Ticks:PerTick(h.spellID)
+            if tick then perTick, conf = tick, math.max(conf, tn / (tn + ns.db.priorWeight)) end
             local ticks = ns.Util.RemainingTicks(h.applied, interval, totalTicks, ctx.now)
             local c = ns.db.colors.hot
             local seg = ns.Estimator:Segment(out, perTick * ticks, conf, "hot", h.name, c.r, c.g, c.b, c.a, nil, perTick / interval)

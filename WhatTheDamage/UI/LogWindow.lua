@@ -11,7 +11,15 @@ function LogWindow:Build()
     local W = ns.Widgets
     local f = CreateFrame("Frame", "WhatTheDamageLogWindow", UIParent, "BasicFrameTemplateWithInset")
     f:SetSize(720, 460)
-    f:SetFrameStrata("DIALOG")
+    f:SetFrameStrata("FULLSCREEN_DIALOG") -- always above the data window (DIALOG), background covers its text
+    f:SetToplevel(true) -- clicking it brings it above the data window
+    -- the window opened or clicked last is drawn on top (both are DIALOG strata)
+    f:HookScript("OnShow", f.Raise)
+    f:HookScript("OnMouseDown", f.Raise)
+    -- solid backdrop: the template's inset is see-through
+    local bg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+    bg:SetPoint("TOPLEFT", 4, -24); bg:SetPoint("BOTTOMRIGHT", -4, 4)
+    bg:SetColorTexture(0.05, 0.05, 0.07, 0.96)
     W.Movable(f, ns.db.logWindow)
     f.TitleText:SetText("WhatTheDamage? v" .. ns.version .. " (" .. tostring(ns.build) .. ") — Log")
     tinsert(UISpecialFrames, f:GetName()) -- close with Escape
@@ -27,6 +35,7 @@ function LogWindow:Build()
     eb:SetAutoFocus(false)
     eb:SetMaxLetters(0)
     eb:SetScript("OnEscapePressed", function() f:Hide() end)
+    eb:HookScript("OnEditFocusGained", function() f:Raise() end) -- clicks on the text land on the edit box
     scroll:SetScrollChild(eb)
     f.edit, f.scroll = eb, scroll
 

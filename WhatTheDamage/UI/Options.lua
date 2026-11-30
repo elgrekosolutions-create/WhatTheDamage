@@ -1,135 +1,143 @@
--- Options: Game Menu > Options > AddOns > WhatTheDamage?
+-- Options: Game Menu > Options > AddOns > WhatTheDamage?  (built with AceConfig-3.0)
 --   General    — what a normal user needs: where to show, how it looks
 --   Developer  — tuning, diagnostics, experimental switches (only meaningful with Developer mode)
+-- Every option is a config path into ns.db (see Config:Get/Set); the table below is pure data,
+-- so the sim can check it without the Ace libraries.
 local _, ns = ...
 
 local Options = {}
 ns.Options = Options
 
---- Small layout helper: a canvas panel with a left column (`place`) and a right column (`right`).
-local function newPage(name, titleText, subtitle)
-    local W = ns.Widgets
-    local panel = CreateFrame("Frame")
-    panel.name = name
-    local title = W.Label(panel, titleText, "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 16, -16)
-    if subtitle then
-        local sub = W.Label(panel, subtitle, "GameFontHighlightSmall")
-        sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-        sub:SetWidth(620)
-        sub:SetJustifyH("LEFT")
-    end
-    local page = { panel = panel, y = -62, ry = -62 }
-    function page.place(widget, x)
-        widget:SetPoint("TOPLEFT", x or 16, page.y)
-        page.y = page.y - 28
-        return widget
-    end
-    function page.header(text)
-        page.y = page.y - 8
-        page.place(W.Label(panel, text, "GameFontNormal"))
-    end
-    function page.right(widget, dx)
-        widget:SetPoint("TOPLEFT", 380 + (dx or 0), page.ry)
-        page.ry = page.ry - 28
-        return widget
-    end
-    function page.rightHeader(text)
-        page.ry = page.ry - 8
-        page.right(W.Label(panel, text, "GameFontNormal"))
-    end
-    return page
+local order = 0
+local function nextOrder() order = order + 1; return order end
+
+local function check(name, path, desc, width)
+    return { type = "toggle", name = name, desc = desc, order = nextOrder(), width = width or "full",
+        get = function() return ns.Config:Get(path) and true or false end,
+        set = function(_, v) ns.Config:Set(path, v and true or false) end }
 end
 
-local function buildGeneral()
-    local W = ns.Widgets
-    local p = newPage("WhatTheDamage?", "WhatTheDamage? " .. ns.version,
-        "Shows predicted damage on health bars: enemy casts, DoTs and auto-attacks on you, and your own damage on your target.")
-    local panel = p.panel
-
-    p.header("Show on")
-    p.place(W.Check(panel, "Enabled", { "enabled" }))
-    p.place(W.Check(panel, "My health bar (incoming damage)", { "units", "player" }))
-    p.place(W.Check(panel, "Target health bar (my + allies' damage)", { "units", "target" }))
-    p.place(W.Check(panel, "Nameplates (target + friendly with my HoTs)", { "units", "nameplates" }))
-    p.place(W.Check(panel, "Party frames (my HoTs)", { "units", "party" }))
-    p.place(W.Check(panel, "Pets (incoming damage + my HoTs)", { "units", "pets" }))
-    p.place(W.Check(panel, "Raid frames (my HoTs)", { "units", "raid" }))
-
-    p.header("What to predict")
-    p.place(W.Check(panel, "Enemy auto-attacks", { "includeMelee" },
-        "Next auto-attack of each mob hitting you."))
-    p.place(W.Check(panel, "My HoTs (green, like heal prediction)", { "showHots" }))
-    p.place(W.Check(panel, "Remove missed / resisted spells (reload)", { "detectMisses" }))
-
-    p.header("Display")
-    p.place(W.Check(panel, "Show amount next to the bar", { "showText" }, "\"-447  38/s\": predicted loss and damage per second."))
-    p.place(W.Number(panel, "Amount offset right of bar (px)", { "textOffsetX" }))
-    p.place(W.Check(panel, "Net HP change in the bar (HoTs + shields - DoTs)", { "showNet" },
-        "One number inside the health bar: your HoTs and shields minus DoT damage still to come. Casts and auto-attacks are not included."))
-    p.place(W.Check(panel, "Thin separator between segments", { "separators" }))
-    p.place(W.Number(panel, "Shrink drawing inside the bar (px)", { "barInset" }))
-
-    p.rightHeader("Colors")
-    p.right(W.Color(panel, "Enemy cast", { "colors", "npc" }))
-    p.right(W.Color(panel, "Enemy auto-attack", { "colors", "melee" }))
-    p.right(W.Color(panel, "Enemy DoT", { "colors", "dot" }))
-    p.right(W.Color(panel, "My cast", { "colors", "myCast" }))
-    p.right(W.Color(panel, "My DoTs", { "colors", "myDot" }))
-    p.right(W.Color(panel, "Ally cast", { "colors", "allyCast" }))
-    p.right(W.Color(panel, "Ally DoTs", { "colors", "allyDot" }))
-    p.right(W.Color(panel, "My HoTs", { "colors", "hot" }))
-    p.right(W.Check(panel, "Class color for player casts", { "colors", "useClassColor" }), -4)
-    p.right(W.Check(panel, "Spell icon for DoTs", { "colors", "dotIcon" }), -4)
-    p.right(W.Check(panel, "Spell icon when class unknown", { "colors", "castIcon" }), -4)
-    p.right(W.Check(panel, "Debuff type color for enemy DoTs", { "colors", "useDebuffColor" }), -4)
-
-    return panel
+local function range(name, path, min, max, step, desc)
+    return { type = "range", name = name, desc = desc, order = nextOrder(), min = min, max = max, step = step,
+        width = 1.5,
+        get = function() return ns.Config:Get(path) end,
+        set = function(_, v) ns.Config:Set(path, v) end }
 end
 
-local function buildDeveloper()
-    local W = ns.Widgets
-    local p = newPage("Developer", "Developer",
-        "Diagnostics and model tuning. Leave these alone unless you're working on the addon. /wtd log opens the log.")
-    local panel = p.panel
+local function color(name, path)
+    return { type = "color", name = name, hasAlpha = true, order = nextOrder(), width = 1.2,
+        get = function() local c = ns.Config:Get(path); return c.r, c.g, c.b, c.a end,
+        set = function(_, r, g, b, a) ns.Config:Set(path, { r = r, g = g, b = b, a = a }) end }
+end
 
-    p.header("Diagnostics")
-    p.place(W.Check(panel, "Developer mode", { "devMode" },
-        "Log button, automatic API probes, bar/performance log lines."))
-    p.place(W.Check(panel, "Show log button", { "button", "shown" }))
-    p.place(W.Check(panel, "Verbose debug logging", { "debug" }))
-    p.place(W.Check(panel, "Auto-probe secret values on combat start", { "autoProbe" }))
+local function header(name) return { type = "header", name = name, order = nextOrder() } end
+local function note(text) return { type = "description", name = text, order = nextOrder(), fontSize = "medium" } end
 
-    p.header("Model")
-    p.place(W.Number(panel, "Average of last N values", { "sampleWindow" }))
-    p.place(W.Number(panel, "Prior weight (shrinkage)", { "priorWeight" }))
-    p.place(W.Number(panel, "Finished cast kept until hit, max (s)", { "travelTime" }))
-    p.place(W.Number(panel, "Cast->HP attribution window (s)", { "attributionWindow" }))
+function Options:GeneralTable()
+    order = 0
+    return {
+        type = "group", name = "WhatTheDamage? " .. tostring(ns.version),
+        args = {
+            intro = note("Shows predicted damage on health bars: enemy casts, DoTs and auto-attacks on you, "
+                .. "and your own damage on your target."),
+            explore = { type = "execute", name = "Open learned data", order = nextOrder(),
+                desc = "Browse everything the addon has learned: your spells, enemy players, mobs, zones.",
+                func = function() ns.Explorer:Toggle() end },
+            minimap = check("Minimap button", { "minimap", "shown" }, nil, 1.2),
+            hShow = header("Show on"),
+            enabled = check("Enabled", { "enabled" }),
+            player = check("My health bar (incoming damage)", { "units", "player" }),
+            target = check("Target health bar (my + allies' damage)", { "units", "target" }),
+            plates = check("Nameplates (target + friendly with my HoTs)", { "units", "nameplates" }),
+            party = check("Party frames (my HoTs)", { "units", "party" }),
+            pets = check("Pets (incoming damage + my HoTs)", { "units", "pets" }),
+            raid = check("Raid frames (my HoTs)", { "units", "raid" }),
+            hWhat = header("What to predict"),
+            melee = check("Enemy auto-attacks", { "includeMelee" }, "Next auto-attack of each mob hitting you."),
+            hots = check("My HoTs (green, like heal prediction)", { "showHots" }),
+            misses = check("Remove missed / resisted spells (reload)", { "detectMisses" }),
+            hDisplay = header("Display"),
+            text = check("Show amount next to the bar", { "showText" }, "\"-447  38/s\": predicted loss and damage per second."),
+            textX = range("Amount offset right of bar (px)", { "textOffsetX" }, -200, 200, 1),
+            net = check("Net HP change in the bar (HoTs + shields - DoTs)", { "showNet" },
+                "One number inside the health bar: your HoTs and shields minus DoT damage still to come. "
+                    .. "Casts and auto-attacks are not included."),
+            sep = check("Thin separator between segments", { "separators" }),
+            inset = range("Shrink drawing inside the bar (px)", { "barInset" }, 0, 10, 1),
+            hColors = header("Colors"),
+            cNpc = color("Enemy cast", { "colors", "npc" }),
+            cMelee = color("Enemy auto-attack", { "colors", "melee" }),
+            cDot = color("Enemy DoT", { "colors", "dot" }),
+            cMy = color("My cast", { "colors", "myCast" }),
+            cMyDot = color("My DoTs", { "colors", "myDot" }),
+            cAlly = color("Ally cast", { "colors", "allyCast" }),
+            cAllyDot = color("Ally DoTs", { "colors", "allyDot" }),
+            cHot = color("My HoTs", { "colors", "hot" }),
+            classColor = check("Class color for player casts", { "colors", "useClassColor" }),
+            dotIcon = check("Spell icon for DoTs", { "colors", "dotIcon" }),
+            castIcon = check("Spell icon when class unknown", { "colors", "castIcon" }),
+            debuffColor = check("Debuff type color for enemy DoTs", { "colors", "useDebuffColor" }),
+        },
+    }
+end
 
-    p.rightHeader("Experimental")
-    p.right(W.Check(panel, "Show casts with no data (level guess)", { "showGuesses" }), -4)
-    p.right(W.Check(panel, "Unknown attacker: assume mobs in combat hit me", { "assumeMobsAttackMe" }), -4)
-    p.right(W.Check(panel, "Armor model for melee (Classic formula)", { "armorModel" }), -4)
-    p.right(W.Check(panel, "Standalone bars instead of unit frames (reload)", { "standaloneBar" }), -4)
-    p.rightHeader("Not implemented yet")
-    p.right(W.Check(panel, "Focus", { "units", "focus" }), -4)
-
-    return panel
+function Options:DeveloperTable()
+    order = 0
+    return {
+        type = "group", name = "Developer",
+        args = {
+            intro = note("Diagnostics and model tuning. Leave these alone unless you're working on the addon. "
+                .. "Shift-click the icon or /wtd log opens the log."),
+            hDiag = header("Diagnostics"),
+            devMode = check("Developer mode", { "devMode" }, "Log button, automatic API probes, bar/performance log lines."),
+            button = check("Show log button", { "button", "shown" }),
+            debug = check("Verbose debug logging", { "debug" }),
+            probe = check("Auto-probe secret values on combat start", { "autoProbe" }),
+            hModel = header("Model"),
+            window = range("Average of last N values", { "sampleWindow" }, 1, 50, 1),
+            prior = range("Prior weight (shrinkage)", { "priorWeight" }, 0, 50, 1),
+            travel = range("Finished cast kept until hit, max (s)", { "travelTime" }, 0, 5, 0.1),
+            attrib = range("Cast->HP attribution window (s)", { "attributionWindow" }, 0.1, 2, 0.05),
+            hExp = header("Experimental"),
+            guesses = check("Show casts with no data (level guess)", { "showGuesses" }),
+            assume = check("Unknown attacker: assume mobs in combat hit me", { "assumeMobsAttackMe" }),
+            armor = check("Armor model for melee (Classic formula)", { "armorModel" }),
+            silence = check("Drop my DoT when 2 ticks change no health (heuristic)", { "dotSilence" }),
+            pvpArmor = check("Enemy player defenses: armor groups + class modifiers (my hits)", { "pvpArmor" }),
+            standalone = check("Standalone bars instead of unit frames (reload)", { "standaloneBar" }),
+            hTodo = header("Not implemented yet"),
+            focus = check("Focus", { "units", "focus" }),
+        },
+    }
 end
 
 local function build()
-    local general = buildGeneral()
-    local cat = Settings.RegisterCanvasLayoutCategory(general, general.name)
-    Settings.RegisterAddOnCategory(cat)
-    Options.category = cat
-    local dev = buildDeveloper()
-    if Settings.RegisterCanvasLayoutSubcategory then
-        Options.devCategory = Settings.RegisterCanvasLayoutSubcategory(cat, dev, dev.name)
+    local LS = LibStub
+    local reg = LS and LS("AceConfigRegistry-3.0", true)
+    local dialog = LS and LS("AceConfigDialog-3.0", true)
+    if not reg or not dialog then
+        ns.Log:Warn("options", "Ace3 not loaded, options page unavailable")
+        return
     end
+    reg:RegisterOptionsTable("WhatTheDamage", function() return Options:GeneralTable() end)
+    reg:RegisterOptionsTable("WhatTheDamage-Dev", function() return Options:DeveloperTable() end)
+    local _, id = dialog:AddToBlizOptions("WhatTheDamage", "WhatTheDamage?")
+    Options.devCategory = select(2, dialog:AddToBlizOptions("WhatTheDamage-Dev", "Developer", "WhatTheDamage?"))
+    Options.categoryID = id
+    Options.reg = reg
 end
 
 function Options:Open()
-    if self.category then Settings.OpenToCategory(self.category:GetID()) end
+    if self.categoryID and Settings and Settings.OpenToCategory then
+        Settings.OpenToCategory(self.categoryID)
+    elseif LibStub and LibStub("AceConfigDialog-3.0", true) then
+        LibStub("AceConfigDialog-3.0"):Open("WhatTheDamage")
+    end
 end
+
+-- keep the open page in sync when something else changes a setting
+ns:On("ID_CONFIG_CHANGED", function()
+    if Options.reg then Options.reg:NotifyChange("WhatTheDamage"); Options.reg:NotifyChange("WhatTheDamage-Dev") end
+end)
 
 ns:On("ID_LOGIN", build)

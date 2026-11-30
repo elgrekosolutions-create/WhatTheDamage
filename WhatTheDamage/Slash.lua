@@ -8,6 +8,7 @@ end)
 
 local commands = {
     log = function() ns.LogWindow:Toggle() end,
+    data = function() ns.Explorer:Toggle() end,
     options = function() ns.Options:Open() end,
     probe = function() ns.Probe:Run("manual") end,
     samples = function() ns.Samples:Dump() end,
@@ -23,11 +24,11 @@ local commands = {
 SLASH_WHATTHEDAMAGE1 = "/wtd"
 SLASH_WHATTHEDAMAGE2 = "/idmg" -- old name, kept for muscle memory
 SlashCmdList.WHATTHEDAMAGE = function(msg)
-    local cmd = (msg or ""):lower():match("^(%S+)") or "log"
+    local cmd = (msg or ""):lower():match("^(%S+)") or "data"
     local fn = commands[cmd]
     if fn then
         fn()
     else
-        print("|cffff6060/wtd|r log | options | probe | samples | meter | perf | reset | debug")
+        print("|cffff6060/wtd|r data | log | options | probe | samples | meter | perf | reset | debug")
     end
 end

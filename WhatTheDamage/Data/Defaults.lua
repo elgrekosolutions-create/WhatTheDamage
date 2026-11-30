@@ -31,6 +31,8 @@ ns.Defaults = {
         detectMisses = true,          -- UNIT_COMBAT miss/resist/immune removes the cast + DoT (reload)
         showGuesses = false,          -- casts with no learned data and no readable rank: level-based guess
         includeMelee = true,          -- auto-attack segments from mobs on you
+        dotSilence = false,           -- drop my DoT after 2 due ticks with no target health event (heuristic)
+        pvpArmor = false,             -- my physical hits on enemy players scaled by armor group, learned per group
         armorModel = true,            -- rescale melee by armor (Classic formula, unconfirmed for Forever)
         showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
@@ -50,6 +52,8 @@ ns.Defaults = {
             dotIcon = true,         -- DoTs use their spell icon (never look like a hardcast)
         },
         button = { point = "CENTER", x = 0, y = -200, shown = true },
+        minimap = { shown = true, angle = 225 },  -- round button on the minimap edge
+        explorer = { point = "CENTER", x = 0, y = 0 },
         bar = { point = "CENTER", x = 0, y = -240 },          -- standalone player bar
         targetBar = { point = "CENTER", x = 0, y = -265 },    -- standalone target bar
         logWindow = { point = "CENTER", x = 0, y = 0 },

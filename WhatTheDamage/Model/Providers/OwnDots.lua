@@ -17,6 +17,9 @@ ns.Estimator:Register({
             local perCast, conf = ns.Samples:Expected("my:" .. d.spellID, tooltipTotal)
             local dotShare = 1 - ns.Priors:DirectShare(d.spellID)
             local perTick = perCast * dotShare / totalTicks
+            -- best: learned per tick (out-of-combat ticks, killing tick excluded; Track/Ticks.lua)
+            local tick, tn = ns.Ticks:PerTick(d.spellID)
+            if tick then perTick, conf = tick, math.max(conf, tn / (tn + ns.db.priorWeight)) end
             -- all whole ticks still to come (ticks at applied + k*interval): shrinks one tick at a time
             local ticks = ns.Util.RemainingTicks(d.applied, interval, totalTicks, ctx.now)
             local r, g, b, a, icon = ns.Colors:ForDot(d)

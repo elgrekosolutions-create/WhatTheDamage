@@ -69,6 +69,12 @@ function Samples:Add(key, amount, factor, meta)
         e = { n = 0, ring = {}, idx = 0, landed = 0, noDamage = 0 }
         store[key] = e
     end
+    if key:find("^my") or key:find("^armor:grp:") or key:find("^tick:") then
+        -- our own data: remember which character learned it (the store is account-wide)
+        local who = ns.Secret.Str(UnitName("player"))
+        local _, cls = UnitClass("player")
+        e.char, e.charClass = who or e.char, ns.Secret.Str(cls) or e.charClass
+    end
     if meta then
         e.name = meta.name or e.name
         e.icon = meta.icon or e.icon

@@ -150,6 +150,8 @@ directory. CurseForge/Wago pick it automatically.
 ## Options / developer mode
 - `UI/Options.lua` has two pages. **General** is for anyone who installs the addon. **Developer** (sub-page) holds
   diagnostics, model tuning, experimental and not-yet-implemented switches.
+- `deploy.bat` writes `ns.devInstall = true` into the deployed Build.lua, and Config.lua then forces devMode on.
+  `release.bat` writes its own Build.lua without that flag, so released zips are unaffected.
 - `devMode` (default false; on for the developer's profile via migration v6) gates the log button, auto probes,
   `bar` composition lines and `perf` lines. Put new diagnostics behind it, and new user-facing settings on General.
 

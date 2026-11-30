@@ -84,11 +84,14 @@ local function estimate(rec, unit)
             end
             return amount, conf, airAmount, spacer, airFade
         end
-        local learned = ns.store.samples["my:" .. id]
+        -- area spells: what was learned is every target's damage summed (meter), so use the tooltip only
+        local area = ns.Priors:IsArea(id)
+        local learned = not area and ns.store.samples["my:" .. id]
         if not tooltip and not (learned and learned.n > 0) then return 0, 0 end
-        local perCast, conf = ns.Samples:Expected("my:" .. id, tooltip or 0)
+        local perCast, conf = tooltip or 0, 0
+        if not area then perCast, conf = ns.Samples:Expected("my:" .. id, tooltip or 0) end
         -- learned as % of the tooltip: follows buffs/mana and isn't held back by a wrong tooltip
-        local ratio = tooltip and ns.store.samples["myratio:" .. id]
+        local ratio = tooltip and not area and ns.store.samples["myratio:" .. id]
         if ratio and ratio.n > 0 then
             local mean, n = ns.Samples:Mean("myratio:" .. id, ns.db.sampleWindow)
             if mean then
@@ -191,8 +194,15 @@ ns.Estimator:Register({
                 local seg = ns.Estimator:Segment(out, amount, conf, kind, label, r, g, b, a, icon)
                 if seg and not rec.channel then
                     seg.lock = not ns.Casts:IsCasting(rec)
-                    if seg.lock and rec.landedT then
-                        -- fade over the expected flight (learned for this distance, else the wait cap)
+                    if seg.lock then seg.pinKey = rec end
+                    if seg.lock and rec.hitT then
+                        -- hit seen: fade out completely over hitLinger (the segment drops when that ends),
+                        -- so it is gone only after the HP bar has moved
+                        rec.hitKey = rec.hitKey or {}
+                        seg.fadeKey, seg.fadeStart = rec.hitKey, rec.hitT
+                        seg.fadeDur, seg.fadeTo = math.max(0.05, ns.db.hitLinger or 0.05), 0
+                    elseif seg.lock and rec.landedT then
+                        -- in flight: dim a little over the expected flight (learned for this distance, else the cap)
                         local fly = ns.Casts:TravelOf(rec.spellID, rec.band) or ns.db.travelTime or 1
                         seg.fadeKey, seg.fadeStart, seg.fadeDur = rec, rec.landedT, math.max(0.05, fly)
                     end

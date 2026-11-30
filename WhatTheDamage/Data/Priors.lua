@@ -152,6 +152,16 @@ function Priors:SchoolOf(spellID)
 end
 
 --- Raw tooltip text (diagnostics).
+--- True for area spells (Flamestrike, Arcane Explosion, Blizzard...): the meter's total is the sum over
+--- every enemy hit, so total / casts is not what one target takes.
+function Priors:IsArea(spellID)
+    local t = self:DescriptionText(spellID)
+    if not t then return false end
+    t = t:lower()
+    return (t:find("all enemies") or t:find("enemies within") or t:find("nearby enemies")
+        or t:find("enemies in") or t:find("in a cone") or t:find("enemies in front")) and true or false
+end
+
 function Priors:DescriptionText(spellID)
     return spellID and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
 end

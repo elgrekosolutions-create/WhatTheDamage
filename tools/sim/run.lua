@@ -535,6 +535,28 @@ scenarios["overlapping missiles in flight: landed ones become a spacer, pinned c
     finish("spacer", M)
 end
 
+scenarios["flight: startup + distance / speed fitted over bands, outliers per band"] = function()
+    local M, ns = setup()
+    WhatTheDamageDB.rangeSpells = { [101] = 20, [102] = 30, [103] = 40 }
+    ns:Fire("ID_READY")
+    check(ns.Range:Mid("20") == 10 and ns.Range:Mid("30") == 25 and ns.Range:Mid("40") == 35
+        and ns.Range:Mid("far") == 50, "band middles")
+    local bias = ns.db.flightBias or 0
+    local function near(a, b) return a and math.abs(a - b) < 1e-3 end
+    WhatTheDamageDB.travel[555], WhatTheDamageDB.travelBand[555], WhatTheDamageDB.speed[555] = nil, nil, nil
+    local learn = ns.Casts._learnTravel
+    for _ = 1, 5 do learn(555, "Bolt", 0.3, "20") end
+    for _ = 1, 3 do learn(555, "Bolt", 0.925, "40") end
+    local sp = WhatTheDamageDB.speed[555]
+    check(sp and near(sp.v, 40) and near(sp.c, 0.05), "fit: 40 yd/s, 0.05s startup")
+    check(near(ns.Casts:TravelOf(555, "30"), 0.05 + 25 / 40 + bias), "unlearned band from the fit")
+    check(near(ns.Casts:TravelOf(555, "40"), 0.925 + bias), "learned band uses its median")
+    learn(555, "Bolt", 0.8, "20") -- backlogged update: one missile late
+    check(near(WhatTheDamageDB.travelBand[555]["20"].med, 0.3) and #WhatTheDamageDB.travelBand[555]["20"].r == 5,
+        "outlier rejected within its band")
+    finish("speed", M)
+end
+
 scenarios["cast colors: class / per-spell / both / flat"] = function()
     local M, ns = setup({ secret = true })
     local c = WhatTheDamageDB.profile.colors
@@ -790,8 +812,8 @@ scenarios["finished cast stays during projectile flight (no flicker)"] = functio
     check(count() == 1, "shown while in flight (no hit yet)")
     M.fire("UNIT_HEALTH", "target")
     check(count() == 1, "kept for hitLinger after the hit (HP bar moves first)")
-    M.advance(0.2)
-    check(count() == 0, "removed once hitLinger (0.15s) has passed")
+    M.advance(0.45)
+    check(count() == 0, "removed once hitLinger (0.4s) has passed")
     -- no hit observed: safety cap
     M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
     M.advance(1.7) -- cap is 1.5s

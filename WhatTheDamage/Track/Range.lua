@@ -55,3 +55,17 @@ function Range:Band()
     end
     return "far"
 end
+
+--- Rough distance (yd) to use for band `band`: the middle between its range and the next shorter one.
+--- "far" = 10 yd past the longest known range. nil for an unknown band.
+function Range:Mid(band)
+    if not band or #byRange == 0 then return nil end
+    if band == "far" then return byRange[#byRange].range + 10 end
+    local hi = tonumber(band)
+    if not hi then return nil end
+    local lo = 0 -- the shortest band includes melee range
+    for _, e in ipairs(byRange) do
+        if e.range < hi and e.range > lo then lo = e.range end
+    end
+    return (lo + hi) / 2
+end

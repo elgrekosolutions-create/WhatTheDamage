@@ -42,7 +42,7 @@ if %errorlevel% geq 8 (
 rem build id = yyyyMMdd-HHmmss (locale independent)
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "BUILD=%%i"
 for /f "tokens=3" %%v in ('findstr /b /c:"## Version:" "%SRC%\WhatTheDamage.toc"') do set "VERSION=%%v"
-> "%DST%\Build.lua" echo local _, ns = ...; ns.build = "%BUILD%"
+> "%DST%\Build.lua" echo local _, ns = ...; ns.build = "%BUILD%"; ns.devInstall = true
 if not exist "%~dp0logs" mkdir "%~dp0logs"
 > "%~dp0logs\CURRENT_BUILD.txt" echo v%VERSION% build %BUILD%
 echo Deployed v%VERSION% build %BUILD% to "%DST%" - type /reload in game.

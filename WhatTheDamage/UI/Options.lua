@@ -85,6 +85,9 @@ function Options:GeneralTable()
             net = check("Net HP change in the bar (HoTs + shields - DoTs)", { "showNet" },
                 "One number inside the health bar: your HoTs and shields minus DoT damage still to come. "
                     .. "Casts and auto-attacks are not included."),
+            minPx = range("Hide segments narrower than (px)", { "minSegPx" }, 0, 20, 1,
+                "Hits too small to see on a big health bar (raid bosses) are not drawn. 0 = draw all. "
+                    .. "The amount next to the bar still counts them."),
             sep = check("Thin separator between segments", { "separators" }),
             hNudge = header("Bar alignment"),
             nudgeNote = note("Only if the prediction sits a few pixels off the health bar."),
@@ -94,8 +97,8 @@ function Options:GeneralTable()
             nudgeTY = range("Target bar: move up (px)", { "nudge", "target", "y" }, -20, 20, 1),
             hTiming = header("Hit timing"),
             timingNote = note("If a segment vanishes before the health bar moves, raise these a little."),
-            linger = range("Keep segment after the hit (s)", { "hitLinger" }, 0, 1, 0.05,
-                "How long a landed cast's segment stays after its hit is seen, so the health bar drops first."),
+            linger = range("Fade out after the hit (s)", { "hitLinger" }, 0, 1, 0.05,
+                "After a cast's hit is seen, its segment fades out over this long, so the health bar drops first."),
             bias = range("Projectile flight time bias (s)", { "flightBias" }, -0.5, 1, 0.05,
                 "Added to every learned flight time (Arcane Missiles steps). Positive = later."),
             fade = range("In-flight segment fades to (opacity)", { "flightFade" }, 0, 1, 0.05,

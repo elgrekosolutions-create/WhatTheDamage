@@ -80,7 +80,7 @@ local function begin(unit, channel, castGUID)
     if unit == "player" and ns.db.devMode then
         -- why does/doesn't our cast show on the target? (log19: Immolate/Corruption/Wrath never did)
         local P = ns.Priors
-        local learned = rec.spellID and ns.store.samples["my:" .. rec.spellID]
+        local learned = rec.spellID and ns.store.samples[(channel and "mychanfull:" or "my:") .. rec.spellID]
         local harmful = rec.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID))
         ns.Log:Info("cast", "own start", rec.name, rec.spellID, channel and "channel" or "cast",
             "dur=" .. (rec.endT and string.format("%.1f", rec.endT - rec.startT) or "?"),
@@ -311,15 +311,85 @@ local function prune()
     end
 end
 
---- Learned flight time (s) of our spell `spellID`, or nil.
---- Learned flight time (s) of our spell `spellID` at distance `band` (falls back to all distances), or nil.
+-- Flight model per spell: delay = startup + distance / speed. Startup (latency, server tick, launch)
+-- is fixed and speed never changes, so both are fitted (least squares) over the distance bands that
+-- have data, each band giving its median delay at the band's middle distance. A band only says
+-- "within N yd" (melee and 19 yd are both "20"), so the fit is rough, but it lets a band with no data
+-- yet borrow from the others. Starting speeds by name: Classic numbers, UNCONFIRMED for Forever.
+local SPEED_PRIOR = {
+    ["Fireball"] = 24, ["Frostbolt"] = 28, ["Shadow Bolt"] = 20, ["Wrath"] = 20,
+    ["Arcane Missiles"] = 20, ["Starfire"] = 24, ["Searing Pain"] = 24, ["Pyroblast"] = 24,
+}
+local DEFAULT_SPEED = 30
+local BAND_RING = 15
+local BAND_MIN_N = 3       -- delays in a band before its own median is used
+local OUTLIER_MIN_N = 5    -- delays in a band before outliers are rejected
+local OUTLIER_ABS = 0.2    -- s: a delay this far off the band median (and 50% off) is a missed/late update
+
+local function median(t)
+    local c = {}
+    for i = 1, #t do c[i] = t[i] end
+    table.sort(c)
+    local n = #c
+    if n == 0 then return nil end
+    return n % 2 == 1 and c[(n + 1) / 2] or (c[n / 2] + c[n / 2 + 1]) / 2
+end
+
+local function priorSpeed(spellID)
+    local name = spellID and C_Spell and C_Spell.GetSpellName and ns.Secret.Str(C_Spell.GetSpellName(spellID))
+    return name and SPEED_PRIOR[name] or DEFAULT_SPEED
+end
+
+--- Refit startup + speed for `id` from its bands' medians. Stored as store.speed[id] = { c, v, bands }.
+local function refit(id)
+    local per = ns.store.travelBand[id]
+    local xs, ys = {}, {}
+    for band, b in pairs(per or {}) do
+        local d = ns.Range:Mid(band)
+        if d and b.med and b.r and #b.r >= BAND_MIN_N then xs[#xs + 1], ys[#ys + 1] = d, b.med end
+    end
+    local v, c = priorSpeed(id), nil
+    local n = #xs
+    if n >= 2 then
+        local mx, my = 0, 0
+        for i = 1, n do mx, my = mx + xs[i], my + ys[i] end
+        mx, my = mx / n, my / n
+        local sxx, sxy = 0, 0
+        for i = 1, n do sxx, sxy = sxx + (xs[i] - mx) ^ 2, sxy + (xs[i] - mx) * (ys[i] - my) end
+        local slope = sxx > 0 and sxy / sxx or 0
+        if slope > 0.005 then v = math.min(150, 1 / slope) end -- flat/negative slope: keep the prior speed
+        c = my - mx / v
+    elseif n == 1 then
+        c = ys[1] - xs[1] / v
+    end
+    if c then
+        c = math.max(0, math.min(0.8, c))
+        ns.store.speed[id] = { c = c, v = v, bands = n }
+    end
+end
+
+--- Projectile speed (yd/s) and startup delay (s) of our spell: fitted, else prior speed + latency.
+function Casts:SpeedOf(spellID)
+    local sp = spellID and ns.store and ns.store.speed and ns.store.speed[spellID]
+    if sp and sp.c then return sp.v, sp.c end
+    return priorSpeed(spellID), ns.Util.Latency()
+end
+
+--- Flight time (s) of our spell `spellID` at distance `band`: the band's own median once it has a few
+--- delays, else startup + distance / speed, else the spell's overall average. nil when nothing is known.
 function Casts:TravelOf(spellID, band)
     if not (spellID and ns.store) then return nil end
     local per = band and ns.store.travelBand[spellID]
     local b = per and per[band]
     local bias = ns.db and ns.db.flightBias or 0
-    if b and b.n >= 2 then return math.max(0, b.avg + bias) end
+    if b and b.r and #b.r >= BAND_MIN_N and b.med then return math.max(0, b.med + bias) end
     local t = ns.store.travel[spellID]
+    if t and t.n >= 3 and t.avg < 0.08 then return math.max(0, t.avg + bias) end -- instant hit
+    local dist = band and ns.Range:Mid(band)
+    if dist then
+        local v, c = Casts:SpeedOf(spellID)
+        if v and v > 0 then return math.max(0, c + dist / v + bias) end
+    end
     return t and t.n > 0 and math.max(0, t.avg + bias) or nil
 end
 
@@ -348,18 +418,33 @@ local function avgInto(t, delay)
     return t
 end
 local function learnTravel(id, name, delay, band)
-    local t = avgInto(ns.store.travel[id] or { n = 0, avg = 0 }, delay)
-    ns.store.travel[id] = t
     local bt
     if band then
         local per = ns.store.travelBand[id] or {}
         ns.store.travelBand[id] = per
-        bt = avgInto(per[band] or { n = 0, avg = 0 }, delay)
+        bt = per[band] or { n = 0, avg = 0 }
         per[band] = bt
+        bt.r = bt.r or {} -- old saves: only the running average, which backlogged delays polluted
+        if bt.med and #bt.r >= OUTLIER_MIN_N and math.abs(delay - bt.med) > math.max(OUTLIER_ABS, bt.med * 0.5) then
+            if ns.db.devMode then
+                ns.Log:Info("travel", name or "?", id, string.format("delay=%.2fs band=%s outlier (median %.2fs), ignored",
+                    delay, tostring(band), bt.med))
+            end
+            return
+        end
+        table.insert(bt.r, delay)
+        if #bt.r > BAND_RING then table.remove(bt.r, 1) end
+        bt.med = median(bt.r)
+        avgInto(bt, delay)
+        refit(id)
     end
+    local t = avgInto(ns.store.travel[id] or { n = 0, avg = 0 }, delay)
+    ns.store.travel[id] = t
     if ns.db.devMode then
+        local sp = ns.store.speed[id]
         ns.Log:Info("travel", name or "?", id, string.format("delay=%.2fs", delay), "band=" .. tostring(band),
-            bt and string.format("bandAvg=%.2fs n=%d", bt.avg, bt.n) or string.format("avg=%.2fs n=%d", t.avg, t.n))
+            bt and string.format("bandMed=%.2fs n=%d", bt.med, #bt.r) or string.format("avg=%.2fs n=%d", t.avg, t.n),
+            sp and sp.c and string.format("fit: start=%.2fs speed=%.0fyd/s bands=%d", sp.c, sp.v, sp.bands) or "")
     end
 end
 
@@ -368,7 +453,24 @@ local function onHealth(unit)
     local now = GetTime()
     if unit == "target" and #missiles > 0 then
         -- the oldest missile in the air has hit
-        while missiles[1] and now - missiles[1].t > MISSILE_MAX do table.remove(missiles, 1) end
+        -- drop missiles whose hit we missed: older than the cap, or (when a newer one is waiting) older
+        -- than twice their expected flight. Otherwise each later hit is credited to the missile before it (log 12:47).
+        while missiles[1] do
+            local m, age = missiles[1], now - missiles[1].t
+            -- a hit that fits the next missile's expected flight better than this one's: this one's hit
+            -- was missed (log 13:10: every missile of a channel matched one too early, ~0.5s late)
+            local exp = missiles[2] and Casts:TravelOf(m.id, m.band)
+            local nextAge = missiles[2] and now - missiles[2].t
+            if age > MISSILE_MAX or (exp and exp > 0 and age > exp + 0.15
+                    and math.abs(nextAge - exp) < math.abs(age - exp)) then
+                table.remove(missiles, 1)
+                if ns.db.devMode then
+                    ns.Log:Info("travel", m.name or "?", m.id, string.format("stale missile dropped age=%.2fs", age))
+                end
+            else
+                break
+            end
+        end
         local m = table.remove(missiles, 1)
         if m then learnTravel(m.id, m.name, now - m.t, m.band) end
     end
@@ -582,3 +684,5 @@ function Casts:RecentBefore(t, window)
     end
     return out
 end
+
+Casts._learnTravel = learnTravel -- for the offline sim

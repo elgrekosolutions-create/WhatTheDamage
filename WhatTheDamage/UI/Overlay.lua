@@ -216,15 +216,21 @@ end
 
 -- a new target: any pinned HP snapshot belongs to the old one
 ns:On("PLAYER_TARGET_CHANGED", function()
-    for _, o in pairs(attached) do o.locked = false end
+    for _, o in pairs(attached) do o.locked = false; o.knownMax = nil end
     wipe(Overlay.lockSince)
 end)
+
+-- a pinned single-cast hit landed (its segment went away) while others stay pinned (Arcane Wrath
+-- -> Missiles): the snapshot still holds HP from before that hit, so the rest would sit at the old
+-- HP edge. The segment drops only after its hit is seen (+ hitLinger), so HP already moved: re-snapshot
+-- then. Not for missiles: their landings are covered by the spacer (re-snapshotting on a missile's
+-- health event would count that missile twice: it's in the HP and, by its estimated time, the spacer).
 
 --- In-flight fade: a client-side Alpha animation (smooth, unlike our 0.15s redraw) from where the
 --- flight is now down to db.flightFade at the expected landing. Restarted only when the segment on
 --- this bar changes (fadeKey); bars are reused across segments, so anything else resets the alpha.
 function Overlay:Fade(bar, s)
-    local target = ns.db.flightFade or 1
+    local target = s.fadeTo or ns.db.flightFade or 1
     if not s.fadeKey or target >= 1 then
         if bar.fadeKey then
             bar.fadeKey = nil
@@ -242,7 +248,9 @@ function Overlay:Fade(bar, s)
     end
     local elapsed = math.max(0, GetTime() - (s.fadeStart or GetTime()))
     local p = math.min(1, elapsed / s.fadeDur)
-    local from = 1 - p * (1 - target)
+    -- the hit fade starts from wherever the flight fade had got to
+    local start = s.fadeTo and (bar:GetAlpha() or 1) or 1
+    local from = start - p * (start - target)
     bar.fadeGroup:Stop()
     bar:SetAlpha(from)
     bar.fadeAnim:SetFromAlpha(from)
@@ -298,6 +306,17 @@ function Overlay:Update(key)
     end
     for _, s in ipairs(segs) do if not (s.lock and not s.heal) and not s.spacer then n = n + 1; order[n] = s end end
     for i = n + 1, #order do order[i] = nil end
+    -- which hits are pinned now; one that was pinned last time and is gone = it landed
+    local pins, prev = o.pinsB or {}, o.pins or {}
+    o.pinsB, o.pins = prev, pins
+    wipe(pins)
+    for _, s in ipairs(segs) do if s.pinKey and s.lock then pins[s.pinKey] = true end end
+    local landed = false
+    for k in pairs(prev) do if not pins[k] then landed = true; break end end
+    if landed and anyLock and o.locked then
+        o.locked = false
+        Overlay.lockSince[unit] = nil -- fresh snapshot: missiles landed before it are in its HP
+    end
     local anchor = fill
     if anyLock then
         local lb = o.lockBar
@@ -320,12 +339,20 @@ function Overlay:Update(key)
         o.locked = false
         Overlay.lockSince[unit] = nil
     end
+    -- tiny hits (raid bosses): skip segments under minSegPx. Needs a readable max HP; when it's
+    -- secret, the last readable one for this bar (cleared on target change) is used, else draw all.
+    local maxNum = ns.Secret.Num(maxHP)
+    if maxNum and maxNum > 0 then o.knownMax = maxNum end
+    if not o.plate and not o.frameRef then maxNum = maxNum or o.knownMax end -- plates/party frames swap units
+    local minAmt = (ns.db.minSegPx or 0) > 0 and maxNum and maxNum * ns.db.minSegPx / width or nil
     local shown, total = 0, 0
     local healShown, healTotal, healAnchor = 0, 0, fill
     for _, s in ipairs(order) do
         local skip = s.hidden or (s.heal and o.noHeals) or (not s.heal and o.healOnly) -- see AttachGroupFrames / plates
         if skip then
             shown = shown -- (nothing: this bar doesn't draw this kind)
+        elseif minAmt and not s.heal and not s.spacer and s.amount < minAmt then
+            total = total + s.amount -- too narrow to see: counted in the text, not drawn
         elseif s.heal then
             -- green heal prediction: grows RIGHT from the HP edge (overheal clipped by the ghost)
             healShown = healShown + 1

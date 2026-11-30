@@ -30,9 +30,10 @@ ns.Defaults = {
         barInset = 0,                 -- px to shrink the drawn area inside the health bar (fine-tune spill)
         travelTime = 1.5,             -- s max a finished cast waits for its hit (max-range casts land in ~1.2s)
         nudge = { player = { x = 0, y = 0 }, target = { x = 0, y = 0 } }, -- px fix for a misaligned bar
-        hitLinger = 0.15,             -- s a cast segment stays after its hit is seen (the HP bar moves first)
+        hitLinger = 0.4,              -- s a cast segment stays after its hit is seen (the HP bar moves first)
         flightBias = 0.1,             -- s added to learned flight times (missiles step off after the HP bar)
-        flightFade = 0.3,             -- alpha a pinned segment fades to over the spell's flight (1 = no fade)
+        flightFade = 0.7,             -- alpha a pinned segment fades to over the spell's flight (1 = no fade)
+        minSegPx = 3,                 -- don't draw a damage segment narrower than this (px; raid bosses)
         separators = true,            -- thin dark line between segments
         detectMisses = true,          -- UNIT_COMBAT miss/resist/immune removes the cast + DoT (reload)
         showGuesses = false,          -- casts with no learned data and no readable rank: level-based guess

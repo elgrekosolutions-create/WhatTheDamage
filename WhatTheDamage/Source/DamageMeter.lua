@@ -222,6 +222,12 @@ local function learnDone(sp)
         ns.Log:Info("learn", "my:" .. id, info.name, "skipped: several ranks cast this fight, meter can't split them")
         return
     end
+    if ns.Priors:IsArea(id) then
+        -- one cast hits a whole pack: total / casts is several targets' worth (log 13:11 Flamestrike learned
+        -- 566 per cast, ~3x one target). The target's own HP drop is secret, so area spells use the tooltip.
+        ns.Log:Info("learn", "my:" .. id, info and info.name or "?", "skipped: area spell, meter total covers every target hit")
+        return
+    end
     local perCast = amount / casts
     -- physical spell that only hit enemy players of one armor group this fight: learn that group's armor
     -- as a ratio to our usual per cast, and keep it out of "my:" (that stays the mob baseline)

@@ -35,6 +35,10 @@ function LogWindow:Build()
     eb:SetAutoFocus(false)
     eb:SetMaxLetters(0)
     eb:SetScript("OnEscapePressed", function() f:Hide() end)
+    -- read-only: an edit box so the text can be selected and copied, but typing/pasting is undone
+    eb:SetScript("OnTextChanged", function(box, userInput)
+        if userInput and box.logText then box:SetText(box.logText); box:HighlightText(0, 0) end
+    end)
     eb:HookScript("OnEditFocusGained", function() f:Raise() end) -- clicks on the text land on the edit box
     scroll:SetScrollChild(eb)
     f.edit, f.scroll = eb, scroll
@@ -72,7 +76,8 @@ function LogWindow:Refresh()
     -- header so a pasted log always says which build produced it
     local header = string.format("## WhatTheDamage v%s build %s | copied %s | lines %d-%d of %d\n",
         ns.version, tostring(ns.build), date("%Y-%m-%d %H:%M:%S"), first, #lines, #lines)
-    f.edit:SetText(header .. table.concat(lines, "\n", first, #lines))
+    f.edit.logText = header .. table.concat(lines, "\n", first, #lines)
+    f.edit:SetText(f.edit.logText)
     C_Timer.After(0, function() f.scroll:SetVerticalScroll(f.scroll:GetVerticalScrollRange()) end)
     ns.Perf:Add("ui:logwindow", ns.Perf.Clock() - t0)
 end

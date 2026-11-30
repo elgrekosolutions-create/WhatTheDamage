@@ -6,7 +6,7 @@ ns.Config = Config
 
 -- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
 -- (otherwise e.g. v6 would turn devMode on for every new user).
-local SCHEMA = 8
+local SCHEMA = 9
 
 local function migrate(db)
     db.schema = db.schema or 1
@@ -55,6 +55,16 @@ local function migrate(db)
             if k:find("^myheal:") and type(e) == "table" and e.seeded then db.samples[k] = nil end
         end
         db.schema = 8
+    end
+    if db.schema < 9 then
+        -- v9: segments now fade out fully after the hit. Move the old defaults to the new ones (0.15 -> 0.4 s
+        -- fade-out, in-flight dim 0.3 -> 0.7); values the user changed stay. No learned data touched.
+        local p = db.profile
+        if p then
+            if p.hitLinger == 0.15 then p.hitLinger = 0.4 end
+            if p.flightFade == 0.3 then p.flightFade = 0.7 end
+        end
+        db.schema = 9
     end
 end
 
@@ -106,6 +116,7 @@ ns:On("ADDON_LOADED", function(name)
     db.spellLook = db.spellLook or {}       -- [spellID] = slot: per-spell shade/hue (Colors)
     db.rangeSpells = db.rangeSpells or {}   -- [own harmful spellID] = max range (yd): range bands (Range)
     db.travelBand = db.travelBand or {}     -- [spellID][band] = { n, avg }: flight time per distance band
+    db.speed = db.speed or {}               -- [spellID] = { s = {yd/s ring}, med }: projectile speed (constant per spell)
     db.channelBase = db.channelBase or {}   -- [channel spellID] = longest channel seen (s), the rank's base time
     db.channelChild = db.channelChild or {} -- [hit spellID] = channel spellID (Arcane Missiles 8419 -> 8416)
     db.npcSpells = db.npcSpells or {} -- [mob name][spellID] = tooltip damage (enemy casts seen readable)
@@ -116,6 +127,7 @@ ns:On("ADDON_LOADED", function(name)
     applySeed(db)
 
     ns.db = db.profile
+    if ns.devInstall then ns.db.devMode = true end -- deployed by deploy.bat: always the developer's install
     ns.store = db
     ns.Log:Attach(db.log)
     ns.Log:Note("core", "==== session start: WhatTheDamage v" .. ns.version .. " build " .. tostring(ns.build) .. " ====")

@@ -120,7 +120,9 @@ directory. CurseForge/Wago pick it automatically.
   landing during the pin becomes an invisible `spacer` segment.
 - `myratio:<id>` = own per cast as % of the tooltip at cast time (tooltips move with buffs and mana).
 - Player frame rect can be misreported by a few px after a character switch (log24); `nudge` settings + `rect chain`
-  diagnostics.
+  diagnostics. Cause: after /reload Blizzard moves the bar ~2s after load (397,769 -> 400,765) and reports it; after a
+  character switch it draws the new spot but keeps reporting the old one. `Overlay` learns the move (`db.rectFix`) and
+  applies it when a session still reports the old rect 6s after load.
 - `release.bat` must use Windows' `tar.exe`: Git's GNU tar writes a tar named .zip.
 
 ## Art

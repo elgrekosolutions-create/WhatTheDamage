@@ -3,6 +3,12 @@
 Newest first. `release.bat` copies the section for the version being released into
 `releases/<version>/CHANGELOG.md`, so write it before releasing.
 
+## 0.18.1
+- Fixed: after switching characters, predictions on the player bar could sit a few pixels off (too high and to
+  the left). The addon now learns where the game really draws the bar and corrects it after a switch. Reload
+  once on any character so it can learn this.
+- The learned data window now lists the most recently seen entries first.
+
 ## 0.18.0
 - Projectile timing now accounts for distance: each spell learns a flight time per range band, plus a startup
   time and a speed, so a range it hasn't been cast at yet still gets a sensible estimate. Odd one-off timings

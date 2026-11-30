@@ -115,6 +115,41 @@ end
 --- frame, and Blizzard's target frame moves its health bar ~15px with the target's layout (log15: y=423 vs
 --- 408); syncing only out of combat left DoT segments over the name area after a target swap mid-fight.
 --- Unreadable (secret) geometry -> keep the last rect.
+-- Late relayout (log24, 13:26): after a /reload Blizzard moves the player bar ~2s after load and
+-- reports it (397,769 -> 400,765). After a character switch it draws the bar at the new spot but keeps
+-- reporting the old one for the whole session. So: remember a move seen in the first seconds after load
+-- (same size), and when a later session reports the old rect past that window, use the remembered one.
+local SETTLE = 6 -- s after load in which a move counts as the relayout
+local loadT
+local function rectFix(o, x, y, w, h)
+    local store = ns.store and ns.store.rectFix
+    if not (store and o.key) then return x, y end
+    loadT = loadT or GetTime()
+    local sig = string.format("%d,%d %dx%d", x, y, w, h)
+    local early = GetTime() - loadT < SETTLE
+    if early then
+        if o.firstSig and o.firstSig ~= sig and not o.fixLearned then
+            local fx, fy, fw, fh = o.firstSig:match("^(-?%d+),(-?%d+) (%d+)x(%d+)$")
+            if tonumber(fw) == w and tonumber(fh) == h and math.abs(x - fx) <= 8 and math.abs(y - fy) <= 8 then
+                store[o.key] = { from = o.firstSig, dx = x - fx, dy = y - fy }
+                o.fixLearned = true
+                ns.Log:Info("overlay", "rect relayout learned", o.key, o.firstSig, "->", sig)
+            end
+        end
+        o.firstSig = o.firstSig or sig
+        return x, y
+    end
+    local fix = store[o.key]
+    if fix and fix.from == sig and not o.fixLearned then
+        if not o.fixUsed then
+            o.fixUsed = true
+            ns.Log:Info("overlay", "rect relayout missing", o.key, sig, string.format("-> applying %+d,%+d", fix.dx, fix.dy))
+        end
+        return x + fix.dx, y + fix.dy
+    end
+    return x, y
+end
+
 local function syncRect(o)
     if not o.source then return end
     local S = ns.Secret
@@ -143,9 +178,10 @@ local function syncRect(o)
     -- doesn't match what it draws (log24: player bar reported 4px higher after a character switch)
     local nudge = o.key and ns.db.nudge and ns.db.nudge[o.key]
     local nx, ny = nudge and nudge.x or 0, nudge and nudge.y or 0
-    local x, y = px(l * scale) + inset + nx, px(b * scale) + inset + ny
     local gw, gh = px(w * scale) - 2 * inset, px(h * scale) - 2 * inset
     if gw <= 0 or gh <= 0 then return end
+    local rx, ry = rectFix(o, px(l * scale), px(b * scale), px(w * scale), px(h * scale))
+    local x, y = rx + inset + nx, ry + inset + ny
     o.ghost:ClearAllPoints()
     o.ghost:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
     o.ghost:SetSize(gw, gh)

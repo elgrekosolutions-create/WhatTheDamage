@@ -233,7 +233,7 @@ function Explorer:Build()
     f.TitleText:SetText("WhatTheDamage? — Learned data")
     tinsert(UISpecialFrames, f:GetName())
     self.frame = f
-    self.cat, self.sortCol, self.sortDesc = "mine", "mean", true
+    self.cat, self.sortCol, self.sortDesc = "mine", "age", false -- most recently seen first
 
     -- categories
     self.catButtons = {}

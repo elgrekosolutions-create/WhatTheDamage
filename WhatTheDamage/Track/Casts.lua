@@ -57,7 +57,7 @@ local function newRec(unit)
     return rec
 end
 
-local function begin(unit, channel)
+local function begin(unit, channel, castGUID)
     if not tracked(unit) then return end
     local S = ns.Secret
     local ok, name, _, icon, startMs, endMs, _, _, _, spellID
@@ -72,6 +72,8 @@ local function begin(unit, channel)
     rec.startT = (S.Num(startMs) or GetTime() * 1000) / 1000
     rec.endT = S.Num(endMs) and S.Num(endMs) / 1000 or nil
     rec.channel = channel
+    rec.startDur = rec.endT and (rec.endT - rec.startT) or nil
+    rec.castGUID = ns.Secret.Str(castGUID)
     spellInfo(rec)
     active[unit] = rec
     if not rec.friendly then lastCast[unit] = GetTime() end
@@ -91,8 +93,108 @@ local function begin(unit, channel)
         "->target=" .. tostring(rec.targetsTarget), "src=" .. tostring(rec.src.name))
 end
 
+-- Channels whose hits are a different spell (Arcane Missiles 8416 fires missiles 8419, each with
+-- its own SUCCEEDED). [childID] = channelID, saved so the first cast of a session knows it too.
+-- ownChannel[channelID] = { ticks, secs } this fight: the meter lists the child ID, so we learn
+-- damage per second of channeling (durations differ: 2.5s and 5s casts of the same ID, log22).
+local ownChannel = {}
+local CHILD_LATE = 1.5 -- a missile still flying when the channel ends
+local lastChannel -- { id, name, t, rec } of our last ended channel
+-- Missiles fired, waiting for the target's next UNIT_HEALTH: learns their flight time (travel[childID]).
+local missiles = {}
+-- Ended channels whose last missiles are still flying (kept on the bar until tailUntil).
+local tails = {}
+
+local function channelChild(childID, parentID)
+    local map = ns.store and ns.store.channelChild
+    if map then
+        if parentID then map[childID] = parentID end
+        return map[childID]
+    end
+end
+
+local function noteChannel(parentID)
+    local c = ownChannel[parentID]
+    if not c then c = { ticks = 0, secs = 0, casts = 0 }; ownChannel[parentID] = c end
+    return c
+end
+
+local function countOwnLanded(rec)
+    local onTarget = rec.targetsTarget == true
+    local vsClass, vsLevel
+    if onTarget then vsClass, vsLevel = ns.Mitigation:VictimClass("target") end
+    ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = GetTime(),
+        vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel,
+        tip = ns.Priors:ForOwnSpell(rec.spellID) }
+end
+
+--- Our channel: SUCCEEDED with its own ID counts the cast, with another ID it is one hit (a missile).
+--- Returns true when handled (the channel stays active until CHANNEL_STOP).
+local function ownChannelEvent(rec, landed, eventSpellID)
+    if landed then
+        if eventSpellID and eventSpellID ~= rec.spellID then
+            channelChild(eventSpellID, rec.spellID)
+            noteChannel(rec.spellID).ticks = noteChannel(rec.spellID).ticks + 1
+            rec.ticks = (rec.ticks or 0) + 1
+            rec.fired = rec.fired or {}
+            rec.fired[#rec.fired + 1] = GetTime()
+            rec.childID = eventSpellID
+            missiles[#missiles + 1] = { id = eventSpellID, t = GetTime(), name = rec.name, band = ns.Range:Band() }
+        elseif not rec.counted then
+            rec.counted = true
+            countOwnLanded(rec)
+        end
+        return true
+    end
+    -- channel ended (or was cancelled): count it if any of it happened
+    active[rec.unit] = nil
+    local now = GetTime()
+    local secs = math.max(0, math.min(now, rec.endT or now) - rec.startT)
+    local dur = rec.startDur or (rec.endT and (rec.endT - rec.startT)) or 0 -- length at start (pushback cuts endT)
+    if dur > 0 and ns.store and ns.store.channelBase then
+        -- longest unproc'd channel per ID = the rank's base time
+        local base = ns.store.channelBase
+        if dur > (base[rec.spellID] or 0) + 0.05 then base[rec.spellID] = math.floor(dur * 10 + 0.5) / 10 end
+    end
+    if secs > 0.2 then
+        local c = noteChannel(rec.spellID)
+        c.secs = c.secs + secs
+        -- share of the whole cast that happened (a procced 2.5s cast still does all 5 missiles)
+        c.casts = c.casts + (dur > 0 and math.min(1, secs / dur) or 1)
+        if not rec.counted then rec.counted = true; countOwnLanded(rec) end
+    end
+    lastChannel = { id = rec.spellID, name = rec.name, t = now, rec = rec }
+    -- missiles still flying: keep the channel on the bar until the last one should have landed
+    local fly = rec.childID and Casts:TravelOf(rec.childID, ns.Range:Band())
+    if fly and fly > 0 then
+        rec.tailUntil = now + fly + 0.1
+        tails[#tails + 1] = rec
+    end
+    return true
+end
+
 local function finish(unit, landed, eventSpellID)
     local rec = active[unit]
+    if unit == "player" and rec and rec.channel and rec.spellID then
+        ownChannelEvent(rec, landed, ns.Secret.Num(eventSpellID))
+        return
+    end
+    if unit == "player" and not rec and landed then
+        -- a channel's hit arriving after the channel ended: not a cast of its own
+        local id = ns.Secret.Num(eventSpellID)
+        local parent = id and channelChild(id)
+        if parent and lastChannel and lastChannel.id == parent and GetTime() - lastChannel.t < CHILD_LATE then
+            noteChannel(parent).ticks = noteChannel(parent).ticks + 1
+            local lr = lastChannel.rec
+            if lr then
+                lr.ticks = (lr.ticks or 0) + 1
+                lr.fired = lr.fired or {}
+                lr.fired[#lr.fired + 1] = GetTime()
+            end
+            missiles[#missiles + 1] = { id = id, t = GetTime(), name = lastChannel.name, band = ns.Range:Band() }
+            return
+        end
+    end
     if not rec then
         -- instant casts never had a START
         if not landed or not tracked(unit) then return end
@@ -109,17 +211,23 @@ local function finish(unit, landed, eventSpellID)
     local cap = ns.db and ns.db.travelTime or 0
     local learned = rec.spellID and ns.store and ns.store.travel[rec.spellID]
     local instant = learned and learned.n >= 3 and learned.avg < 0.08
-    if cap > 0 and not instant then
+    -- our own non-damage casts (Blink, Food) never "hit" anything: don't wait for one (log23)
+    local waits = true
+    if unit == "player" then
+        local harmful = rec.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID))
+        waits = harmful ~= false and rec.targetsTarget == true
+        if waits and harmful then
+            ns.Range:Note(rec.spellID)
+            rec.band = ns.Range:Band()
+        end
+    end
+    if cap > 0 and not instant and waits then
         rec.flightUntil = rec.landedT + cap
         rec.victim = rec.friendly and "target" or "player"
         inflight[#inflight + 1] = rec
     end
     if unit == "player" and rec.spellID then
-        local onTarget = rec.targetsTarget == true
-        local vsClass, vsLevel
-        if onTarget then vsClass, vsLevel = ns.Mitigation:VictimClass("target") end
-        ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = rec.landedT,
-            vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel }
+        countOwnLanded(rec)
     elseif not rec.friendly and Casts:TargetsMe(rec) then
         enemyLanded[#enemyLanded + 1] = { name = rec.src.name, class = rec.src.classification, t = rec.landedT,
             id = rec.spellID }
@@ -130,12 +238,51 @@ local function finish(unit, landed, eventSpellID)
     ns:Fire("ID_CAST_LANDED", rec)
 end
 
-ns:On("UNIT_SPELLCAST_START", function(unit) begin(unit, false) end)
-ns:On("UNIT_SPELLCAST_CHANNEL_START", function(unit) begin(unit, true) end)
+ns:On("UNIT_SPELLCAST_START", function(unit, guid) begin(unit, false, guid) end)
+ns:On("UNIT_SPELLCAST_CHANNEL_START", function(unit, guid) begin(unit, true, guid) end)
 ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID) finish(unit, true, spellID) end)
 ns:On("UNIT_SPELLCAST_STOP", function(unit) if active[unit] and not active[unit].channel then active[unit] = nil end end)
-ns:On("UNIT_SPELLCAST_FAILED", function(unit) finish(unit, false) end)
-ns:On("UNIT_SPELLCAST_INTERRUPTED", function(unit) finish(unit, false) end)
+-- Pushback: a hit while casting delays the end (DELAYED); a hit while channeling cuts the channel
+-- short (CHANNEL_UPDATE). Re-read the new end time; the channel prediction drops the lost hits.
+local function pushback(unit, channel)
+    local rec = active[unit]
+    if not rec or (rec.channel or false) ~= channel then return end
+    local S = ns.Secret
+    local ok, endMs, _
+    if channel then
+        ok, _, _, _, _, endMs = S.Call(UnitChannelInfo, unit)
+    else
+        ok, _, _, _, _, endMs = S.Call(UnitCastingInfo, unit)
+    end
+    endMs = ok and S.Num(endMs)
+    if not endMs then return end
+    local old = rec.endT
+    rec.endT = endMs / 1000
+    rec.pushbacks = (rec.pushbacks or 0) + 1
+    if unit == "player" and ns.db.devMode and old and math.abs(rec.endT - old) > 0.01 then
+        ns.Log:Info("cast", "pushback", rec.name, channel and "channel" or "cast",
+            string.format("end %+.2fs", rec.endT - old), "#" .. rec.pushbacks)
+    end
+end
+ns:On("UNIT_SPELLCAST_DELAYED", function(unit) pushback(unit, false) end)
+ns:On("UNIT_SPELLCAST_CHANNEL_UPDATE", function(unit) pushback(unit, true) end)
+
+-- FAILED/INTERRUPTED also fire for a key pressed DURING a cast ("another action is in progress"):
+-- only end the cast they belong to. A channel ends with CHANNEL_STOP, never with FAILED.
+local function failedIsOurs(unit, guid, isFailed)
+    local rec = active[unit]
+    if not rec then return false end
+    if rec.channel and isFailed then return false end
+    guid = ns.Secret.Str(guid)
+    if rec.castGUID and guid and guid ~= "" and rec.castGUID ~= "" and guid ~= rec.castGUID then return false end
+    return true
+end
+ns:On("UNIT_SPELLCAST_FAILED", function(unit, guid)
+    if failedIsOurs(unit, guid, true) then finish(unit, false) end
+end)
+ns:On("UNIT_SPELLCAST_INTERRUPTED", function(unit, guid)
+    if failedIsOurs(unit, guid, false) then finish(unit, false) end
+end)
 ns:On("UNIT_SPELLCAST_CHANNEL_STOP", function(unit) finish(unit, false) end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) active[unit] = nil; lastCast[unit] = nil end)
 
@@ -164,6 +311,23 @@ local function prune()
     end
 end
 
+--- Learned flight time (s) of our spell `spellID`, or nil.
+--- Learned flight time (s) of our spell `spellID` at distance `band` (falls back to all distances), or nil.
+function Casts:TravelOf(spellID, band)
+    if not (spellID and ns.store) then return nil end
+    local per = band and ns.store.travelBand[spellID]
+    local b = per and per[band]
+    local bias = ns.db and ns.db.flightBias or 0
+    if b and b.n >= 2 then return math.max(0, b.avg + bias) end
+    local t = ns.store.travel[spellID]
+    return t and t.n > 0 and math.max(0, t.avg + bias) or nil
+end
+
+--- True while our ended channel `rec` still has missiles in the air.
+function Casts:IsTail(rec)
+    return rec ~= nil and rec.tailUntil ~= nil and rec.tailUntil > GetTime()
+end
+
 --- True while `rec` is still being cast (not yet finished / in flight).
 function Casts:IsCasting(rec)
     return rec ~= nil and active[rec.unit] == rec
@@ -176,21 +340,51 @@ end
 
 --- The victim's health changed: in-flight casts aimed at it have hit. Remove them this frame and
 --- learn the spell's travel delay (running average) so instant-hit spells skip in-flight next time.
+-- Flight time depends on distance: learned per distance band (Range:Band at cast end) as well as
+-- overall per spell (the fallback when the band is unknown or has no data yet).
+local function avgInto(t, delay)
+    t.avg = (t.avg * t.n + delay) / (t.n + 1)
+    t.n = math.min(t.n + 1, 20)
+    return t
+end
+local function learnTravel(id, name, delay, band)
+    local t = avgInto(ns.store.travel[id] or { n = 0, avg = 0 }, delay)
+    ns.store.travel[id] = t
+    local bt
+    if band then
+        local per = ns.store.travelBand[id] or {}
+        ns.store.travelBand[id] = per
+        bt = avgInto(per[band] or { n = 0, avg = 0 }, delay)
+        per[band] = bt
+    end
+    if ns.db.devMode then
+        ns.Log:Info("travel", name or "?", id, string.format("delay=%.2fs", delay), "band=" .. tostring(band),
+            bt and string.format("bandAvg=%.2fs n=%d", bt.avg, bt.n) or string.format("avg=%.2fs n=%d", t.avg, t.n))
+    end
+end
+
+local MISSILE_MAX = 2.5 -- a missile not followed by a health change within this is dropped
 local function onHealth(unit)
-    if #inflight == 0 then return end
     local now = GetTime()
+    if unit == "target" and #missiles > 0 then
+        -- the oldest missile in the air has hit
+        while missiles[1] and now - missiles[1].t > MISSILE_MAX do table.remove(missiles, 1) end
+        local m = table.remove(missiles, 1)
+        if m then learnTravel(m.id, m.name, now - m.t, m.band) end
+    end
+    if #inflight == 0 then return end
     for i = #inflight, 1, -1 do
         local rec = inflight[i]
-        if rec.victim == unit then
-            table.remove(inflight, i)
-            if rec.spellID and rec.friendly then
-                local t = ns.store.travel[rec.spellID] or { n = 0, avg = 0 }
-                local delay = now - rec.landedT
-                t.avg = (t.avg * t.n + delay) / (t.n + 1)
-                t.n = math.min(t.n + 1, 20)
-                ns.store.travel[rec.spellID] = t
-                ns.Log:Debug("cast", "hit", rec.name, string.format("delay=%.2fs", delay))
+        if rec.victim == unit and not rec.hitT then
+            -- hit seen: learn the delay now, but keep the segment hitLinger longer so the HP bar moves first
+            local linger = ns.db.hitLinger or 0
+            rec.hitT = now
+            if linger > 0 then
+                rec.flightUntil = math.min(rec.flightUntil, now + linger)
+            else
+                table.remove(inflight, i)
             end
+            if rec.spellID and rec.friendly then learnTravel(rec.spellID, rec.name, now - rec.landedT, rec.band) end
         end
     end
 end
@@ -208,9 +402,18 @@ function Casts:Pending()
     prune()
     local now = GetTime()
     for i = #inflight, 1, -1 do
-        if inflight[i].flightUntil <= now then table.remove(inflight, i) end
+        local r = inflight[i]
+        if r.flightUntil <= now then
+            table.remove(inflight, i)
+            if r.unit == "player" and ns.db.devMode and not r.hitT then
+                ns.Log:Info("travel", r.name or "?", r.spellID, "no hit seen within the cap (UNIT_HEALTH on target missing?)")
+            end
+        end
     end
-    local unit, idx = nil, 0
+    for i = #tails, 1, -1 do
+        if tails[i].tailUntil <= now then table.remove(tails, i) end
+    end
+    local unit, idx, tidx = nil, 0, 0
     return function()
         if idx == 0 then
             local rec
@@ -223,6 +426,9 @@ function Casts:Pending()
             idx = idx + 1
             return rec.unit, rec
         end
+        tidx = tidx + 1
+        rec = tails[tidx]
+        if rec then return rec.unit, rec end
     end
 end
 
@@ -334,7 +540,36 @@ function Casts:OwnOtherRanks(spellID, name)
     return false
 end
 
+--- The channel (our spell ID) whose hits are `childID`, or nil.
+function Casts:ChannelOf(childID)
+    return channelChild(childID)
+end
+
+--- Is `channelID` known to hit with another spell ID?
+function Casts:HasChild(channelID)
+    for _, p in pairs(ns.store and ns.store.channelChild or {}) do
+        if p == channelID then return true end
+    end
+    return false
+end
+
+--- { ticks, secs, casts } of our channel (casts = whole casts' worth channeled) `spellID` this fight, or nil.
+function Casts:OwnChannel(spellID)
+    return ownChannel[spellID]
+end
+
+--- Average tooltip damage of this fight's landed casts of `spellID` (what the tooltip said when cast).
+function Casts:OwnTooltipAvg(spellID)
+    local sum, n = 0, 0
+    for _, c in ipairs(ownLanded) do
+        if c.id == spellID and c.tip then sum, n = sum + c.tip, n + 1 end
+    end
+    return n > 0 and sum / n or nil
+end
+
 function Casts:ResetOwnCounts()
+    wipe(missiles)
+    wipe(ownChannel)
     wipe(ownLanded)
     wipe(enemyLanded)
 end

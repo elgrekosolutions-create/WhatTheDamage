@@ -285,9 +285,9 @@ local ACCEPT = { WHISPER = "whisper", PARTY = "group", RAID = "group", INSTANCE_
 local pending = {}
 
 local function isMe(sender)
+    local full = ns.Util.FullName("player")
     local me = ns.Secret.Str(UnitName("player"))
-    local short = Ambiguate and Ambiguate(sender, "none") or sender
-    return me and (short == me or sender == me)
+    return sender == full or sender == me
 end
 
 function Share:Receive(msg, dist, sender)

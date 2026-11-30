@@ -72,7 +72,7 @@ function Samples:Add(key, amount, factor, meta)
     end
     if key:find("^my") or key:find("^armor:grp:") or key:find("^tick:") then
         -- our own data: remember which character learned it (the store is account-wide)
-        local who = ns.Secret.Str(UnitName("player"))
+        local who = ns.Util.FullName("player")
         local _, cls = UnitClass("player")
         e.char, e.charClass = who or e.char, ns.Secret.Str(cls) or e.charClass
     end
@@ -259,3 +259,14 @@ function Samples:Reset()
     wipe(meanCache)
     ns.Log:Info("samples", "reset")
 end
+
+-- Entries learned before surnames were stored show only the first name: give ours the full name.
+-- (In Forever the "realm" part of a name is the surname; UnitName("player") leaves it out.)
+ns:On("PLAYER_ENTERING_WORLD", function()
+    local first = ns.Secret.Str(UnitName("player"))
+    local full = ns.Util.FullName("player")
+    if not first or not full or full == first or not ns.store then return end
+    for _, e in pairs(ns.store.samples) do
+        if e.char == first then e.char = full end
+    end
+end)

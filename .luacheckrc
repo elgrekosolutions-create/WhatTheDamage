@@ -14,7 +14,7 @@ files["WhatTheDamage/**"] = {
         "ScrollBoxConstants", "RAID_CLASS_COLORS", "LOCALIZED_CLASS_NAMES_MALE", "GetSpellInfo", "GameTooltip", "GameTooltip_Hide", "ColorPickerFrame", "UISpecialFrames",
         "Settings", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
         "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
-        "UnitHealth", "UnitHealthMax", "UnitName", "UnitGUID", "UnitLevel", "UnitPowerType", "GetInventoryItemID", "UnitClassification", "UnitIsPlayer",
+        "UnitHealth", "UnitHealthMax", "UnitName", "UnitFullName", "GetNormalizedRealmName", "UnitGUID", "UnitLevel", "UnitPowerType", "GetInventoryItemID", "UnitClassification", "UnitIsPlayer",
         "UnitClass", "UnitCanAttack", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",
         "GetInventoryItemID", "GetShapeshiftFormID", "GetShapeshiftForm", "IsEquippedItemType", "GetShapeshiftFormInfo",
         "GetNumShapeshiftForms", "C_Item", "UnitResistance", "PetFrame",

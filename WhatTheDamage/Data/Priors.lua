@@ -52,7 +52,7 @@ end
 --   Moonfire:     "Burns the enemy for 25 to 31 Arcane damage and then an additional
 --                  52 Arcane damage over 12 sec."                               -> direct 28, dot 52 / 12s
 -- Cached per spellID; cleared when spells/gear change (tooltip numbers scale).
-local descCache = {}
+local descCache, descTime = {}, {}
 
 local SCHOOLS = { Physical = true, Fire = true, Nature = true, Frost = true, Shadow = true, Arcane = true, Holy = true }
 --- Damage school from tooltip text. "89 to 105 Arcane damage" -> Arcane. Weapon-based abilities name no school
@@ -70,8 +70,10 @@ end
 
 local function parseDescription(spellID)
     if not spellID or not (C_Spell and C_Spell.GetSpellDescription) then return nil end
+    -- Tooltips move with buffs and mana (Arcane Blast stacks, "% of max mana" bonuses), so a parse
+    -- is only reused for a second (log22: Arcane Wrath stayed at its first value all session).
     local cached = descCache[spellID]
-    if cached ~= nil then return cached or nil end
+    if cached ~= nil and (descTime[spellID] or 0) > GetTime() - 1 then return cached or nil end
     local text = ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
     local result = false
     if text and text ~= "" then
@@ -102,7 +104,11 @@ local function parseDescription(spellID)
             if weapon and not direct then
                 direct = tonumber(text:match("by (%d+)") or text:match("plus (%d+)") or text:match("additional (%d+)"))
             end
-            result = { school = school, weaponBased = weapon ~= nil, direct = direct, dot = tonumber(dotAmt), over = tonumber(over),
+            -- repeated damage: "92 Arcane damage each second for 2.5 sec" (Arcane Missiles), "every 2 sec"
+            local every = (text:find("each second") or text:find("every second") or text:find("per second")) and 1
+                or tonumber(text:match("every (%d+%.?%d*) sec"))
+            result = { school = school, weaponBased = weapon ~= nil, direct = direct,
+                every = every, dot = tonumber(dotAmt), over = tonumber(over),
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
                 shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
         end
@@ -114,6 +120,7 @@ local function parseDescription(spellID)
         return nil
     end
     descCache[spellID] = result
+    descTime[spellID] = GetTime()
     return result or nil
 end
 Priors.ParseDescription = parseDescription -- exposed for tests
@@ -166,6 +173,51 @@ function Priors:DirectShare(spellID)
     local direct, dot = d.direct or 0, d.dot or 0
     if direct + dot <= 0 then return 1 end
     return direct / (direct + dot)
+end
+
+-- Channel time of each rank with no proc, in seconds (one missile per second). Classic values,
+-- UNCONFIRMED for Forever: a proc (Arcane Missiles) halves the channel and fires twice as often,
+-- so the cast still does every missile (log22: 2.5s casts dealt 5 x the tooltip's 92).
+-- The longest channel seen per ID (WhatTheDamageDB.channelBase) wins over this table.
+Priors.CHANNEL_BASE = {
+    [5143] = 3, [5144] = 4, [5145] = 5, [8416] = 5, [8417] = 5, [10211] = 5, [10212] = 5, [25345] = 5,
+}
+
+--- Unhastened channel time of our spell `spellID`: table, longest seen, tooltip "for X sec" (max of them).
+function Priors:ChannelBase(spellID)
+    local d = parseDescription(spellID)
+    local text = self:DescriptionText(spellID)
+    local tip = text and tonumber(text:match("for (%d+%.?%d*) sec"))
+    local seen = ns.store and ns.store.channelBase and ns.store.channelBase[spellID]
+    local base = math.max(self.CHANNEL_BASE[spellID] or 0, seen or 0, tip or 0, d and d.over or 0)
+    return base > 0 and base or nil
+end
+
+--- Damage of one whole cast of our channel from its tooltip, or nil: per hit x hits of the unhastened
+--- channel ("92 each second" x 5s), or the "X over Y sec" total.
+function Priors:ChannelFull(spellID)
+    local d = parseDescription(spellID)
+    if not d then return nil end
+    if d.dot then return d.dot end
+    local base = self:ChannelBase(spellID)
+    if d.every and d.direct and base then return d.direct * math.floor(base / d.every + 0.5) end
+end
+
+--- Hits in one whole cast of our channel (5 missiles for a 5s rank, procced or not), or nil.
+function Priors:ChannelHits(spellID)
+    local d = parseDescription(spellID)
+    local base = self:ChannelBase(spellID)
+    if not base then return nil end
+    local every = (d and d.every) or (d and d.dot and self:TickInterval(spellID)) or 1
+    return math.max(1, math.floor(base / every + 0.5))
+end
+
+--- Damage per second of our channel from its tooltip, or nil.
+function Priors:ChannelRate(spellID)
+    local d = parseDescription(spellID)
+    if not d then return nil end
+    if d.every and d.direct then return d.direct / d.every end
+    if d.dot and d.over and d.over > 0 then return d.dot / d.over end
 end
 
 --- Total damage of one cast of our spell (direct + dot) from the tooltip.

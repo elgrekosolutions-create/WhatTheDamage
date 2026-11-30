@@ -107,6 +107,22 @@ directory. CurseForge/Wago pick it automatically.
   instances are UNCONFIRMED.
 - Not done yet: enemy heals (imported, unused), pet abilities.
 
+## Casts, channels, flight (0.16.0)
+- Names: in Forever the "realm" part of a name is the character's surname. Use `ns.Util.FullName(unit)`.
+- Channels whose hits are another spell ID (Arcane Missiles 8416 -> missile 8419, each with its own SUCCEEDED):
+  `WhatTheDamageDB.channelChild[child] = channel`. Learned as `mychanfull:<id>` (one whole cast). A proc halves
+  the channel but keeps every hit (log22: 2.5s casts did 5 x tooltip). Hits per cast = `Priors.CHANNEL_BASE`
+  (Classic, UNCONFIRMED) or the longest channel seen (`channelBase`). FAILED never ends a channel (key spam).
+- Pushback: UNIT_SPELLCAST_DELAYED / CHANNEL_UPDATE re-read endT; the pace stays from the start length.
+- Flight: travel learned cast end -> next UNIT_HEALTH on target, also per range band (`Track/Range.lua`, from our
+  own spells' `IsSpellInRange`; in-combat readability UNCONFIRMED). Cap `travelTime` 1.5s; bias/linger/fade are
+  General settings. In-flight segments are pinned to an HP snapshot (hidden StatusBar in the overlay); a missile
+  landing during the pin becomes an invisible `spacer` segment.
+- `myratio:<id>` = own per cast as % of the tooltip at cast time (tooltips move with buffs and mana).
+- Player frame rect can be misreported by a few px after a character switch (log24); `nudge` settings + `rect chain`
+  diagnostics.
+- `release.bat` must use Windows' `tar.exe`: Git's GNU tar writes a tar named .zip.
+
 ## Art
 - `art/icon-source.png` (1254px original) and `art/icon-400.png` (CurseForge upload). In-game icon:
   `WhatTheDamage/Media/icon.tga` (64x64, uncompressed 32-bit). Regenerate the TGA with PIL if the art changes.

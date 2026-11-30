@@ -136,6 +136,21 @@ function ns.Util.Short(n)
     return (string.format("%.1fm", n / 1000000):gsub("%.0m", "m"))
 end
 
+--- "Name-Surname" for a player unit. In Forever the realm part of a name is the character's surname,
+--- and UnitName("player") leaves it out, so ask UnitFullName first. nil if secret.
+function ns.Util.FullName(unit)
+    local S = ns.Secret
+    local name, realm
+    if UnitFullName then name, realm = UnitFullName(unit) end
+    if not S.Str(name) then name, realm = UnitName(unit) end
+    name, realm = S.Str(name), S.Str(realm)
+    if not name then return nil end
+    if (not realm or realm == "") and unit == "player" and GetNormalizedRealmName then
+        realm = S.Str(GetNormalizedRealmName())
+    end
+    return (realm and realm ~= "") and (name .. "-" .. realm) or name
+end
+
 --- npcID from a creature GUID ("Creature-0-xxxx-xxxx-xxxx-<npcID>-xxxx"), nil for players/secret.
 function ns.Util.NpcIdFromGUID(guid)
     guid = ns.Secret.Str(guid)

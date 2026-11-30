@@ -19,15 +19,82 @@ local function hits(rec, unit)
     return false
 end
 
---- amount, confidence for one cast
+--- amount, confidence for one cast (+ for our channels: the part already fired and in the air)
 local function estimate(rec, unit)
     if rec.unit == "player" and rec.spellID then
         -- learned per-cast total (meter DamageDone / our cast count), direct part only.
         -- No damage in the tooltip and nothing learned (Faerie Fire, Hibernate...) -> not damage.
         local tooltip = ns.Priors:ForOwnSpell(rec.spellID)
-        local learned = ns.store.samples["my:" .. rec.spellID]
+        local id = rec.spellID
+        -- channel: one whole cast's damage (learned, else tooltip per hit x hits of the rank's base time),
+        -- spread over THIS channel's length: a proc halves the time, not the damage. Shown: the part left.
+        -- Not for channels learned per cast on their own ID (meter lists the channel itself).
+        local chan = ns.store.samples["mychanfull:" .. id]
+        local priorFull = rec.channel and ns.Priors:ChannelFull(id)
+        local perCastLearned = ns.store.samples["my:" .. id]
+        if rec.channel and (ns.Casts:IsCasting(rec) or ns.Casts:IsTail(rec)) and ((chan and chan.n > 0) or ns.Casts:HasChild(id)
+            or (priorFull and not (perCastLearned and perCastLearned.n > 0))) then
+            local full, conf = ns.Samples:Expected("mychanfull:" .. id, priorFull or 0)
+            -- step down one hit at a time: hits left = whole-cast hits minus the hits seen (missile
+            -- SUCCEEDED events) or due by now on this channel's (maybe procced) pace, whichever is more
+            -- The pace comes from the channel's length at START; pushback (CHANNEL_UPDATE) only moves endT
+            -- earlier, and the hits that no longer fit before the new end are lost.
+            local dur = rec.startDur or (rec.endT and (rec.endT - rec.startT)) or 0
+            local nHits = ns.Priors:ChannelHits(id)
+            local amount, airAmount, spacer, airFade
+            airAmount, spacer = 0, 0
+            if nHits and dur > 0 then
+                local interval = dur / nHits
+                local fit = math.min(nHits, math.floor((rec.endT - rec.startT) / interval + 0.001))
+                -- a hit counts when it LANDS: fired + the missile's learned flight time
+                local fly = (rec.childID and ns.Casts:TravelOf(rec.childID, ns.Range:Band())) or 0
+                local now = GetTime()
+                local landed = 0
+                for _, t in ipairs(rec.fired or {}) do if t + fly <= now then landed = landed + 1 end end
+                local due = math.floor((now - fly - rec.startT) / interval + 0.001)
+                local done = math.min(fit, math.max(landed, due))
+                local left = fit - done
+                -- missiles fired but still flying: their own segment, pinned like a projectile in flight
+                local inAir = math.min(left, math.max(0, #(rec.fired or {}) - landed))
+                if inAir > 0 then
+                    -- fade the in-air segment over the oldest flying missile's flight
+                    local t0 = rec.fired[landed + 1]
+                    if t0 then airFade = { key = t0, start = t0, dur = math.max(0.05, fly) } end
+                end
+                -- missiles that landed after the overlay pinned its HP snapshot: that HP already dropped
+                -- by them, so the pinned chain must move by as much (else it empties from the far side)
+                local since = ns.Overlay and ns.Overlay.lockSince[unit]
+                if since then
+                    local n = 0
+                    for _, t in ipairs(rec.fired or {}) do
+                        if t + fly <= now and t + fly > since then n = n + 1 end
+                    end
+                    spacer = full * n / nHits
+                end
+                amount = full * (left - inAir) / nHits
+                airAmount = full * inAir / nHits
+            else
+                amount = dur > 0 and full * math.max(0, rec.endT - GetTime()) / dur or 0
+            end
+            if unit == "target" then
+                local f = ns.Mitigation:OwnHitFactor(id, "target")
+                amount, airAmount, spacer = amount * f, airAmount * f, spacer * f
+            end
+            return amount, conf, airAmount, spacer, airFade
+        end
+        local learned = ns.store.samples["my:" .. id]
         if not tooltip and not (learned and learned.n > 0) then return 0, 0 end
-        local perCast, conf = ns.Samples:Expected("my:" .. rec.spellID, tooltip or 0)
+        local perCast, conf = ns.Samples:Expected("my:" .. id, tooltip or 0)
+        -- learned as % of the tooltip: follows buffs/mana and isn't held back by a wrong tooltip
+        local ratio = tooltip and ns.store.samples["myratio:" .. id]
+        if ratio and ratio.n > 0 then
+            local mean, n = ns.Samples:Mean("myratio:" .. id, ns.db.sampleWindow)
+            if mean then
+                local k = 1 -- the tooltip is the base here, so the prior (100%) needs little weight
+                perCast = tooltip * ((n * mean + k * 100) / (n + k)) / 100
+                conf = math.max(conf, n / (n + k))
+            end
+        end
         if unit == "target" then perCast = perCast * ns.Mitigation:OwnHitFactor(rec.spellID, "target") end
         -- still casting: show everything this cast will do (direct + DoT; Corruption/Immolate have a cast
         -- time). Once it lands the DoT segment (OwnDots) takes over, so only the direct part stays in flight.
@@ -99,11 +166,34 @@ ns.Estimator:Register({
     Collect = function(_, unit, ctx, out)
         for _, rec in ns.Casts:Pending() do
             if hits(rec, unit) then
-                local amount, conf = estimate(rec, unit)
+                local amount, conf, air, spacer, airFade = estimate(rec, unit)
                 if unit == "player" or ns.Units:IsPet(unit) then amount = amount * ctx.factor end
                 local label = rec.name or (rec.friendly and "Cast" or "Enemy cast")
                 local r, g, b, a, icon = ns.Colors:ForCast(rec)
-                ns.Estimator:Segment(out, amount, conf, rec.friendly and "outgoing" or "cast", label, r, g, b, a, icon)
+                local kind = rec.friendly and "outgoing" or "cast"
+                -- in flight: the overlay pins it where HP was when it left, so other damage moving the HP
+                -- edge doesn't slide it. Casts: once finished. Channels: each fired missile until it lands;
+                -- the missiles still to fire keep following HP.
+                if spacer and spacer > 0 and air and air > 0 then
+                    local sp = ns.Estimator:Segment(out, spacer, conf, "spacer", label, 0, 0, 0, 0)
+                    if sp then sp.spacer, sp.lock = true, true end
+                end
+                if air and air > 0 then
+                    local aseg = ns.Estimator:Segment(out, air, conf, kind, label, r, g, b, a, icon)
+                    if aseg then
+                        aseg.lock = true
+                        if airFade then aseg.fadeKey, aseg.fadeStart, aseg.fadeDur = airFade.key, airFade.start, airFade.dur end
+                    end
+                end
+                local seg = ns.Estimator:Segment(out, amount, conf, kind, label, r, g, b, a, icon)
+                if seg and not rec.channel then
+                    seg.lock = not ns.Casts:IsCasting(rec)
+                    if seg.lock and rec.landedT then
+                        -- fade over the expected flight (learned for this distance, else the wait cap)
+                        local fly = ns.Casts:TravelOf(rec.spellID, rec.band) or ns.db.travelTime or 1
+                        seg.fadeKey, seg.fadeStart, seg.fadeDur = rec, rec.landedT, math.max(0.05, fly)
+                    end
+                end
             end
         end
     end,

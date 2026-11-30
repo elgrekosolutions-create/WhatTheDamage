@@ -20,14 +20,27 @@ local function matches(p, unit, guid)
     return p.token == unit
 end
 
-local function logPayload(unit, info)
+-- The payload table itself can be readable while its lists or their entries are secret (log22/23):
+-- every level is checked before indexing.
+local function list(v)
+    if type(v) ~= "table" or ns.Secret.Is(v) then return nil end
+    return v
+end
+local function entry(v)
+    if v == nil or ns.Secret.Is(v) then return nil end
+    return v
+end
+
+local function logPayload(unit, info, added, removed)
     if logged then return end
     logged = true
     local S = ns.Secret
-    local a = info.addedAuras and info.addedAuras[1]
-    local r = info.removedAuraInstanceIDs and info.removedAuraInstanceIDs[1]
+    local a = added and entry(added[1])
+    if a and type(a) ~= "table" then a = nil end
+    local r = removed and removed[1]
     ns.Log:Info("auradelta", "UNIT_AURA payload on", unit, "combat=", tostring(InCombatLockdown()),
         "full=", tostring(S.Bool(info.isFullUpdate)),
+        "lists readable=", tostring(added ~= nil or info.addedAuras == nil), tostring(removed ~= nil or info.removedAuraInstanceIDs == nil),
         "added id readable=", tostring(a and S.Num(a.auraInstanceID) ~= nil),
         "added spell readable=", tostring(a and S.Num(a.spellId) ~= nil),
         "removed id readable=", tostring(r and S.Num(r) ~= nil))
@@ -35,13 +48,20 @@ end
 
 local function onAura(unit, info)
     if type(info) ~= "table" or ns.Secret.Is(info) then return end
-    if (info.addedAuras or info.removedAuraInstanceIDs) and InCombatLockdown() then logPayload(unit, info) end
+    local addedList, removedList = list(info.addedAuras), list(info.removedAuraInstanceIDs)
+    if (info.addedAuras or info.removedAuraInstanceIDs) and InCombatLockdown() then
+        logPayload(unit, info, addedList, removedList)
+    end
     local S = ns.Secret
     local now = GetTime()
     local guid = S.Str(UnitGUID(unit))
     -- bind newly added auras to our pending applications
-    if info.addedAuras and #pending > 0 then
-        local added = info.addedAuras
+    if addedList and #pending > 0 then
+        local added = {}
+        for _, a in ipairs(addedList) do
+            a = entry(a)
+            if type(a) == "table" then added[#added + 1] = a end
+        end
         for i = #pending, 1, -1 do
             local p = pending[i]
             if now - p.t > BIND_WINDOW then
@@ -62,9 +82,8 @@ local function onAura(unit, info)
             end
         end
     end
-    local removed = info.removedAuraInstanceIDs
-    if removed then
-        for _, rid in ipairs(removed) do
+    if removedList then
+        for _, rid in ipairs(removedList) do
             local id = S.Num(rid)
             local b = id and bound[id]
             if b then

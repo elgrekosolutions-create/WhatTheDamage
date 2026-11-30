@@ -344,6 +344,239 @@ scenarios["own DoTs on target in combat (aura reads blocked) + per-cast learning
     finish("owndots", M)
 end
 
+scenarios["channel hitting with another spell ID (Arcane Missiles): full channel shown, learned per second"] = function()
+    local M, ns = setup({ secret = true })
+    -- no missile flight time here (shipped seed data may carry one): steps exactly on the pace
+    WhatTheDamageDB.travel[8419] = nil
+    WhatTheDamageDB.travelBand[8419] = nil
+    WhatTheDamageDB.profile.flightBias = 0
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local first = true
+    local function channel(secs)
+        local x = M.units.player
+        x.target = "nameplate1"
+        x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+            startMs = M.now * 1000, endMs = (M.now + secs) * 1000 }
+        M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+        M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8416)
+        if first then
+            -- nothing learned: a procced 2.5s channel still fires rank 8416's 5 missiles of 92 = 460
+            local seg0
+            for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" then seg0 = s end end
+            check(seg0 and seg0.amount == 460, "procced channel shows 5 missiles (460), got " .. tostring(seg0 and seg0.amount))
+        end
+        for _ = 1, math.ceil(secs) - 1 do
+            M.advance(1)
+            M.fire("UNIT_SPELLCAST_FAILED", "player", "spam", 8416) -- key pressed again mid-channel
+            M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419) -- a missile
+            local seg
+            for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" then seg = s end end
+            check(seg ~= nil, "channel still shown after a missile")
+            if first then
+                -- 1s into the procced 2.5s channel: a missile per 0.5s, 2 due -> 3 of 5 left = 276
+                check(seg and seg.amount == 276, "procced channel 1s in -> 3 missiles left (276), got " .. tostring(seg and seg.amount))
+                first = false
+            end
+        end
+        M.advance(secs - (math.ceil(secs) - 1))
+        M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+        x.cast = nil
+        M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+        M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419) -- last missile lands after the stop
+    end
+    channel(2.5)
+    channel(5.0)
+    check(ns.Casts:OwnCount(8419) == 0, "missiles are not counted as casts")
+    check(ns.Casts:OwnCount(8416) == 2, "two channels counted, got " .. ns.Casts:OwnCount(8416))
+    M.meterDone = { { spellID = 8419, totalAmount = 750 } } -- two whole casts (2.5s procced + 5s) -> 375 each
+    M.setCombat(false); M.advance(6)
+    local e = WhatTheDamageDB.samples["mychanfull:8416"]
+    check(e and e.ring[1] == 375, "learned 375 per whole channel, got " .. tostring(e and e.ring[1]))
+    -- next channel shows the whole remaining channel, not one missile
+    M.units.player.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    local seg
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" then seg = s end end
+    check(seg and seg.amount > 92 * 2, "full channel predicted, got " .. tostring(seg and seg.amount))
+    M.units.player.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    finish("channelChild", M)
+end
+
+scenarios["channel pushback drops the missiles that no longer fit"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 5 sec."
+    M.spellNames[8416] = "Arcane Missiles"
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    local function amount()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" then return s.amount end end
+    end
+    check(amount() == 460, "5 missiles before pushback, got " .. tostring(amount()))
+    M.advance(0.5)
+    x.cast.endMs = x.cast.endMs - 1500 -- hit: channel loses 1.5s -> ends at 3.5s, 3 missiles fit
+    M.fire("UNIT_SPELLCAST_CHANNEL_UPDATE", "player", "g", 8416)
+    check(amount() == 276, "after pushback 3 missiles left, got " .. tostring(amount()))
+    M.advance(1.0)
+    check(amount() == 184, "one missile later 2 left, got " .. tostring(amount()))
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    finish("pushback", M)
+end
+
+scenarios["missiles step off the bar when they land, not when fired"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    WhatTheDamageDB.channelChild[8419] = 8416
+    WhatTheDamageDB.travel[8419] = { n = 5, avg = 0.6 }
+    WhatTheDamageDB.profile.flightBias = 0 -- exact timing below
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 } -- procced: a missile per 0.5s
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    local function amount()
+        local t = 0
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" then t = t + s.amount end end
+        return t
+    end
+    local function pinned()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" and s.lock then return s.amount end end
+        return 0
+    end
+    check(pinned() == 0, "nothing fired yet: nothing pinned")
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    M.advance(0.3)
+    check(amount() == 460, "missile fired but still flying: 5 left, got " .. amount())
+    check(pinned() == 92, "the flying missile is its own pinned segment, got " .. pinned())
+    for _, sg in ipairs(ns.Estimator:Predict("target")) do
+        if sg.lock then check(sg.fadeDur and math.abs(sg.fadeDur - 0.6) < 0.01, "missile fades over its 0.6s flight") end
+    end
+    M.advance(0.4) -- 1.2s: first missile landed (0.5 + 0.6)
+    check(amount() == 368, "first missile landed: 4 left, got " .. amount())
+    check(pinned() == 0, "landed: no longer pinned, got " .. pinned())
+    M.advance(1.3); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    check(amount() > 0, "channel over, last missiles still flying stay on the bar")
+    M.advance(1.0)
+    check(amount() == 0, "all landed: gone, got " .. amount())
+    finish("missileFlight", M)
+end
+
+scenarios["cast segment is pinned only while in flight"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    local function seg()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Starfire" then return s end end
+    end
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1")
+    M.advance(2.9)
+    check(seg() and not seg().lock, "still casting (even at the very end): follows HP")
+    M.advance(0.1); M.finishCast("player"); M.advance(0.1)
+    check(seg() and seg().lock, "in flight: pinned")
+    check(seg() and seg().fadeKey ~= nil and seg().fadeDur > 0, "in flight: fades over the expected flight")
+    M.advance(3)
+    finish("pinned", M)
+end
+
+scenarios["overlapping missiles in flight: landed ones become a spacer, pinned chain moves with HP"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    WhatTheDamageDB.channelChild[8419] = 8416
+    WhatTheDamageDB.travel[8419] = { n = 5, avg = 0.7 } -- longer than the 0.5s pace: always one in the air
+    WhatTheDamageDB.profile.flightBias = 0
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    local function parts()
+        local sp, air, total = 0, 0, 0
+        for _, s in ipairs(ns.Estimator:Predict("target")) do
+            if s.spacer then sp = sp + s.amount elseif s.label == "Arcane Missiles" then
+                total = total + s.amount
+                if s.lock then air = air + s.amount end
+            end
+        end
+        return sp, air, total
+    end
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    ns.Overlay.lockSince.target = M.now -- the overlay pins its HP snapshot now (first missile in the air)
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    M.advance(0.3) -- 1.3s: first missile landed (0.5 + 0.7), second still flying
+    local sp, air, total = parts()
+    check(sp == 92, "landed-while-pinned missile is a 92 spacer, got " .. sp)
+    check(air == 92, "second missile pinned in the air, got " .. air)
+    check(total == 368, "spacer not counted as damage: 4 missiles left, got " .. total)
+    ns.Overlay.lockSince.target = nil
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    M.advance(2)
+    finish("spacer", M)
+end
+
+scenarios["cast colors: class / per-spell / both / flat"] = function()
+    local M, ns = setup({ secret = true })
+    local c = WhatTheDamageDB.profile.colors
+    local function col(id)
+        local r, g, b = ns.Colors:ForCast({ unit = "player", friendly = true, spellID = id, src = { class = "MAGE" } })
+        return string.format("%.3f,%.3f,%.3f", r, g, b)
+    end
+    local ids = { 8416, 1326079, 1239696 } -- Arcane Missiles, Arcane Wrath, Arcane Blast
+    local function distinct()
+        local seen, n = {}, 0
+        for _, id in ipairs(ids) do local k = col(id); if not seen[k] then seen[k] = true; n = n + 1 end end
+        return n
+    end
+    c.useClassColor, c.spellColor = true, true
+    check(distinct() == 3, "class + per spell: 3 different shades, got " .. distinct())
+    check(col(8416) == col(8416), "same spell, same color every time")
+    c.useClassColor, c.spellColor = false, true
+    check(distinct() == 3, "per spell only: 3 different hues, got " .. distinct())
+    c.useClassColor, c.spellColor = true, false
+    check(distinct() == 1, "class only: all one class color")
+    c.useClassColor, c.spellColor = false, false
+    check(distinct() == 1, "neither: the flat cast color")
+    c.useClassColor, c.spellColor = true, true
+    finish("spellColors", M)
+end
+
+scenarios["own cast learned as % of tooltip follows the real damage"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[1326079] = "Launches a projectile of pure Arcane energy at the enemy target, causing 183 to 208 Arcane damage."
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    for _ = 1, 2 do
+        M.startCast("player", 1326079, "Arcane Wrath", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    end
+    M.meterDone = { { spellID = 1326079, totalAmount = 626 } } -- 313 per cast, tooltip 195.5
+    M.setCombat(false); M.advance(6)
+    M.startCast("player", 1326079, "Arcane Wrath", 3.0, "nameplate1"); M.advance(0.1)
+    local seg
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Wrath" then seg = s end end
+    -- ratio 160%, one sample, prior weight 1 -> 130% of 195.5 = 254 (was 215 with the plain blend)
+    check(seg and seg.amount > 250, "prediction moves toward learned 313, got " .. tostring(seg and seg.amount))
+    M.advance(3); M.finishCast("player")
+    finish("ratio", M)
+end
+
 scenarios["casts show from cast start, even long ones"] = function()
     local M, ns = setup({ secret = true })
     M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
@@ -553,10 +786,12 @@ scenarios["finished cast stays during projectile flight (no flicker)"] = functio
     M.advance(0.3)
     check(count() == 1, "shown while in flight (no hit yet)")
     M.fire("UNIT_HEALTH", "target")
-    check(count() == 0, "removed on the hit frame")
+    check(count() == 1, "kept for hitLinger after the hit (HP bar moves first)")
+    M.advance(0.2)
+    check(count() == 0, "removed once hitLinger (0.15s) has passed")
     -- no hit observed: safety cap
     M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
-    M.advance(1.2)
+    M.advance(1.7) -- cap is 1.5s
     check(count() == 0, "gone after the cap")
     -- instant-hit spell: after 3 learned instant hits, no in-flight phase at all
     for _ = 1, 3 do

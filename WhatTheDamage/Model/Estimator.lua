@@ -46,7 +46,7 @@ end
 function Estimator:Total(segs)
     local dmg, heal = 0, 0
     for _, s in ipairs(segs) do
-        if not s.hidden then -- shields are hidden: number only (see Net)
+        if not s.hidden and not s.spacer then -- shields: number only (see Net); spacers: layout only
             if s.heal then heal = heal + s.amount else dmg = dmg + s.amount end
         end
     end

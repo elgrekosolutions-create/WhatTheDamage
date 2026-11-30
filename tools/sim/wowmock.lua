@@ -221,6 +221,27 @@ function Frame:GetStatusBarTexture()
     if not self._fill then self._fill = newFrame("Texture", nil, self) end
     return self._fill
 end
+function Frame:SetAlpha(a) self._alpha = a end
+function Frame:GetAlpha() return self._alpha or 1 end
+-- animation groups: enough for an Alpha fade (records what was asked; no real playback)
+function Frame:CreateAnimationGroup()
+    local g = { _anims = {}, _playing = false }
+    function g:CreateAnimation(kind)
+        local a = { _kind = kind }
+        function a:SetFromAlpha(v) self._from = v end
+        function a:SetToAlpha(v) self._to = v end
+        function a:SetDuration(d) self._dur = d end
+        function a:SetSmoothing(v) self._smooth = v end
+        g._anims[#g._anims + 1] = a
+        return a
+    end
+    function g:SetToFinalAlpha(v) self._final = v end
+    function g:Play() self._playing = true end
+    function g:Stop() self._playing = false end
+    function g:IsPlaying() return self._playing end
+    rawset(self, "_animGroup", g)
+    return g
+end
 function Frame:SetMinMaxValues(lo, hi) self._min, self._max = lo, hi end -- secrets allowed
 function Frame:SetValue(v) self._value = v end                             -- secrets allowed
 

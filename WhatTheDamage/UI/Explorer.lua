@@ -53,6 +53,11 @@ local function describe(key, e)
     local kind = p[1]
     if kind == "tick" then
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (per tick)", e.char or "(older data)", e.charClass
+    elseif kind == "mychanfull" or kind == "mychan" then
+        local what = kind == "mychan" and " (per sec channeled)" or " (whole channel)"
+        return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. what, e.char or "(older data)", e.charClass
+    elseif kind == "myratio" then
+        return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (% of tooltip)", e.char or "(older data)", e.charClass
     elseif kind == "my" or kind == "myheal" then
         return e.name or spellName(p[2]) or ("spell " .. p[2]), e.char or "(older data)", e.charClass
     elseif kind == "cls" then

@@ -14,6 +14,10 @@ local _, ns = ...
 local Overlay = {}
 ns.Overlay = Overlay
 
+-- [unit] = GetTime() of the HP snapshot pinned segments are drawn against (providers use it to
+-- report damage that landed since, as an invisible spacer)
+Overlay.lockSince = {}
+
 local attached = {}  -- [key] = { unit, ghost, source, segs = {statusbars}, text, plate }
 -- key = unit for unit frames ("player", "target"), "plate:target" for the target's nameplate
 
@@ -135,7 +139,11 @@ local function syncRect(o)
     -- whole units (no half-pixel bleed) + optional manual inset
     local inset = ns.db.barInset or 0
     local function px(v) return math.floor(v + 0.5) end
-    local x, y = px(l * scale) + inset, px(b * scale) + inset
+    -- manual nudge per bar (Options > General > Display): last resort when Blizzard reports a rect that
+    -- doesn't match what it draws (log24: player bar reported 4px higher after a character switch)
+    local nudge = o.key and ns.db.nudge and ns.db.nudge[o.key]
+    local nx, ny = nudge and nudge.x or 0, nudge and nudge.y or 0
+    local x, y = px(l * scale) + inset + nx, px(b * scale) + inset + ny
     local gw, gh = px(w * scale) - 2 * inset, px(h * scale) - 2 * inset
     if gw <= 0 or gh <= 0 then return end
     o.ghost:ClearAllPoints()
@@ -146,7 +154,20 @@ local function syncRect(o)
         o.lastRect = sig
         ns.Log:Info("overlay", "rect", o.key or "?", sig, "scale=" .. string.format("%.2f", scale),
             "frame=" .. string.format("%.0fx%.0f", o.source:GetWidth() or 0, o.source:GetHeight() or 0),
-            fillTex and "fill-bounds" or "frame-bounds", "combat=" .. tostring(InCombatLockdown() and true or false))
+            fillTex and "fill-bounds" or "frame-bounds", "combat=" .. tostring(InCombatLockdown() and true or false),
+            "nudge=" .. nx .. "," .. ny)
+        -- which reading is wrong? animations move what is drawn without changing GetLeft/GetBottom
+        local chain, f = {}, o.source
+        for _ = 1, 6 do
+            if not f or not f.GetPoint then break end
+            local anim = f.IsAnimating and S.Bool(f:IsAnimating())
+            local pt, rel, rp, dx, dy = f:GetPoint(1)
+            chain[#chain + 1] = string.format("%s[%s %s %s %s,%s anim=%s]", tostring(f.GetName and f:GetName() or "?"),
+                tostring(pt), tostring(rel and rel.GetName and rel:GetName() or rel), tostring(rp),
+                tostring(S.Num(dx)), tostring(S.Num(dy)), tostring(anim))
+            f = f.GetParent and f:GetParent()
+        end
+        ns.Log:Info("overlay", "rect chain", o.key or "?", table.concat(chain, " < "))
     end
     local info = readMask(o, scale)
     if info then
@@ -193,7 +214,45 @@ function Overlay:Attach(unit, source, ownBar, key, plate)
     ns.Log:Info("overlay", "attached", key, plate and "nameplate" or (source and "mirroring blizzard bar" or "standalone"))
 end
 
+-- a new target: any pinned HP snapshot belongs to the old one
+ns:On("PLAYER_TARGET_CHANGED", function()
+    for _, o in pairs(attached) do o.locked = false end
+    wipe(Overlay.lockSince)
+end)
+
+--- In-flight fade: a client-side Alpha animation (smooth, unlike our 0.15s redraw) from where the
+--- flight is now down to db.flightFade at the expected landing. Restarted only when the segment on
+--- this bar changes (fadeKey); bars are reused across segments, so anything else resets the alpha.
+function Overlay:Fade(bar, s)
+    local target = ns.db.flightFade or 1
+    if not s.fadeKey or target >= 1 then
+        if bar.fadeKey then
+            bar.fadeKey = nil
+            if bar.fadeGroup then bar.fadeGroup:Stop() end
+            bar:SetAlpha(1)
+        end
+        return
+    end
+    if bar.fadeKey == s.fadeKey then return end
+    bar.fadeKey = s.fadeKey
+    if not bar.fadeGroup then
+        bar.fadeGroup = bar:CreateAnimationGroup()
+        bar.fadeAnim = bar.fadeGroup:CreateAnimation("Alpha")
+        bar.fadeGroup:SetToFinalAlpha(true)
+    end
+    local elapsed = math.max(0, GetTime() - (s.fadeStart or GetTime()))
+    local p = math.min(1, elapsed / s.fadeDur)
+    local from = 1 - p * (1 - target)
+    bar.fadeGroup:Stop()
+    bar:SetAlpha(from)
+    bar.fadeAnim:SetFromAlpha(from)
+    bar.fadeAnim:SetToAlpha(target)
+    bar.fadeAnim:SetDuration(math.max(0.05, s.fadeDur - elapsed))
+    bar.fadeGroup:Play()
+end
+
 local function hideAll(o)
+    o.locked = false
     if o.netText then o.netText:SetText("") end
     for _, s in ipairs(o.segs) do s:Hide() end
     for _, s in ipairs(o.healSegs) do s:Hide() end
@@ -225,10 +284,45 @@ function Overlay:Update(key)
         segs = ns.Estimator:Predict(unit)
         tickCache[unit] = segs
     end
+    -- Pinned segments (a hit is about to land): drawn first, anchored to a snapshot of HP taken when
+    -- the first one appeared, so damage from elsewhere moving the live HP edge doesn't slide them.
+    -- The snapshot is a hidden StatusBar holding UnitHealth() from that moment (secret-safe: the client
+    -- keeps the value; we never read it).
+    local order = o.order or {}
+    o.order = order
+    local n, anyLock = 0, false
+    -- spacer first: damage that landed since the snapshot (moves the pinned chain to the live HP side)
+    for _, s in ipairs(segs) do if s.spacer then n = n + 1; order[n] = s end end
+    for _, s in ipairs(segs) do
+        if s.lock and not s.heal and not s.spacer then n = n + 1; order[n] = s; anyLock = true end
+    end
+    for _, s in ipairs(segs) do if not (s.lock and not s.heal) and not s.spacer then n = n + 1; order[n] = s end end
+    for i = n + 1, #order do order[i] = nil end
     local anchor = fill
+    if anyLock then
+        local lb = o.lockBar
+        if not lb then
+            lb = CreateFrame("StatusBar", nil, o.ghost)
+            lb:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+            lb:SetStatusBarColor(0, 0, 0, 0)
+            lb:SetAllPoints(o.ghost)
+            lb:EnableMouse(false)
+            o.lockBar = lb
+        end
+        if not o.locked then
+            lb:SetMinMaxValues(0, maxHP)
+            lb:SetValue(UnitHealth(unit))
+            o.locked = true
+            if not Overlay.lockSince[unit] then Overlay.lockSince[unit] = GetTime() end
+        end
+        anchor = lb:GetStatusBarTexture()
+    else
+        o.locked = false
+        Overlay.lockSince[unit] = nil
+    end
     local shown, total = 0, 0
     local healShown, healTotal, healAnchor = 0, 0, fill
-    for _, s in ipairs(segs) do
+    for _, s in ipairs(order) do
         local skip = s.hidden or (s.heal and o.noHeals) or (not s.heal and o.healOnly) -- see AttachGroupFrames / plates
         if skip then
             shown = shown -- (nothing: this bar doesn't draw this kind)
@@ -257,7 +351,11 @@ function Overlay:Update(key)
         bar:SetValue(s.amount)
         -- low confidence (mostly prior) = more transparent
         local alpha = s.a * (0.5 + 0.5 * (s.confidence or 0))
-        if s.icon then
+        if s.spacer then
+            -- invisible: only shifts the pinned segments by the damage already taken
+            bar:SetStatusBarColor(0, 0, 0, 0)
+            bar.iconTex:Hide()
+        elseif s.icon then
             bar:SetStatusBarColor(0, 0, 0, 0)
             if bar.iconTexID ~= s.icon then
                 bar.iconTex:SetTexture(s.icon)
@@ -270,10 +368,11 @@ function Overlay:Update(key)
             bar:SetStatusBarColor(s.r, s.g, s.b, alpha)
             bar.iconTex:Hide()
         end
-        bar.sep:SetShown(ns.db.separators)
+        bar.sep:SetShown(ns.db.separators and not s.spacer)
+        Overlay:Fade(bar, s)
         bar:Show()
         anchor = bar:GetStatusBarTexture()
-        total = total + s.amount
+        if not s.spacer then total = total + s.amount end
         end
     end
     for i = shown + 1, #o.segs do o.segs[i]:Hide() end

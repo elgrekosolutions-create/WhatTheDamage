@@ -28,7 +28,8 @@ copy /Y LICENSE "%STAGE%\WhatTheDamage\LICENSE" >nul || exit /b 1
 > "%STAGE%\WhatTheDamage\Build.lua" echo local _, ns = ...; ns.build = "%BUILD%"
 
 mkdir "%OUT%"
-tar -a -c -f "%OUT%\WhatTheDamage-%VERSION%.zip" -C "%STAGE%" WhatTheDamage || exit /b 1
+rem Windows' own bsdtar: a GNU tar earlier on PATH (Git Bash) ignores -a and writes a tar named .zip
+"%SystemRoot%\System32\tar.exe" -a -c -f "%OUT%\WhatTheDamage-%VERSION%.zip" -C "%STAGE%" WhatTheDamage || exit /b 1
 
 rem changelog section for this version only
 powershell -NoProfile -Command "$s=Get-Content CHANGELOG.md; $o=@(); $in=$false; foreach($l in $s){ if($l -match '^## '){ $in=($l -eq '## %VERSION%') }; if($in){$o+=$l} }; $o | Set-Content -Encoding utf8 '%OUT%\CHANGELOG.md'"

@@ -199,6 +199,19 @@ local function learnDone(sp)
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
     if not id or id == MELEE_SPELL or not amount or amount <= 0 then return end
     amount = fullAmount(sp, amount, "done")
+    -- a channel's hits (Arcane Missiles: meter lists the missile 8419, we cast 8416):
+    -- learn damage per second of channeling on the channel's ID
+    local parent = ns.Casts:ChannelOf(id)
+    local ch = parent and ns.Casts:OwnChannel(parent)
+    if ch and ch.casts > 0.2 then
+        -- per WHOLE cast: a proc halves the channel, not its damage
+        local pinfo = C_Spell.GetSpellInfo(parent)
+        local full = amount / ch.casts
+        ns.Samples:Add("mychanfull:" .. parent, full, 1, { name = pinfo and pinfo.name, kind = "mycast" })
+        ns.Log:Info("learn", "mychanfull:" .. parent, pinfo and pinfo.name or "?", string.format("perCast=%d", full + 0.5),
+            "total=" .. amount, string.format("casts=%.2f channeled=%.1fs hits=%d", ch.casts, ch.secs, ch.ticks))
+        return
+    end
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 then return end
     local info = C_Spell.GetSpellInfo(id)
@@ -239,6 +252,12 @@ local function learnDone(sp)
         end
     end
     ns.Samples:Add("my:" .. id, perCast, 1, { name = info and info.name, kind = "mycast" })
+    -- also as % of the tooltip at cast time: the tooltip moves with buffs and mana, and real hits can be
+    -- far off it (log22: Arcane Wrath did ~1.5x its tooltip)
+    local tip = ns.Casts:OwnTooltipAvg(id)
+    if tip and tip > 0 then
+        ns.Samples:Add("myratio:" .. id, 100 * perCast / tip, 1, { name = info and info.name, kind = "myratio" })
+    end
     ns.Log:Info("learn", "my:" .. id, info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
         "total=" .. amount, "casts=" .. casts)
 end

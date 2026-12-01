@@ -1,4 +1,4 @@
-wands
+wands, ranged autos , melee autos of player
 
 Pets: your pet and party pets getting predictions under real attack.
 Spell schools: check that a Fireball learns school=Fire resist=…. Spells with no tooltip text, like Throw, still have no school. I could treat throw/shoot-type spells as physical.

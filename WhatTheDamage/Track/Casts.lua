@@ -882,6 +882,15 @@ function Casts:OwnCount(spellID)
     return n
 end
 
+--- Melee weapon strikes we landed this fight (Holy Strike, Raptor Strike...): seals proc on them too.
+function Casts:OwnMeleeStrikes()
+    local n = 0
+    for _, c in ipairs(ownLanded) do
+        if c.id and ns.Priors:IsWeaponBased(c.id) and not ns.Priors:IsRangedWeapon(c.id) then n = n + 1 end
+    end
+    return n
+end
+
 --- Enemy player class (and level) all of this fight's `spellID` casts hit, or nil when mixed / unknown / mobs.
 function Casts:OwnVictimClass(spellID)
     local v, lvl

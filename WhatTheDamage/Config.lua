@@ -6,7 +6,7 @@ ns.Config = Config
 
 -- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
 -- (otherwise e.g. v6 would turn devMode on for every new user).
-local SCHEMA = 9
+local SCHEMA = 10
 
 local function migrate(db)
     db.schema = db.schema or 1
@@ -65,6 +65,15 @@ local function migrate(db)
             if p.flightFade == 0.3 then p.flightFade = 0.7 end
         end
         db.schema = 9
+    end
+    if db.schema < 10 then
+        -- v10: Holy Strike ("29% weapon damage plus 15 to 20") was read as a WHOLE weapon hit + bonus, so
+        -- paladin melee weapon % learned from it came out at 12-36% (autos: 64-76%). Paladins' only weapon
+        -- strike, so their myweappct:melee entries are provably polluted: drop them (autos relearn quickly).
+        for k, e in pairs(db.samples or {}) do
+            if k:find("^myweappct:melee") and type(e) == "table" and e.charClass == "PALADIN" then db.samples[k] = nil end
+        end
+        db.schema = 10
     end
 end
 

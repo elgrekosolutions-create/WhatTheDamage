@@ -35,6 +35,9 @@ end
 
 --- amount, confidence for one cast (+ for our channels: the part already fired and in the air)
 local function estimate(rec, unit)
+    if rec.unit == "player" and rec.spellID and ns.Judgement:IsJudgement(rec.spellID) then
+        return ns.Judgement:Estimate(unit) -- depends on the active seal (Track/Judgement.lua)
+    end
     if rec.unit == "player" and rec.spellID then
         -- learned per-cast total (meter DamageDone / our cast count), direct part only.
         -- No damage in the tooltip and nothing learned (Faerie Fire, Hibernate...) -> not damage.
@@ -112,8 +115,12 @@ local function estimate(rec, unit)
             local w, wconf = ns.Priors:OwnWeaponHit(ns.Priors:IsRangedWeapon(id), mobLevel)
             local bonus = ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0)
             if w then
-                local amt = bonus + w
+                local amt = bonus + w * ns.Priors:WeaponMult(id)
                 if unit ~= "player" then amt = amt * ns.Mitigation:OwnHitFactor(id, unit) end
+                if not ns.Priors:IsRangedWeapon(id) then
+                    amt = amt + ns.Swing:SealPerHit(unit)
+                    if ns.Judgement:IsHoly(id) then amt = amt + ns.Judgement:HolyBonus(unit) end -- Holy Strike
+                end
                 return amt, wconf or 0
             end
         end

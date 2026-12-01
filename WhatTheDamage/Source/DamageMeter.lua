@@ -252,6 +252,33 @@ local function learnDone(sp, fightDuration)
             "total=" .. amount, string.format("casts=%.2f channeled=%.1fs hits=%d", ch.casts, ch.secs, ch.ticks))
         return
     end
+    local sname = (C_Spell.GetSpellInfo(id) or {}).name
+    local judged = ns.Judgement.SealOfMeterName(sname)
+    if judged and ns.Casts:OwnCount(id) <= 0 then
+        -- "Judgement of Righteousness": per Judgement cast made with that seal (we cast Judgement, 20271)
+        local casts = ns.Judgement:FightJudgements(judged)
+        if casts > 0 then
+            ns.Samples:Add("myjudge:" .. judged, amount / casts, 1, { name = sname, kind = "mycast" })
+            ns.Log:Info("learn", "myjudge:" .. judged, string.format("perCast=%.1f total=%d casts=%d", amount / casts, amount, casts))
+        else
+            ns.Log:Info("learn", "myjudge:" .. judged, "skipped: no Judgement cast with that seal counted", "total=" .. amount)
+        end
+        return
+    end
+    if sname and sname:find("^Seal of") and ns.Casts:OwnCount(id) <= 0 then
+        -- seal damage on our melee hits: per hit = total / (auto swings + weapon strikes)
+        local swings, _, pvp = ns.Swing:FightSwings()
+        local hits = swings + ns.Casts:OwnMeleeStrikes()
+        -- without our Judgement of the Crusader's bonus (added back when it is up)
+        local jHits, jBonus = ns.Judgement:FightCrusaderHits()
+        if ns.Swing.EVERY_HIT_SEALS[sname] then amount = math.max(0, amount - jHits * jBonus) end
+        if hits > 0 and not pvp then
+            ns.Samples:Add("myseal:" .. sname, amount / hits, 1, { name = sname, kind = "mycast" })
+            ns.Log:Info("learn", "myseal:" .. sname, string.format("perHit=%.1f total=%d hits=%d (swings %d)",
+                amount / hits, amount, hits, swings))
+        end
+        return
+    end
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 then
         ns.Log:Info("learn", "my:" .. id, (C_Spell.GetSpellInfo(id) or {}).name or "?", "skipped: no cast of it counted",
@@ -316,9 +343,11 @@ local function learnDone(sp, fightDuration)
     ns.Samples:Add("my:" .. id, perCast, 1, { name = info and info.name, kind = "mycast" })
     -- weapon-based (Raptor Strike = weapon hit + bonus, Auto Shot = weapon hit): learn the WEAPON part,
     -- shared by every such spell; a % of (bonus + weapon) went wrong whenever the weapon hit was unknown
-    if ns.Priors:IsWeaponBased(id) then
+    -- (not from partial-weapon strikes: Holy Strike's 25% weapon share x4 blows its noise up 4x)
+    if ns.Priors:IsWeaponBased(id) and ns.Priors:WeaponMult(id) >= 0.75 then
         local ranged = ns.Priors:IsRangedWeapon(id)
-        local w = perCast - (ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0))
+        -- (Holy Strike: bonus + 29% of a weapon hit -> divide the rest back up to a whole weapon hit)
+        local w = (perCast - (ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0))) / ns.Priors:WeaponMult(id)
         if w > 0 then ns.DamageMeter:LearnWeapon(ranged, w, ns.Casts:OwnVictimLevel(id), info and info.name) end
     end
     -- also as % of the tooltip at cast time: the tooltip moves with buffs and mana, and real hits can be

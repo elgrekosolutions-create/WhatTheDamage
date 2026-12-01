@@ -107,7 +107,10 @@ local function parseDescription(spellID)
             -- repeated damage: "92 Arcane damage each second for 2.5 sec" (Arcane Missiles), "every 2 sec"
             local every = (text:find("each second") or text:find("every second") or text:find("per second")) and 1
                 or tonumber(text:match("every (%d+%.?%d*) sec"))
+            -- "causes 29% weapon damage plus an additional 15 to 20 as Holy damage" (Holy Strike)
+            local wpct = weapon and tonumber(text:match("(%d+)%%%s+weapon damage"))
             result = { school = school, weaponBased = weapon ~= nil, direct = direct,
+                weaponMult = wpct and wpct / 100 or nil,
                 ranged = weapon ~= nil and text:find("[Rr]anged") ~= nil,
                 every = every, dot = tonumber(dotAmt), over = tonumber(over),
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
@@ -139,6 +142,13 @@ end
 -- the hit is the ranged weapon's (wand / bow / gun / thrown). Shoot (wand) 5019, Auto Shot 75,
 -- Shoot (bow/gun/crossbow) 3018, Throw 2764.
 Priors.RANGED_AUTO = { [5019] = true, [75] = true, [3018] = true, [2764] = true }
+
+--- Share of the weapon hit a weapon-based spell does (Holy Strike "29% weapon damage" = 0.29; else 1).
+function Priors:WeaponMult(spellID)
+    if self.RANGED_AUTO[spellID] then return 1 end
+    local d = parseDescription(spellID)
+    return d and d.weaponMult or 1
+end
 
 function Priors:IsWeaponBased(spellID)
     if self.RANGED_AUTO[spellID] then return true end
@@ -311,7 +321,7 @@ function Priors:ForMySpell(spellID)
     local d = parseDescription(spellID)
     if d and d.weaponBased then
         local w = self:OwnWeaponHit(d.ranged)
-        if w then total = (total or 0) + w end
+        if w then total = (total or 0) + w * (d.weaponMult or 1) end
     end
     return total
 end

@@ -6,14 +6,13 @@
 --           SUCCEEDED (Raptor Strike, Heroic Strike: fires AT the swing, exact) or a UNIT_COMBAT on the target
 --           close to the expected time (anyone's hit can fire it, so only near the timer; the first swing
 --           right after auto-attack starts). Next = last swing + main-hand speed (UnitAttackSpeed, cached).
--- A timer that is overdue (moving, out of range, a pause) is not shown until it is seen again.
+-- Melee overdue / opening swing unseen (walking up): shown as due now until the next target hit resyncs it.
 local _, ns = ...
 
 local Swing = {}
 ns.Swing = Swing
 
 local MELEE_SYNC = 0.35   -- s: a target UNIT_COMBAT this close to the expected swing is our swing
-local FIRST_SWING = 0.8   -- s after auto-attack starts: the first target UNIT_COMBAT is our opening swing
 local OVERDUE = 0.4       -- s past due without seeing it: stop showing until the next one is seen
 
 -- on-next-swing abilities by name (ranks share the name; IDs differ per rank)
@@ -88,6 +87,49 @@ function Swing:Queued()
     end
 end
 
+-- Paladin seals: extra damage on every melee hit (autos and weapon strikes). Which seal is up = our own
+-- "Seal of ..." cast (30 s), or a player buff scan out of combat (after /reload). Learned per seal name
+-- from the meter (`myseal:<name>` = seal damage per melee hit); prior = a plain tooltip number (Fury).
+local seal = { name = nil, id = nil, untilT = 0 }
+local function setSeal(name, id, untilT) seal.name, seal.id, seal.untilT = name, id, untilT end
+
+--- Active seal (name, spellID) or nil.
+function Swing:Seal()
+    if seal.name and seal.untilT > now() then return seal.name, seal.id end
+end
+
+-- seals whose Holy damage lands on EVERY melee hit (Command only procs sometimes)
+Swing.EVERY_HIT_SEALS = { ["Seal of Righteousness"] = true, ["Seal of Fury"] = true }
+
+--- Seal damage added to one melee hit on `unit` (0 without a damaging seal), with our Judgement of the
+--- Crusader's Holy bonus on every-hit seals. amount, conf
+function Swing:SealPerHit(unit)
+    local name, id = self:Seal()
+    if not name then return 0, 0 end
+    local bonus = self.EVERY_HIT_SEALS[name] and ns.Judgement:HolyBonus(unit or "target") or 0
+    local mean, n = ns.Samples:Mean("myseal:" .. name, ns.db.sampleWindow)
+    if mean and n > 0 then return mean + bonus, n / (n + 1) end
+    local text = id and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    local flat = text and tonumber(text:match("melee attacks? to deal an additional (%d+)"))
+    return flat and flat + bonus or 0, 0
+end
+
+local function scanSeal()
+    if InCombatLockdown() or not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return end
+    for i = 1, 40 do
+        local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok or not a then break end
+        local name = ns.Secret.Str(a.name)
+        if name and name:find("^Seal of") then
+            local exp = ns.Secret.Num(a.expirationTime)
+            setSeal(name, ns.Secret.Num(a.spellId), exp and exp > 0 and exp or now() + 30)
+            return
+        end
+    end
+    setSeal(nil, nil, 0)
+end
+ns:On("PLAYER_DEAD", function() setSeal(nil, nil, 0) end)
+
 local fightSwings, levelSum, levelN, pvp = 0, 0, 0, false
 ns:On("PLAYER_REGEN_DISABLED", function() fightSwings, levelSum, levelN, pvp = 0, 0, 0, false end)
 --- This fight's auto swings counted, the average mob level swung at, and whether a player was hit.
@@ -97,6 +139,7 @@ end
 
 local function sawSwing(t, auto)
     melee.last = t
+    if auto and ns.Judgement then ns.Judgement:OnMeleeHit() end
     if auto and InCombatLockdown() then
         fightSwings = fightSwings + 1
         local kind = ns.Mitigation:VictimKind("target")
@@ -115,6 +158,7 @@ ns:On("STOP_AUTOREPEAT_SPELL", function() ranged.on, ranged.last = false, nil en
 local function refresh()
     Swing:MeleeSpeed(); Swing:RangedSpeed(); Swing:PetSpeed()
     ns.Priors:OwnWeaponHit(false); ns.Priors:OwnWeaponHit(true)
+    scanSeal()
 end
 ns:On("PLAYER_REGEN_ENABLED", refresh)
 ns:On("ID_READY", refresh)
@@ -129,6 +173,8 @@ ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
     if unit ~= "player" then return end
     local id = ns.Secret.Num(spellID)
     if not id then return end
+    local sname = spellName(id)
+    if sname and sname:find("^Seal of") then setSeal(sname, id, now() + 30) end
     if ns.Priors.RANGED_AUTO[id] then
         ranged.last, ranged.id, ranged.on = now(), id, true
     elseif Swing:IsNextSwing(id) then
@@ -141,7 +187,8 @@ function Swing:TargetCombat(action)
     if not melee.on or not action then return end
     local t = now()
     if not melee.last then
-        if melee.onT and t - melee.onT <= FIRST_SWING then sawSwing(t, true) end
+        -- opening swing (auto-attack started from afar: the first hit once we reach the mob)
+        sawSwing(t, true)
         return
     end
     local sp = self:MeleeSpeed()
@@ -158,12 +205,10 @@ function Swing:NextMelee()
     local sp = self:MeleeSpeed()
     if not sp then return nil end
     local t = now()
-    if not melee.last then
-        if melee.onT and t - melee.onT <= FIRST_SWING then return t, sp end
-        return nil
-    end
+    -- opening swing not seen yet (walking up) or a swing went unseen: due now, until the next hit resyncs
+    if not melee.last then return t, sp end
     local due = melee.last + sp
-    if t > due + OVERDUE then return nil end
+    if t > due + OVERDUE then return t, sp end
     return due, sp
 end
 
@@ -182,4 +227,5 @@ function Swing:_Reset()
     melee.on, melee.last, melee.onT = false, nil, nil
     ranged.on, ranged.last, ranged.id = false, nil, nil
     wipe(speedCache)
+    setSeal(nil, nil, 0)
 end

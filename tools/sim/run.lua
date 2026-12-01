@@ -1827,6 +1827,67 @@ scenarios["own DoT segments keep a stable order while DoTs come and go (log18 fl
     finish("dot order", M)
 end
 
+scenarios["Holy Strike: % of weapon damage + bonus (spells.tsv)"] = function()
+    local M, ns = setup()
+    M.descriptions[678] = "An instant strike that causes 29% weapon damage plus an additional 15 to 20 as Holy damage."
+    local d = ns.Priors.ParseDescription(678)
+    check(d and d.weaponBased and d.weaponMult == 0.29 and d.direct == 17.5,
+        "Holy Strike: 29% weapon + 17.5, got " .. tostring(d and d.weaponMult) .. " / " .. tostring(d and d.direct))
+    check(ns.Priors:WeaponMult(678) == 0.29 and ns.Priors:WeaponMult(75) == 1, "WeaponMult")
+    finish("holy strike", M)
+end
+
+scenarios["paladin seals: per-hit damage (tooltip prior, then learned per seal)"] = function()
+    local M, ns = setup()
+    M.spellNames[20163] = "Seal of Fury"
+    M.descriptions[20163] = "Fills the Paladin with divine fury for 30 sec, causing melee attacks to deal an additional 14 Holy damage."
+    M.spellNames[20154] = "Seal of Righteousness"
+    check(ns.Swing:SealPerHit() == 0, "no seal: nothing added")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20163)
+    check(ns.Swing:Seal() == "Seal of Fury" and ns.Swing:SealPerHit() == 14, "Fury: tooltip 14 per hit")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20154)
+    check(ns.Swing:SealPerHit() == 0, "Righteousness unlearned: no plain tooltip number")
+    ns.Samples:Add("myseal:Seal of Righteousness", 9, 1, { kind = "mycast" })
+    check(math.abs(ns.Swing:SealPerHit() - 9) < 0.01, "Righteousness learned: 9 per hit")
+    M.advance(31)
+    check(ns.Swing:Seal() == nil, "seal expires after 30 s")
+    finish("seals", M)
+end
+
+scenarios["paladin Judgement: damage per seal, Crusader Holy bonus"] = function()
+    local M, ns = setup()
+    M.spellNames[20271] = "Judgement"
+    M.spellNames[20287] = "Seal of Righteousness"
+    M.descriptions[20287] = "Fills the Paladin with holy spirit for 30 sec, granting each melee attack an additional [(318 / 87)] to [(318 / 25)] Holy damage. Unleashing this Seal's energy will cause 36 to 38 Holy damage to an enemy."
+    M.spellNames[20162] = "Seal of the Crusader"
+    M.descriptions[20162] = "Fills the Paladin with the spirit of a crusader for 30 sec, granting 60 melee attack power. Unleashing this Seal's energy will judge an enemy for 40 sec, increasing Holy damage taken by up to 35. Your melee strikes will refresh the spell's duration."
+    M.spellNames[20164] = "Seal of Justice"
+    M.descriptions[20164] = "Unleashing this Seal's energy will judge an enemy for 10 sec, preventing them from fleeing."
+    M.setTarget("nameplate1")
+    check(ns.Judgement:IsJudgement(20271), "Judgement recognized by name")
+    check(select(1, ns.Judgement:Estimate("target")) == 0, "no seal: no damage")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20287)
+    check(ns.Judgement:Estimate("target") == 37, "Righteousness: tooltip 36-38 -> 37")
+    -- Crusader: judge it, then the bonus applies to Holy hits on that target
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20162)
+    check(ns.Judgement:Estimate("target") == 0, "Crusader judgement: no direct damage")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271)
+    check(ns.Judgement:HolyBonus("target") == 35, "Crusader judged: +35 Holy per hit")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20287)
+    ns.Samples:Add("myseal:Seal of Righteousness", 9, 1, { kind = "mycast" })
+    check(math.abs(ns.Swing:SealPerHit("target") - 44) < 0.01, "Righteousness proc 9 + 35 Crusader bonus")
+    check(ns.Judgement:Estimate("target") == 72, "Judgement of Righteousness 37 + 35 bonus")
+    -- Righteousness's judgement (instant) keeps Crusader; Justice (lasting) replaces it
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271)
+    check(ns.Judgement:HolyBonus("target") == 35, "instant judgement keeps the Crusader debuff")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271)
+    check(ns.Judgement:HolyBonus("target") == 0, "Justice judgement replaces Crusader")
+    check(ns.Judgement.SealOfMeterName("Judgement of Righteousness") == "Seal of Righteousness", "meter name -> seal")
+    ns.Judgement:_Reset()
+    finish("judgement", M)
+end
+
 scenarios["own cast-time DoTs (Immolate, Corruption) predicted while casting (log18)"] = function()
     local M, ns = setup()
     M.descriptions[348] = "Burns the enemy for 25 Fire damage and then an additional 40 Fire damage over 15 sec."

@@ -21,6 +21,29 @@ Blizzard has said Forever uses the **same restrictions as retail Midnight**:
   heal-prediction and damage-meter data.
 - Use `issecretvalue(x)` (Midnight API) to guard every read. Never `if hp < x` on a possibly secret value.
 
+## Midnight limits -> WhatTheDamage workarounds (read before touching combat code)
+Observed in game logs unless marked UNCONFIRMED. Details are in the feature sections further down.
+
+| Can't do / can't read (in combat) | What we do instead |
+|---|---|
+| No combat log (CLEU), so no per-hit amounts or sources | Learn after combat from `C_DamageMeter` totals / our cast counts (Source/DamageMeter.lua). During combat: predict from learned data only |
+| Unit health is secret (player, target, party) | Segments are StatusBars fed the secret max HP, so the client sizes them. `UNIT_HEALTH` still FIRES: we use its timing as "a hit landed" |
+| `UNIT_HEALTH`/`UNIT_COMBAT` fire for ANYONE's damage (party, DoT ticks, autos) | Each target health change goes to ONE of our hits: oldest missile / our instant (Fire Blast) / our projectile, by closest expected time. Missiles also need a plausible timing (flight bounds, spacing, mob-movement drift) (Track/Casts `onHealth`, `plausibleHit`) |
+| No distance to enemies | `Range:Band`: smallest of OUR spells' ranges that `IsSpellInRange` says true (bands 20/30/far, coarse: 0-20 yd = 0.1-1.1s of missile flight). `rangeSpells` is account-wide: skip other characters' spells (nil) |
+| Projectile flight time unknown | Learned per spell and band (cast end -> next target `UNIT_HEALTH`). Missiles: each channel measures its own flight from its hits; hard bounds from its own shortest/longest flights (startup + range/speed) |
+| Names, GUIDs, `UnitIsUnit` secret in instance combat | Nameplate FRAMES are comparable: casts/DoTs are tied to `C_NamePlate` frames (`Units:PlateOf`) |
+| `UNIT_SPELLCAST_SENT` target name may be secret | Readable name -> `Units:ResolveName`; else pin to the current target at cast start when the spell fits it |
+| Enemy cast spell ID / target can be secret | Spell name/mob name fallbacks (`npcSpells`), `targettarget` relation, priors by level |
+| Aura reads on others refused while tainted; own HARMFUL auras too in combat | Track our own DoTs/HoTs from our casts (OwnDots/OwnHots), rescan out of combat |
+| `UnitArmor`, dodge/parry/block, `GetShieldBlock`, talents may be secret | Cached per shapeshift form / out of combat (`byForm`, saved spec); re-detect on `PLAYER_REGEN_ENABLED` |
+| Weapon damage (`UnitDamage`/`UnitRangedDamage`) may be secret | Last readable value cached (`Priors:OwnWeaponHit`) |
+| Readable in combat | `GetShapeshiftForm`/`GetShapeshiftFormInfo`, `UNIT_COMBAT` action/flag (WOUND/CRITICAL/RESIST, amount secret), our own `UNIT_SPELLCAST_*` payloads, `C_Item.IsEquippedItemType`. `IsSpellInRange` in combat: UNCONFIRMED |
+| Missing on Forever | `GetShapeshiftFormID`, global `IsEquippedItemType`, `LEARNED_SPELL_IN_TAB` |
+| Player frame rect misreported after a character switch | `Overlay` learns the move (`db.rectFix`) + dev `nudge` settings |
+
+Rule of thumb: never assume a value is readable; find an EVENT (timing) or an out-of-combat cache, and prefer
+learning from post-combat meter data. Add new findings to this table.
+
 ## Tooling
 - **Editor:** VS Code + the *WoW API* extension (Ketho's `vscode-wow-api`). It provides LuaLS annotations and
   autocompletion for Mainline. Set its flavor to Mainline.

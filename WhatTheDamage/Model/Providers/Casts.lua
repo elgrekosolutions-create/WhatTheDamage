@@ -4,7 +4,8 @@
 --   target <- our own cast + allies' casts aimed at our target
 local _, ns = ...
 
-local stamped = {} -- mob names whose npcSeen was refreshed this session (once is enough)
+local stamped = {}
+local MISSED_HIT_GRACE = 0.5 -- once hits are seen: time-based landing only this long past the expected hit
 
 local function harmfulOrUnknown(rec)
     if rec.spellID and C_Spell and C_Spell.IsSpellHarmful then
@@ -60,11 +61,24 @@ local function estimate(rec, unit)
                 local interval = dur / nHits
                 local fit = math.min(nHits, math.floor((rec.endT - rec.startT) / interval + 0.001))
                 -- a hit counts when it LANDS: fired + the missile's learned flight time
-                local fly = (rec.childID and ns.Casts:TravelOf(rec.childID, ns.Range:Band())) or 0
+                local fly = ns.Casts:MissileFlight(rec) or 0
                 local now = GetTime()
-                local landed = 0
-                for _, t in ipairs(rec.fired or {}) do if t + fly <= now then landed = landed + 1 end end
-                local due = math.floor((now - fly - rec.startT) / interval + 0.001)
+                -- ONE landing time per fired missile, used for everything below (log 12-01 04:41: the spacer
+                -- counted by time while the rest counted hits seen -> segments ran ahead of the HP bar):
+                -- the hit seen (UNIT_HEALTH matched to it: follows a mob moving mid-channel), else by time
+                -- (+grace once hits are being seen, they may just be late).
+                local hitTimes = rec.hitTimes or {}
+                local grace = #hitTimes > 0 and MISSED_HIT_GRACE or 0
+                local landed, since = 0, ns.Overlay and ns.Overlay.lockSince[unit]
+                local nAfter = 0
+                for i, t in ipairs(rec.fired or {}) do
+                    local at = hitTimes[i] or (t + fly + grace)
+                    if at <= now then
+                        landed = landed + 1
+                        if since and at > since then nAfter = nAfter + 1 end
+                    end
+                end
+                local due = math.floor((now - fly - grace - rec.startT) / interval + 0.001)
                 local done = math.min(fit, math.max(landed, due))
                 local left = fit - done
                 -- missiles fired but still flying: their own segment, pinned like a projectile in flight
@@ -76,14 +90,7 @@ local function estimate(rec, unit)
                 end
                 -- missiles that landed after the overlay pinned its HP snapshot: that HP already dropped
                 -- by them, so the pinned chain must move by as much (else it empties from the far side)
-                local since = ns.Overlay and ns.Overlay.lockSince[unit]
-                if since then
-                    local n = 0
-                    for _, t in ipairs(rec.fired or {}) do
-                        if t + fly <= now and t + fly > since then n = n + 1 end
-                    end
-                    spacer = full * n / nHits
-                end
+                if since then spacer = full * nAfter / nHits end
                 amount = full * (left - inAir) / nHits
                 airAmount = full * inAir / nHits
             else

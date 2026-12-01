@@ -158,6 +158,8 @@ local lastChannel -- { id, name, t, rec } of our last ended channel
 local missiles = {}
 -- Ended channels whose last missiles are still flying (kept on the bar until tailUntil).
 local tails = {}
+local ownInstant = {} -- our harmful instants on the target (learned to hit at once): { t, name }
+local INSTANT_WINDOW = 0.3
 
 local function channelChild(childID, parentID)
     local map = ns.store and ns.store.channelChild
@@ -193,7 +195,7 @@ local function ownChannelEvent(rec, landed, eventSpellID)
             rec.fired = rec.fired or {}
             rec.fired[#rec.fired + 1] = GetTime()
             rec.childID = eventSpellID
-            missiles[#missiles + 1] = { id = eventSpellID, t = GetTime(), name = rec.name, band = ns.Range:Band() }
+            missiles[#missiles + 1] = { id = eventSpellID, t = GetTime(), name = rec.name, band = ns.Range:Band(), rec = rec }
         elseif not rec.counted then
             rec.counted = true
             countOwnLanded(rec)
@@ -219,7 +221,7 @@ local function ownChannelEvent(rec, landed, eventSpellID)
     end
     lastChannel = { id = rec.spellID, name = rec.name, t = now, rec = rec }
     -- missiles still flying: keep the channel on the bar until the last one should have landed
-    local fly = rec.childID and Casts:TravelOf(rec.childID, ns.Range:Band())
+    local fly = Casts:MissileFlight(rec)
     if fly and fly > 0 then
         rec.tailUntil = now + fly + 0.1
         tails[#tails + 1] = rec
@@ -245,7 +247,7 @@ local function finish(unit, landed, eventSpellID)
                 lr.fired = lr.fired or {}
                 lr.fired[#lr.fired + 1] = GetTime()
             end
-            missiles[#missiles + 1] = { id = id, t = GetTime(), name = lastChannel.name, band = ns.Range:Band() }
+            missiles[#missiles + 1] = { id = id, t = GetTime(), name = lastChannel.name, band = ns.Range:Band(), rec = lr }
             return
         end
     end
@@ -275,6 +277,10 @@ local function finish(unit, landed, eventSpellID)
             ns.Range:Note(rec.spellID)
             rec.band = ns.Range:Band()
         end
+    end
+    if unit == "player" and instant and waits then
+        ownInstant[#ownInstant + 1] = { t = rec.landedT, name = rec.name }
+        if #ownInstant > 8 then table.remove(ownInstant, 1) end
     end
     if cap > 0 and not instant and waits then
         rec.flightUntil = rec.landedT + cap
@@ -483,7 +489,9 @@ local function learnTravel(id, name, delay, band)
         bt = per[band] or { n = 0, avg = 0 }
         per[band] = bt
         bt.r = bt.r or {} -- old saves: only the running average, which backlogged delays polluted
-        if bt.med and #bt.r >= OUTLIER_MIN_N and math.abs(delay - bt.med) > math.max(OUTLIER_ABS, bt.med * 0.5) then
+        -- only LATE outliers (a missed hit credited to the next one); a band spans e.g. 0-20 yd = 0.1-1.1s
+        -- of flight, so shorter/longer real flights within it are kept (log 12-01: 0.5s all rejected)
+        if bt.med and #bt.r >= OUTLIER_MIN_N and delay > math.max(bt.med * 2.5, bt.med + 1.2, OUTLIER_ABS) then
             if ns.db.devMode then
                 ns.Log:Info("travel", name or "?", id, string.format("delay=%.2fs band=%s outlier (median %.2fs), ignored",
                     delay, tostring(band), bt.med))
@@ -507,6 +515,56 @@ local function learnTravel(id, name, delay, band)
 end
 
 local MISSILE_MAX = 2.5 -- a missile not followed by a health change within this is dropped
+-- UNIT_HEALTH fires for ANY damage (party hits, DoT ticks, autos): a health change is taken as our
+-- missile's hit only when it fits the channel's own pattern.
+-- how much sooner a missile may land than the last one (mob running at us): at least MOVE_DRIFT, more
+-- the longer between missiles (5s channel = 1 missile/s: flights 1.37 -> 1.15 -> 0.69s, log 12-01 04:44)
+local MOVE_DRIFT, MOVE_DRIFT_PER_S = 0.35, 0.8
+local MIN_FLIGHT = 0.05
+-- Hard bounds from flight = startup + distance / speed, learned from the extremes of this missile's own
+-- flights (no distance API, the coarse bands can't give the speed): shortest = point blank (startup),
+-- longest = about max range. Latest possible = max range + a blink/run of BLINK_YD (missiles home in).
+local EXT_RING, EXT_MIN_N, BLINK_YD, EXT_CAP = 40, 8, 20, 4.0
+local function noteFlight(id, delay)
+    local e = ns.store.flightExt[id] or { r = {} }
+    ns.store.flightExt[id] = e
+    e.r[#e.r + 1] = delay
+    if #e.r > EXT_RING then table.remove(e.r, 1) end
+end
+--- Earliest / latest plausible flight of missile `id` fired by channel `parentID`.
+function Casts:FlightBounds(id, parentID)
+    local e = id and ns.store and ns.store.flightExt[id]
+    if not e or #e.r < EXT_MIN_N then return MIN_FLIGHT, MISSILE_MAX end
+    local lo, hi = math.huge, 0
+    for _, d in ipairs(e.r) do lo, hi = math.min(lo, d), math.max(hi, d) end
+    local info = parentID and C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(parentID)
+    local maxRange = info and ns.Secret.Num(info.maxRange) or 30
+    if maxRange <= 5 then maxRange = 30 end
+    local perYd = math.max(hi - lo, 0.3) / maxRange -- s per yard (floor: few far casts seen yet)
+    -- earliest: wide margin. Rejecting a real hit shifts every later one by a missile (log 12-01 04:51:
+    -- 0.17s point-blank hit refused at a 0.22s bound, the rest of the channel ran one missile late)
+    return math.max(MIN_FLIGHT, lo - 0.2), math.min(EXT_CAP, hi + BLINK_YD * perYd + 0.2)
+end
+local function boundsOf(m)
+    return Casts:FlightBounds(m.id, channelChild(m.id))
+end
+
+--- Is a health change at `now` plausibly missile `m` landing? (else: someone else's damage)
+local function plausibleHit(m, now)
+    local age, r = now - m.t, m.rec
+    local lower = boundsOf(m)
+    if age < lower then return false, string.format("sooner than point blank (%.2fs)", lower) end
+    if not r then return true end
+    -- landed no earlier than this channel's measured flight allows (minus the mob closing in)
+    local interval = r.fired and #r.fired >= 2 and (r.fired[#r.fired] - r.fired[1]) / (#r.fired - 1) or 0.5
+    if r.flyObs and age < math.max(lower, r.flyObs - math.max(MOVE_DRIFT, interval * MOVE_DRIFT_PER_S)) then
+        return false, "earlier than this channel's flight"
+    end
+    -- missiles land about as far apart as they were fired (spacing shrinks a bit if the mob closes in)
+    if r.lastHitT and now - r.lastHitT < interval * 0.4 then return false, "too close after the previous hit" end
+    return true
+end
+
 local function onHealth(unit)
     local now = GetTime()
     if unit == "target" and #missiles > 0 then
@@ -517,11 +575,19 @@ local function onHealth(unit)
             local m, age = missiles[1], now - missiles[1].t
             -- a hit that fits the next missile's expected flight better than this one's: this one's hit
             -- was missed (log 13:10: every missile of a channel matched one too early, ~0.5s late)
-            local exp = missiles[2] and Casts:TravelOf(m.id, m.band)
+            -- only this channel's MEASURED flight: a band's average can be far off (0-20 yd held
+            -- 0.1s and 1.1s flights, log 12-01 04:34), and the first missile then got dropped
+            local exp = missiles[2] and m.rec and m.rec.flyObs
             local nextAge = missiles[2] and now - missiles[2].t
-            if age > MISSILE_MAX or (exp and exp > 0 and age > exp + 0.15
-                    and math.abs(nextAge - exp) < math.abs(age - exp)) then
+            local _, upper = boundsOf(m) -- past max range + a blink: its hit was missed
+            if age > upper or (exp and exp > 0 and age > exp + 0.15
+                    and math.abs(nextAge - exp) < math.abs(age - exp) and plausibleHit(missiles[2], now)) then
                 table.remove(missiles, 1)
+                local r = m.rec -- its hit was missed: it landed about when expected (keeps hitTimes in order)
+                if r then
+                    r.hitTimes = r.hitTimes or {}
+                    r.hitTimes[#r.hitTimes + 1] = math.min(now, m.t + (r.flyObs or age))
+                end
                 if ns.db.devMode then
                     ns.Log:Info("travel", m.name or "?", m.id, string.format("stale missile dropped age=%.2fs", age))
                 end
@@ -529,13 +595,62 @@ local function onHealth(unit)
                 break
             end
         end
-        local m = table.remove(missiles, 1)
-        if m then learnTravel(m.id, m.name, now - m.t, m.band) end
+    end
+    -- ONE health change = ONE of our hits: a missile, our instant (Fire Blast) or our projectile in
+    -- flight (Arcane Wrath), whichever fits its expected timing best. Before, a change was credited to a
+    -- missile AND an in-flight cast, and instant-learned spells weren't tracked, so their hit became a missile.
+    local best, bestDev, bestKind
+    local function offer(kind, obj, dev)
+        if not bestDev or dev < bestDev then best, bestDev, bestKind = obj, dev, kind end
+    end
+    local m = unit == "target" and missiles[1]
+    if m then
+        local ok, why = plausibleHit(m, now)
+        if ok then
+            local exp = (m.rec and m.rec.flyObs) or Casts:TravelOf(m.id, m.band) or 0.5
+            offer("missile", m, math.abs(now - m.t - exp))
+        elseif ns.db.devMode then
+            ns.Log:Info("travel", m.name or "?", m.id, string.format("health change at age=%.2fs not ours: %s",
+                now - m.t, why))
+        end
+    end
+    if unit == "target" then
+        while ownInstant[1] and now - ownInstant[1].t > INSTANT_WINDOW do table.remove(ownInstant, 1) end
+        if ownInstant[1] then offer("instant", ownInstant[1], now - ownInstant[1].t) end
+        for _, rec in ipairs(inflight) do
+            if rec.unit == "player" and rec.victim == unit and not rec.hitT then
+                local exp = Casts:TravelOf(rec.spellID, rec.band) or 0.5
+                offer("cast", rec, math.abs(now - rec.landedT - exp))
+            end
+        end
+    end
+    if bestKind == "missile" then
+        table.remove(missiles, 1)
+        local delay = now - m.t
+        local r = m.rec
+        if r then
+            -- hits seen drive the segment; flight = the LATEST hit's (the mob moves mid-channel)
+            r.hitsSeen = (r.hitsSeen or 0) + 1
+            r.hitTimes = r.hitTimes or {}
+            r.hitTimes[#r.hitTimes + 1] = now
+            r.flyObs = delay
+            r.lastHitT = now
+            noteFlight(m.id, delay)
+            if r.tailUntil then r.tailUntil = math.max(r.tailUntil, (r.fired and r.fired[#r.fired] or now) + r.flyObs + 0.1) end
+        end
+        learnTravel(m.id, m.name, delay, m.band)
+    elseif bestKind == "instant" then
+        table.remove(ownInstant, 1)
+        if ns.db.devMode and m then
+            ns.Log:Info("travel", "health change credited to our", best.name or "?", "not a missile")
+        end
     end
     if #inflight == 0 then return end
     for i = #inflight, 1, -1 do
         local rec = inflight[i]
-        if rec.victim == unit and not rec.hitT then
+        -- our own casts on the target: only the one chosen above; others (allies, enemies at us): any change
+        local mine = unit == "target" and rec.unit == "player"
+        if rec.victim == unit and not rec.hitT and (not mine or (bestKind == "cast" and best == rec)) then
             -- hit seen: learn the delay now, but keep the segment hitLinger longer so the HP bar moves first
             local linger = ns.db.hitLinger or 0
             rec.hitT = now
@@ -555,6 +670,12 @@ function Casts:DropInFlight(victim)
     for i = #inflight, 1, -1 do
         if inflight[i].victim == victim then table.remove(inflight, i) end
     end
+end
+
+--- Flight time of our channel's missiles: measured on this channel once a missile hit, else learned.
+function Casts:MissileFlight(rec)
+    if rec.flyObs then return rec.flyObs end
+    return rec.childID and self:TravelOf(rec.childID, ns.Range:Band())
 end
 
 --- Iterate casts still to land: in progress (active) + in flight. for _, rec in Casts:Pending()
@@ -589,7 +710,12 @@ function Casts:Pending()
         end
     end
     for i = #tails, 1, -1 do
-        if tails[i].tailUntil <= now then table.remove(tails, i) end
+        local r = tails[i]
+        -- missiles still unaccounted for (mob ran away: they fly longer): keep up to MISSILE_MAX
+        local nHit = #(r.hitTimes or {})
+        local _, upper = Casts:FlightBounds(r.childID, r.spellID)
+        local flying = r.fired and nHit > 0 and nHit < #r.fired and now < r.fired[#r.fired] + upper
+        if r.tailUntil <= now and not flying then table.remove(tails, i) end
     end
     local unit, idx, tidx = nil, 0, 0
     return function()

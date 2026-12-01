@@ -479,6 +479,161 @@ scenarios["missiles step off the bar when they land, not when fired"] = function
     finish("missileFlight", M)
 end
 
+scenarios["missiles: the channel's own measured flight beats a coarse band average (medium range)"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[8419] = { n = 20, avg = 0.18 } -- learned close up: wrong at 18 yd
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    WhatTheDamageDB.travelBand[8419] = nil
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    local rec = ns.Casts:Active()
+    for _ = 1, 3 do M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419) end
+    ns.Overlay.lockSince.target = M.now - 0.9 -- HP pinned while the first missile was flying
+    -- first missile (fired 1.0s ago) lands now: it must be matched, not dropped as stale
+    M.fire("UNIT_HEALTH", "nameplate1"); M.fire("UNIT_HEALTH", "target")
+    -- the spacer is exactly the hits landed since the pin (1), even though the measured 1.0s flight
+    -- would put missile 2 "landed" by time math only later (log 12-01 04:41: ran ahead of the HP bar)
+    M.advance(0.01)
+    local sp = 0
+    for _, sg in ipairs(ns.Estimator:Predict("target")) do if sg.kind == "spacer" then sp = sp + sg.amount end end
+    check(sp == 92, "spacer = one landed missile, got " .. sp)
+    ns.Overlay.lockSince.target = nil
+    rec = rec or {}
+    local fly = ns.Casts:MissileFlight(x.castRec or rec)
+    for _, r in ns.Casts:Pending() do if r.childID == 8419 then fly = ns.Casts:MissileFlight(r) end end
+    check(fly and math.abs(fly - 1.0) < 0.05, "channel flight measured from its first missile, got " .. tostring(fly))
+    -- a party member's hit right after ours: not a missile (too close to the previous hit)
+    local rec8416
+    for _, r in ns.Casts:Pending() do if r.childID == 8419 then rec8416 = r end end
+    M.advance(0.05); M.fire("UNIT_HEALTH", "target")
+    check(rec8416 and rec8416.hitsSeen == 1, "foreign hit right after ours ignored, hits=" .. tostring(rec8416 and rec8416.hitsSeen))
+    -- the mob runs in: the next missile hits after only 0.8s -> latest flight, not the average
+    M.advance(0.25); M.fire("UNIT_HEALTH", "target")
+    fly = ns.Casts:MissileFlight(rec8416)
+    check(fly and math.abs(fly - 0.8) < 0.05 and rec8416.hitsSeen == 2, "flight follows the latest hit, got " .. tostring(fly))
+    -- the mob runs away: the third missile isn't hit yet past its expected flight -> still in the air
+    M.advance(0.75)
+    local air = 0
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" and s.lock then air = air + 1 end end
+    check(air >= 1, "unhit missile stays on the bar while the mob moves away")
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    M.advance(3)
+    finish("medium missiles", M)
+end
+
+scenarios["missiles: mob closing in on a 5s channel, flights shrink fast, every hit still matched"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[8419] = { n = 20, avg = 1.3 }
+    WhatTheDamageDB.travelBand[8419] = nil
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 97 Arcane damage each second for 5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    local t0 = M.now
+    -- log 12-01 04:44: missiles every 1s, hits after 1.37 / 1.33 / 1.15 / 0.69 / 0.5s
+    local events = {}
+    for i = 1, 5 do events[#events + 1] = { t = i, what = "fire" } end
+    for i, d in ipairs({ 1.37, 1.33, 1.15, 0.69, 0.5 }) do events[#events + 1] = { t = i + d, what = "hit" } end
+    table.sort(events, function(a, b) return a.t < b.t end)
+    local rec
+    for _, e in ipairs(events) do
+        M.advance(t0 + e.t - M.now)
+        if e.what == "fire" then
+            M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+            rec = rec or ns.Casts:Active()
+        else
+            M.fire("UNIT_HEALTH", "target")
+        end
+    end
+    for _, r in ns.Casts:Pending() do if r.childID == 8419 then rec = r end end
+    check(rec and rec.hitsSeen == 5, "all 5 hits matched while the mob closed in, got " .. tostring(rec and rec.hitsSeen))
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    M.advance(0.05)
+    local left = 0
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Arcane Missiles" then left = left + s.amount end end
+    check(left == 0, "no missile segment left behind, got " .. left)
+    M.advance(3)
+    finish("closing missiles", M)
+end
+
+scenarios["missile flight bounds: point blank .. max range + blink, learned from its own extremes"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.channelChild[8419] = 8416
+    WhatTheDamageDB.flightExt[8419] = nil
+    local lo, hi = ns.Casts:FlightBounds(8419, 8416)
+    check(lo == 0.05 and hi == 2.5, "nothing learned: wide defaults")
+    local r = {}
+    for i = 1, 20 do r[i] = 0.3 + (i - 1) * (1.7 / 19) end -- 0.3s point blank .. 2.0s at 30 yd
+    WhatTheDamageDB.flightExt[8419] = { r = r }
+    lo, hi = ns.Casts:FlightBounds(8419, 8416) -- mock GetSpellInfo: no range -> 30 yd
+    check(math.abs(lo - 0.1) < 1e-6, "earliest = shortest seen - 0.2, got " .. lo)
+    check(math.abs(hi - (2.0 + 20 * 1.7 / 30 + 0.2)) < 1e-6, "latest = max range + 20 yd blink, got " .. hi)
+    -- channel: a party member's hit 0.1s after the first missile is fired is not ours
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    M.advance(0.06); M.fire("UNIT_HEALTH", "target")
+    local rec
+    for _, p in ns.Casts:Pending() do if p.childID == 8419 then rec = p end end
+    check(rec and (rec.hitsSeen or 0) == 0, "hit sooner than point blank ignored")
+    -- the target blinked away: the hit comes after 2.7s (past the old 2.5s cap), still ours
+    M.advance(2.64); M.fire("UNIT_HEALTH", "target")
+    check(rec and rec.hitsSeen == 1, "late hit after a blink still matched")
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    M.advance(5)
+    finish("bounds", M)
+end
+
+scenarios["our Fire Blast landing while missiles fly: its health change is not a missile"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[8419] = { n = 20, avg = 1.0 }
+    WhatTheDamageDB.travelBand[8419], WhatTheDamageDB.flightExt[8419] = nil, nil
+    WhatTheDamageDB.travel[8412] = { n = 10, avg = 0.02 } -- Fire Blast: learned instant hit
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    M.descriptions[8412] = "Blasts the enemy for 200 to 220 Fire damage."
+    M.spellNames[8416], M.spellNames[8419], M.spellNames[8412] = "Arcane Missiles", "Arcane Missiles", "Fire Blast"
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    local rec
+    for _, p in ns.Casts:Pending() do if p.childID == 8419 then rec = p end end
+    -- Fire Blast cancels the channel; its hit lands at once, 0.4s after the missile was fired
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    M.advance(0.4)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "fb", 8412)
+    M.fire("UNIT_HEALTH", "target")
+    check(rec and (rec.hitsSeen or 0) == 0, "Fire Blast's health change not taken as the missile")
+    M.advance(0.6); M.fire("UNIT_HEALTH", "target") -- the missile, 1.0s after firing
+    check(rec and rec.hitsSeen == 1, "the missile's own hit still matched")
+    M.advance(5)
+    finish("fire blast", M)
+end
+
 scenarios["cast segment is pinned only while in flight"] = function()
     local M, ns = setup({ secret = true })
     M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
@@ -551,7 +706,7 @@ scenarios["flight: startup + distance / speed fitted over bands, outliers per ba
     check(sp and near(sp.v, 40) and near(sp.c, 0.05), "fit: 40 yd/s, 0.05s startup")
     check(near(ns.Casts:TravelOf(555, "30"), 0.05 + 25 / 40 + bias), "unlearned band from the fit")
     check(near(ns.Casts:TravelOf(555, "40"), 0.925 + bias), "learned band uses its median")
-    learn(555, "Bolt", 0.8, "20") -- backlogged update: one missile late
+    learn(555, "Bolt", 2.0, "20") -- backlogged update: one missile late
     check(near(WhatTheDamageDB.travelBand[555]["20"].med, 0.3) and #WhatTheDamageDB.travelBand[555]["20"].r == 5,
         "outlier rejected within its band")
     finish("speed", M)
@@ -2128,6 +2283,31 @@ scenarios["own weapon-based shot: tooltip bonus + my weapon hit; ratio kept apar
     check(#WhatTheDamageDB.log == before + 1 and WhatTheDamageDB.log[#WhatTheDamageDB.log]:find("test line"),
         "learn kept, overlay dropped at the default level")
     finish("weapon shot", M)
+end
+
+scenarios["wand / ranged auto: weapon hit prior; range band skips other characters' spells"] = function()
+    local M, ns = setup()
+    UnitRangedDamage = function() return 1.5, 40, 60 end
+    check(ns.Priors:ForMySpell(5019) == 50 and ns.Priors:ForMySpell(75) == 50, "Shoot / Auto Shot = ranged weapon hit")
+    check(ns.Priors:RatioKey(5019) == "myratiow:5019", "wand ratio kept with weapon-based spells")
+    UnitRangedDamage = nil
+    -- account-wide range spells: 18657 (druid's Hibernate, 30) isn't ours -> nil; must not stop the scan
+    M.unit("target", { name = "Mob", guid = "Creature-1", level = 30, health = 1000, max = 1000, hostile = true })
+    WhatTheDamageDB.rangeSpells = { [8412] = 20, [18657] = 30, [5019] = 30 }
+    ns:Fire("ID_READY")
+    local dist = 25
+    local known = { [8412] = 20, [5019] = 30 }
+    local old = C_Spell.IsSpellInRange
+    C_Spell.IsSpellInRange = function(id) local r = known[id]; if not r then return nil end; return dist <= r end
+    check(ns.Range:Band() == "30", "band from the spell we know, got " .. tostring(ns.Range:Band()))
+    dist = 15
+    check(ns.Range:Band() == "20", "short band")
+    dist = 45
+    check(ns.Range:Band() == "far", "far")
+    known = {}
+    check(ns.Range:Band() == nil, "no known spells: unknown, not far")
+    C_Spell.IsSpellInRange = old
+    finish("wand", M)
 end
 
 scenarios["own casts go where SENT says: mouseover enemy, target switch mid-cast (Regrowth)"] = function()

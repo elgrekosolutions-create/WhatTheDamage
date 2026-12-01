@@ -135,7 +135,13 @@ function Priors:OwnSpellParts(spellID)
 end
 
 --- True when the tooltip number is a bonus on top of a weapon hit (hunter shots, Heroic Strike...).
+-- Ranged auto-attacks: each shot is its own UNIT_SPELLCAST_SUCCEEDED, the tooltip has no number,
+-- the hit is the ranged weapon's (wand / bow / gun / thrown). Shoot (wand) 5019, Auto Shot 75,
+-- Shoot (bow/gun/crossbow) 3018, Throw 2764.
+Priors.RANGED_AUTO = { [5019] = true, [75] = true, [3018] = true, [2764] = true }
+
 function Priors:IsWeaponBased(spellID)
+    if self.RANGED_AUTO[spellID] then return true end
     local d = parseDescription(spellID)
     return d and d.weaponBased or false
 end
@@ -259,6 +265,7 @@ end
 --- OUR spell's expected hit from its tooltip: like ForOwnSpell, but weapon-based abilities ("increases
 --- ranged damage by 40": Aimed Shot, Heroic Strike) add our own weapon hit to the bonus. nil = unknown.
 function Priors:ForMySpell(spellID)
+    if self.RANGED_AUTO[spellID] then return self:OwnWeaponHit(true) end -- wand/ammo: weapon hit only
     local total = self:ForOwnSpell(spellID)
     local d = parseDescription(spellID)
     if d and d.weaponBased then

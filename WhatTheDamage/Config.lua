@@ -116,6 +116,7 @@ ns:On("ADDON_LOADED", function(name)
     db.rectFix = db.rectFix or {}           -- [bar key] = { from, to }: Blizzard's late relayout (Overlay)
     db.spellLook = db.spellLook or {}       -- [spellID] = slot: per-spell shade/hue (Colors)
     db.rangeSpells = db.rangeSpells or {}   -- [own harmful spellID] = max range (yd): range bands (Range)
+    db.flightExt = db.flightExt or {}       -- [missileID] = { r = recent accepted flights }: min/max bounds
     db.travelBand = db.travelBand or {}     -- [spellID][band] = { n, avg }: flight time per distance band
     db.speed = db.speed or {}               -- [spellID] = { s = {yd/s ring}, med }: projectile speed (constant per spell)
     db.channelBase = db.channelBase or {}   -- [channel spellID] = longest channel seen (s), the rank's base time

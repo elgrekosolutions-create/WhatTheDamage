@@ -160,6 +160,18 @@ directory. CurseForge/Wago pick it automatically.
 - Own weapon-based spells (Aimed Shot "increases ranged damage by 40"): `Priors:ForMySpell` = bonus + our weapon
   hit (`UnitRangedDamage`/`UnitDamage` average, cached when secret). Their % of tooltip is `myratiow:<id>`
   (`Priors:RatioKey`); old `myratio:` values for them were measured against the bonus alone.
+- Ranged autos (`Priors.RANGED_AUTO`: wand Shoot 5019, Auto Shot 75, Shoot 3018, Throw 2764): each shot is its own
+  SUCCEEDED; prior = ranged weapon hit, ratio under `myratiow:`. Auto Shot firing SUCCEEDED on Forever is UNCONFIRMED.
+- `rangeSpells` is account-wide: `Range:Band` tries every spell per range and skips ones this character can't use
+  (nil); before that a mage always got band nil and long-range missiles used the close-range flight time.
+- Missile hits (Track/Casts `plausibleHit`): UNIT_HEALTH fires for anyone's damage, so a change counts as our missile
+  only if not earlier than the channel's measured flight (`rec.flyObs`, latest hit, minus `MOVE_DRIFT` for a mob
+  closing in) and not within 0.4x the fire interval of the previous hit. Segments drop on hits seen (`rec.hitsSeen`);
+  time (+0.5s grace once hits were seen) is the fallback. Hard bounds (`Casts:FlightBounds`, startup + distance/speed):
+  `flightExt[id].r` keeps the last 40 accepted flights; earliest = shortest - 0.2 (point blank, wide: a refused real hit shifts the channel), latest = longest +
+  20 yd (blink) at (longest-shortest)/maxRange s/yd, cap 4s; wide defaults (0.05..2.5) until 8 flights.
+  One target health change = ONE of our hits (`onHealth`): oldest missile, our instant-learned harmful cast
+  (`ownInstant`, 0.3s window: Fire Blast) or our own in-flight projectile, whichever is closest to its expected time. Single in-flight casts still take the first health change.
 - `Log.KEEP` categories (learn, fight, cast, spec, share, prune, exception, core) are logged at the default level 2
   so released users' logs are debuggable. Keep those to a few lines per cast/fight.
 - Log levels: `logLevel` (1 errors, 2 + warnings = default, 3 everything) and 1000 lines for released installs;

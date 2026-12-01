@@ -8,18 +8,22 @@ local _, ns = ...
 local Range = {}
 ns.Range = Range
 
-local byRange = {} -- sorted { { range, id } }, one spell per distinct max range
+local byRange = {} -- sorted { { range, ids = {...} } }, all remembered spells per distinct max range
 local loggedSecret = false
 
 local function rebuild()
     wipe(byRange)
     local seen = {}
     for id, r in pairs(ns.store and ns.store.rangeSpells or {}) do
-        if not seen[r] then
-            seen[r] = true
-            byRange[#byRange + 1] = { range = r, id = id }
+        local e = seen[r]
+        if not e then
+            e = { range = r, ids = {} }
+            seen[r] = e
+            byRange[#byRange + 1] = e
         end
+        e.ids[#e.ids + 1] = id
     end
+    for _, e in ipairs(byRange) do table.sort(e.ids) end
     table.sort(byRange, function(a, b) return a.range < b.range end)
 end
 ns:On("ID_READY", rebuild)
@@ -41,26 +45,31 @@ end
 function Range:Band()
     if #byRange == 0 or not UnitExists("target") or not (C_Spell and C_Spell.IsSpellInRange) then return nil end
     local S = ns.Secret
+    -- rangeSpells is account-wide: another character's spells (Hibernate on a mage) give nil, so
+    -- try every spell of a range and skip ranges none of ours can answer (log 12-01: mage always nil)
+    local answered = false
     for _, e in ipairs(byRange) do
-        local v = C_Spell.IsSpellInRange(e.id, "target")
-        if S.Is(v) then
-            if not loggedSecret and ns.db.devMode then
-                loggedSecret = true
-                ns.Log:Info("range", "IsSpellInRange is secret", "combat=" .. tostring(InCombatLockdown()))
+        for _, id in ipairs(e.ids) do
+            local v = C_Spell.IsSpellInRange(id, "target")
+            if S.Is(v) then
+                if not loggedSecret and ns.db.devMode then
+                    loggedSecret = true
+                    ns.Log:Info("range", "IsSpellInRange is secret", "combat=" .. tostring(InCombatLockdown()))
+                end
+                return nil
             end
-            return nil
+            if v == true then return tostring(e.range) end
+            if v == false then answered = true; break end
         end
-        if v == true then return tostring(e.range) end
-        if v == nil then return nil end -- spell unusable on this target: can't tell
     end
-    return "far"
+    return answered and "far" or nil
 end
 
 --- Rough distance (yd) to use for band `band`: the middle between its range and the next shorter one.
 --- "far" = 10 yd past the longest known range. nil for an unknown band.
 function Range:Mid(band)
     if not band or #byRange == 0 then return nil end
-    if band == "far" then return byRange[#byRange].range + 10 end
+    if band == "far" then return byRange[#byRange].range + 10 end -- (may be another class's range)
     local hi = tonumber(band)
     if not hi then return nil end
     local lo = 0 -- the shortest band includes melee range

@@ -248,7 +248,20 @@ end
 -- our weapon's average hit (Aimed Shot = ranged hit + bonus). Out of combat readable; in combat it
 -- may be secret -> the last readable value. { ranged = avg, melee = avg }
 local weaponCache = {}
-function Priors:OwnWeaponHit(ranged)
+--- Level band of a mob for weapon learning: its armor grows with level (5-level bands).
+function Priors.WeaponBand(level)
+    return level and level > 0 and math.floor(level / 5) * 5 or nil
+end
+
+--- The character-sheet weapon hit (before target armor), cached while readable.
+function Priors:SheetWeaponHit(ranged)
+    self:OwnWeaponHit(ranged, nil, true)
+    return weaponCache[ranged and "ranged" or "melee"]
+end
+
+--- Our weapon hit on a mob of `level`: sheet x the % of the sheet our real hits did (meter) on mobs of that
+--- level band (their armor, glancing, misses), else on any mob. Unlearned: the sheet (no armor). hit, conf
+function Priors:OwnWeaponHit(ranged, level, sheetOnly)
     local S, lo, hi = ns.Secret, nil, nil
     if ranged and UnitRangedDamage then
         local _, a, b = UnitRangedDamage("player")
@@ -259,7 +272,28 @@ function Priors:OwnWeaponHit(ranged)
     end
     local key = ranged and "ranged" or "melee"
     if lo and hi and hi > 0 then weaponCache[key] = (lo + hi) / 2 end
-    return weaponCache[key]
+    if sheetOnly then return weaponCache[key] end
+    local sheet = weaponCache[key]
+    if not sheet then return nil, 0 end
+    local band = self.WeaponBand(level)
+    local mean, n
+    if band then mean, n = ns.Samples:Mean("myweappct:" .. key .. ":" .. band, ns.db.sampleWindow) end
+    if not mean then mean, n = ns.Samples:Mean("myweappct:" .. key, ns.db.sampleWindow) end
+    -- prior: the sheet after an estimated mob armor for this level (enemy players: OwnHitFactor on top,
+    -- relative to a mob); learned real hits replace it
+    local prior = 100 * (level and ns.Mitigation:MobArmorFactor(level) or 1)
+    if mean and n > 0 then
+        local pct = (n * mean + prior) / (n + 1) -- one sample's weight of the prior
+        return sheet * pct / 100, n / (n + 1)
+    end
+    return sheet * prior / 100, 0
+end
+
+--- Weapon-based spell using the ranged weapon (Auto Shot, Aimed Shot) rather than the melee one?
+function Priors:IsRangedWeapon(spellID)
+    if self.RANGED_AUTO[spellID] then return true end
+    local d = parseDescription(spellID)
+    return d and d.ranged or false
 end
 
 --- OUR spell's expected hit from its tooltip: like ForOwnSpell, but weapon-based abilities ("increases

@@ -199,6 +199,14 @@ function Mitigation:VictimClass(unit)
     return S.Str(class), (level and level > 0) and level or nil
 end
 
+--- Share of our physical damage left after a mob of `level`'s armor (prior: MOB_ARMOR_PER_LEVEL x level,
+--- Classic formula, UNCONFIRMED for Forever). Learned weapon % per level band replaces it (Priors:OwnWeaponHit).
+function Mitigation:MobArmorFactor(level)
+    if not level or level <= 0 then return 1 end
+    local myLevel = ns.Secret.Num(UnitLevel("player")) or level
+    return 1 - self:ArmorDR(MOB_ARMOR_PER_LEVEL * level, myLevel)
+end
+
 --- Prior multiplier for our physical damage on armor group `group` relative to a mob, both at `level`.
 function Mitigation:GroupArmorPrior(group, level, myLevel)
     local a60 = GROUP_ARMOR_60[group]

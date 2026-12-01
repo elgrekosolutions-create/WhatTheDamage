@@ -106,6 +106,17 @@ local function estimate(rec, unit)
         local area = ns.Priors:IsArea(id)
         local learned = not area and ns.Samples:Get("my:" .. id)
         if not tooltip and not (learned and learned.n > 0) then return 0, 0 end
+        if ns.Priors:IsWeaponBased(id) then
+            -- bonus (0 for autos) + our weapon hit (learned, else the character sheet)
+            local mobLevel = unit ~= "player" and ns.Mitigation:VictimKind(unit) == "npc" and ns.Secret.Num(UnitLevel(unit)) or nil
+            local w, wconf = ns.Priors:OwnWeaponHit(ns.Priors:IsRangedWeapon(id), mobLevel)
+            local bonus = ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0)
+            if w then
+                local amt = bonus + w
+                if unit ~= "player" then amt = amt * ns.Mitigation:OwnHitFactor(id, unit) end
+                return amt, wconf or 0
+            end
+        end
         local perCast, conf = tooltip or 0, 0
         if not area then perCast, conf = ns.Samples:Expected("my:" .. id, tooltip or 0) end
         -- learned as % of the tooltip: follows buffs/mana and isn't held back by a wrong tooltip
@@ -184,6 +195,11 @@ local function estimate(rec, unit)
     end
     if conf == 0 and not prior then return 0, 0 end -- nothing learned, rank unknown: show nothing
     return amount * (rec.spellID and ns.Priors:DirectShare(rec.spellID) or 1), conf
+end
+
+--- Our spell's expected hit on `unit` (no cast record: on-next-swing abilities, the next Auto Shot).
+function ns.OwnSpellEstimate(spellID, unit)
+    return estimate({ unit = "player", spellID = spellID, friendly = true }, unit or "target")
 end
 
 ns.Estimator:Register({

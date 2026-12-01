@@ -195,9 +195,31 @@ local function learnHeal(sp)
         "total=" .. amount, "casts=" .. casts)
 end
 
+--- One fight's real weapon hit `hit` on mobs of `level`: learned as % of the character sheet, per level band
+--- (mob armor) and over all levels. (Player fights never get here.)
+function ns.DamageMeter:LearnWeapon(ranged, hit, level, what)
+    local sheet = ns.Priors:SheetWeaponHit(ranged)
+    if not sheet or sheet <= 0 then return end
+    local kind = ranged and "ranged" or "melee"
+    local pct = 100 * hit / sheet
+    local band = ns.Priors.WeaponBand(level)
+    local meta = { name = (ranged and "Ranged" or "Melee") .. " weapon vs armor", kind = "myweap" }
+    ns.Samples:Add("myweappct:" .. kind, pct, 1, meta)
+    if band then ns.Samples:Add("myweappct:" .. kind .. ":" .. band, pct, 1, meta) end
+    ns.Log:Info("learn", "myweappct:" .. kind, what or "?", string.format("hit=%.1f sheet=%.1f -> %d%% band=%s",
+        hit, sheet, pct, tostring(band)))
+end
+
 local function learnDone(sp)
     local S = ns.Secret
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
+    if id == MELEE_SPELL and amount and amount > 0 then
+        -- our melee autos: total / swings counted by the swing timer (on-next-swing abilities are
+        -- listed under their own ID and not counted)
+        local swings, level, pvp = ns.Swing:FightSwings()
+        if swings > 0 and not pvp then ns.DamageMeter:LearnWeapon(false, amount / swings, level, "Auto Attack") end
+        return
+    end
     if not id or id == MELEE_SPELL or not amount or amount <= 0 then return end
     amount = fullAmount(sp, amount, "done")
     -- a channel's hits (Arcane Missiles: meter lists the missile 8419, we cast 8416):
@@ -264,6 +286,13 @@ local function learnDone(sp)
         end
     end
     ns.Samples:Add("my:" .. id, perCast, 1, { name = info and info.name, kind = "mycast" })
+    -- weapon-based (Raptor Strike = weapon hit + bonus, Auto Shot = weapon hit): learn the WEAPON part,
+    -- shared by every such spell; a % of (bonus + weapon) went wrong whenever the weapon hit was unknown
+    if ns.Priors:IsWeaponBased(id) then
+        local ranged = ns.Priors:IsRangedWeapon(id)
+        local w = perCast - (ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0))
+        if w > 0 then ns.DamageMeter:LearnWeapon(ranged, w, ns.Casts:OwnVictimLevel(id), info and info.name) end
+    end
     -- also as % of the tooltip at cast time: the tooltip moves with buffs and mana, and real hits can be
     -- far off it (log22: Arcane Wrath did ~1.5x its tooltip)
     local tip = ns.Casts:OwnTooltipAvg(id)
@@ -313,6 +342,13 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
     end
     ns.Log:Info("fight", typeName, "total=", src.totalAmount, "spells=", #spells,
         "meterDuration=", meterDuration, "ourFight=", fightDuration)
+    if typeName == "DamageDone" and learn and meterDuration and fightDuration and meterDuration > fightDuration + 4 then
+        -- the meter's session spans more than our fight (log 12-01 05:31: 14s vs 5.6s, two pulls merged):
+        -- its totals include casts we already counted and reset -> per cast 2-3x too high. Skip.
+        ns.Log:Info("learn", "own damage skipped: meter session longer than our fight",
+            string.format("%.0fs vs %.1fs", meterDuration, fightDuration))
+        learn = nil
+    end
     if fctx then
         -- fight-wide melee context for hit counting (see learnTaken)
         local onlyMelee, meleeTotal = #spells > 0, 0

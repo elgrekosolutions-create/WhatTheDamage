@@ -2310,6 +2310,80 @@ scenarios["wand / ranged auto: weapon hit prior; range band skips other characte
     finish("wand", M)
 end
 
+scenarios["own autos: next Auto Shot from weapon speed, melee swing timer, Raptor Strike on the next swing"] = function()
+    local M, ns = setup()
+    UnitRangedDamage = function() return 2.0, 40, 60 end
+    UnitDamage = function() return 30, 50 end
+    M.unit("target", { name = "Mob", guid = "Creature-1", level = 30, health = 1000, max = 1000, hostile = true })
+    ns:Fire("ID_READY")
+    local function count(label)
+        local n = 0
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == label then n = n + 1 end end
+        return n
+    end
+    M.spellNames[75] = "Auto Shot"
+    M.fire("START_AUTOREPEAT_SPELL")
+    check(count("Auto Shot") == 0, "no shot seen yet: timer unknown")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c1", 75)
+    M.advance(0.1)
+    check(count("Auto Shot") == 1, "shot in flight: one segment (the cast), not also the next shot")
+    M.advance(0.4)
+    M.fire("UNIT_HEALTH", "target")
+    M.advance(0.5)
+    check(count("Auto Shot") == 1, "landed: the next shot is shown before it fires")
+    M.advance(1.5) -- 2.5s since the shot, due at 2.0: overdue (moving / out of range)
+    check(count("Auto Shot") == 0, "overdue: hidden until the next shot is seen")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c2", 75)
+    M.fire("STOP_AUTOREPEAT_SPELL")
+    M.advance(2.0) -- (past the shot's own flight cap)
+    check(count("Auto Shot") == 0, "auto-repeat off: no next shot")
+    UnitRangedDamage = nil
+
+    M.units.player.swing = 2.0
+    M.fire("PLAYER_ENTER_COMBAT")
+    check(count("Auto Attack") == 1, "auto-attack on: opening swing due now")
+    M.advance(0.1)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 40, 1)
+    M.advance(1.5)
+    check(count("Auto Attack") == 1, "next swing shown")
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 40, 1) -- someone else's hit mid-swing: no resync
+    M.advance(0.5) -- swing due at 2.1
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 40, 1) -- our swing (at 2.2)
+    M.advance(1.9)
+    check(count("Auto Attack") == 1, "resynced to our swing at 2.2 (due 4.2), got " .. count("Auto Attack"))
+    M.spellNames[2973] = "Raptor Strike"
+    M.spellRanges[2973] = 5
+    M.descriptions[2973] = "A strong attack that increases melee damage by 20."
+    M.currentSpells[2973] = true
+    check(count("Raptor Strike") == 1 and count("Auto Attack") == 0, "queued Raptor Strike replaces the swing")
+    local tr = WhatTheDamageDB.travel and WhatTheDamageDB.travel[2973]
+    local travelBefore = tr and tr.n or 0
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c3", 2973)
+    M.currentSpells[2973] = nil
+    M.advance(0.1)
+    check(count("Raptor Strike") == 0, "fired at the swing: no in-flight segment after its hit")
+    tr = WhatTheDamageDB.travel and WhatTheDamageDB.travel[2973]
+    check((tr and tr.n or 0) == travelBefore, "no flight learned for a melee ability")
+    check(count("Auto Attack") == 1, "next swing after the Raptor Strike swing")
+    -- weapon-based: bonus + weapon hit (character sheet 40, then learned real hits)
+    local function near(a, b) return math.abs(a - b) < 0.01 end
+    local f30 = ns.Mitigation:MobArmorFactor(30)
+    check(f30 < 0.9 and f30 > 0.6, "level 30 mob armor prior takes a share off, got " .. f30)
+    check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * f30), "Raptor = 20 bonus + 40 weapon after mob armor prior")
+    -- real hits on level-30 mobs did 20 of a 40 sheet: 50%, blended with one prior sample
+    ns.DamageMeter:LearnWeapon(false, 20, 30, "test")
+    check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * (50 + 100 * f30) / 200), "learned 50% blends with the prior")
+    ns.DamageMeter:LearnWeapon(false, 36, 50, "test") -- level 50 band: 90%
+    M.units.target.level = 52
+    local f52 = ns.Mitigation:MobArmorFactor(52)
+    check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * (90 + 100 * f52) / 200), "level 52 target uses its own band")
+    M.units.target.level = 30
+    M.fire("PLAYER_LEAVE_COMBAT")
+    check(count("Auto Attack") == 0, "auto-attack off")
+    UnitDamage = nil
+    finish("autos", M)
+end
+
 scenarios["own casts go where SENT says: mouseover enemy, target switch mid-cast (Regrowth)"] = function()
     local M, ns = setup()
     M.descriptions[8936] = "Heals a friendly target for 100 to 120 and another 98 over 21 sec."

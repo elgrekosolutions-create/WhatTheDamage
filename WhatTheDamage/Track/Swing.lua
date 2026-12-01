@@ -1,0 +1,167 @@
+-- Swing: OUR auto-attack timers (melee swing, Auto Shot / wand Shoot), from concrete events + weapon speed.
+-- No combat log, so:
+--   ranged: every shot is its own UNIT_SPELLCAST_SUCCEEDED (exact); next = last shot + ranged weapon speed
+--           (UnitRangedDamage, cached while readable). Only while auto-repeat is on (START/STOP_AUTOREPEAT_SPELL).
+--   melee:  auto-attack on/off = PLAYER_ENTER/LEAVE_COMBAT. A swing is seen as an on-next-swing ability's
+--           SUCCEEDED (Raptor Strike, Heroic Strike: fires AT the swing, exact) or a UNIT_COMBAT on the target
+--           close to the expected time (anyone's hit can fire it, so only near the timer; the first swing
+--           right after auto-attack starts). Next = last swing + main-hand speed (UnitAttackSpeed, cached).
+-- A timer that is overdue (moving, out of range, a pause) is not shown until it is seen again.
+local _, ns = ...
+
+local Swing = {}
+ns.Swing = Swing
+
+local MELEE_SYNC = 0.35   -- s: a target UNIT_COMBAT this close to the expected swing is our swing
+local FIRST_SWING = 0.8   -- s after auto-attack starts: the first target UNIT_COMBAT is our opening swing
+local OVERDUE = 0.4       -- s past due without seeing it: stop showing until the next one is seen
+
+-- on-next-swing abilities by name (ranks share the name; IDs differ per rank)
+Swing.NEXT_SWING_NAMES = { ["Raptor Strike"] = true, ["Heroic Strike"] = true, ["Cleave"] = true, ["Maul"] = true }
+
+local melee = { on = false, last = nil, onT = nil }
+local ranged = { on = false, last = nil, id = nil }
+local speedCache = {}
+
+local function now() return GetTime() end
+
+--- Main-hand swing speed (s), cached while readable.
+function Swing:MeleeSpeed()
+    if UnitAttackSpeed then
+        local s = ns.Secret.Num((UnitAttackSpeed("player")))
+        if s and s > 0 then speedCache.melee = s end
+    end
+    return speedCache.melee
+end
+
+--- Ranged weapon speed (s), cached while readable.
+function Swing:RangedSpeed()
+    if UnitRangedDamage then
+        local s = ns.Secret.Num((UnitRangedDamage("player")))
+        if s and s > 0 then speedCache.ranged = s end
+    end
+    return speedCache.ranged
+end
+
+local function spellName(id)
+    local info = id and C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
+    return info and ns.Secret.Str(info.name)
+end
+
+--- A melee-range spell of ours to range-check auto-attack with (an on-next-swing one we know).
+function Swing:MeleeRangeSpell()
+    if not (C_Spell and C_Spell.GetSpellInfo) then return nil end
+    for name in pairs(self.NEXT_SWING_NAMES) do
+        local info = C_Spell.GetSpellInfo(name)
+        local id = info and ns.Secret.Num(info.spellID)
+        if id then return id end
+    end
+end
+
+function Swing:IsNextSwing(id)
+    local n = spellName(id)
+    return n ~= nil and self.NEXT_SWING_NAMES[n] == true
+end
+
+--- The on-next-swing ability queued right now (spellID, name) or nil.
+function Swing:Queued()
+    if not (C_Spell and C_Spell.GetSpellInfo) then return nil end
+    local isCurrent = C_Spell.IsCurrentSpell
+    if not isCurrent then return nil end
+    for name in pairs(self.NEXT_SWING_NAMES) do
+        local info = C_Spell.GetSpellInfo(name)
+        local id = info and ns.Secret.Num(info.spellID)
+        if id and ns.Secret.Bool(isCurrent(id)) == true then return id, name end
+    end
+end
+
+local fightSwings, levelSum, levelN, pvp = 0, 0, 0, false
+ns:On("PLAYER_REGEN_DISABLED", function() fightSwings, levelSum, levelN, pvp = 0, 0, 0, false end)
+--- This fight's auto swings counted, the average mob level swung at, and whether a player was hit.
+function Swing:FightSwings()
+    return fightSwings, levelN > 0 and math.floor(levelSum / levelN + 0.5) or nil, pvp
+end
+
+local function sawSwing(t, auto)
+    melee.last = t
+    if auto and InCombatLockdown() then
+        fightSwings = fightSwings + 1
+        local kind = ns.Mitigation:VictimKind("target")
+        if kind ~= "npc" and kind ~= "?" then pvp = true end
+        local lvl = ns.Secret.Num(UnitLevel("target"))
+        if lvl and lvl > 0 then levelSum, levelN = levelSum + lvl, levelN + 1 end
+    end
+    if ns.db.devMode then ns.Log:Debug("swing", "melee swing", string.format("%.2f", t)) end
+end
+
+ns:On("PLAYER_ENTER_COMBAT", function() melee.on, melee.onT = true, now() end)
+ns:On("PLAYER_LEAVE_COMBAT", function() melee.on, melee.last = false, nil end)
+ns:On("START_AUTOREPEAT_SPELL", function() ranged.on = true end)
+ns:On("STOP_AUTOREPEAT_SPELL", function() ranged.on, ranged.last = false, nil end)
+-- weapon speed / damage are secret in combat: read them whenever they may be readable
+local function refresh()
+    Swing:MeleeSpeed(); Swing:RangedSpeed()
+    ns.Priors:OwnWeaponHit(false); ns.Priors:OwnWeaponHit(true)
+end
+ns:On("PLAYER_REGEN_ENABLED", refresh)
+ns:On("ID_READY", refresh)
+ns:On("PLAYER_EQUIPMENT_CHANGED", function() if not InCombatLockdown() then refresh() end end)
+
+ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
+    if unit ~= "player" then return end
+    local id = ns.Secret.Num(spellID)
+    if not id then return end
+    if ns.Priors.RANGED_AUTO[id] then
+        ranged.last, ranged.id, ranged.on = now(), id, true
+    elseif Swing:IsNextSwing(id) then
+        sawSwing(now())
+    end
+end)
+
+--- UNIT_COMBAT on the target (action readable, may be from anyone): resync the melee timer.
+function Swing:TargetCombat(action)
+    if not melee.on or not action then return end
+    local t = now()
+    if not melee.last then
+        if melee.onT and t - melee.onT <= FIRST_SWING then sawSwing(t, true) end
+        return
+    end
+    local sp = self:MeleeSpeed()
+    if not sp then return end
+    local due = melee.last + sp
+    if t - melee.last < 0.5 * sp then return end -- just swung (2nd event of the same swing, someone else)
+    if math.abs(t - due) <= MELEE_SYNC or t > due + OVERDUE then sawSwing(t, true) end
+end
+
+--- Next melee swing: due time, speed; nil while auto-attack is off or the timer is unknown/overdue.
+--- Right after auto-attack starts (before the opening swing is seen): due now.
+function Swing:NextMelee()
+    if not melee.on then return nil end
+    local sp = self:MeleeSpeed()
+    if not sp then return nil end
+    local t = now()
+    if not melee.last then
+        if melee.onT and t - melee.onT <= FIRST_SWING then return t, sp end
+        return nil
+    end
+    local due = melee.last + sp
+    if t > due + OVERDUE then return nil end
+    return due, sp
+end
+
+--- Next ranged auto: due time, speed, spellID; nil while auto-repeat is off or the timer is overdue.
+function Swing:NextRanged()
+    if not ranged.on or not ranged.last then return nil end
+    local sp = self:RangedSpeed()
+    if not sp then return nil end
+    local due = ranged.last + sp
+    if now() > due + OVERDUE then return nil end
+    return due, sp, ranged.id
+end
+
+-- tests
+function Swing:_Reset()
+    melee.on, melee.last, melee.onT = false, nil, nil
+    ranged.on, ranged.last, ranged.id = false, nil, nil
+    wipe(speedCache)
+end

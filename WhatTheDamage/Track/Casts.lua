@@ -181,7 +181,20 @@ local function countOwnLanded(rec)
     if onTarget then vsClass, vsLevel = ns.Mitigation:VictimClass("target") end
     ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = GetTime(),
         vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel,
-        tip = ns.Priors:ForMySpell(rec.spellID) }
+        tip = ns.Priors:ForMySpell(rec.spellID),
+        mobLevel = onTarget and ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil }
+end
+
+--- Average level of the mobs our `spellID` casts hit this fight (nil: none known, or players among them).
+function Casts:OwnVictimLevel(spellID)
+    local sum, n = 0, 0
+    for _, c in ipairs(ownLanded) do
+        if c.id == spellID then
+            if not c.mobLevel then return nil end
+            sum, n = sum + c.mobLevel, n + 1
+        end
+    end
+    return n > 0 and math.floor(sum / n + 0.5) or nil
 end
 
 --- Our channel: SUCCEEDED with its own ID counts the cast, with another ID it is one hit (a missile).
@@ -267,12 +280,24 @@ local function finish(unit, landed, eventSpellID)
     -- though the value is secret), capped by travelTime. Spells learned to hit instantly skip this.
     local cap = ns.db and ns.db.travelTime or 0
     local learned = rec.spellID and ns.store and ns.store.travel[rec.spellID]
-    local instant = learned and learned.n >= 3 and learned.avg < 0.08
+    local nextSwing = unit == "player" and rec.spellID and ns.Swing:IsNextSwing(rec.spellID)
+    local instant = learned and learned.n >= 3 and learned.avg < 0.08 and not nextSwing
     -- our own non-damage casts (Blink, Food) never "hit" anything: don't wait for one (log23)
     local waits = true
     if unit == "player" then
         local harmful = rec.spellID and C_Spell.IsSpellHarmful and ns.Secret.Bool(C_Spell.IsSpellHarmful(rec.spellID))
         waits = harmful ~= false and rec.targetsTarget == true
+        -- melee abilities don't fly: an on-next-swing one (Raptor Strike) fires AT the swing, after its hit
+        -- is already on the bar (log 12-01 05:02 learned a 0.00s "flight"); other melee ones hit now
+        local info = waits and rec.spellID and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(rec.spellID)
+        local maxRange = info and ns.Secret.Num(info.maxRange)
+        if waits and (nextSwing or (maxRange and maxRange > 0 and maxRange <= 5)) then
+            waits = false
+            if not ns.Swing:IsNextSwing(rec.spellID) then
+                ownInstant[#ownInstant + 1] = { t = rec.landedT, name = rec.name }
+                if #ownInstant > 8 then table.remove(ownInstant, 1) end
+            end
+        end
         if waits and harmful then
             ns.Range:Note(rec.spellID)
             rec.band = ns.Range:Band()
@@ -619,8 +644,14 @@ local function onHealth(unit)
         if ownInstant[1] then offer("instant", ownInstant[1], now - ownInstant[1].t) end
         for _, rec in ipairs(inflight) do
             if rec.unit == "player" and rec.victim == unit and not rec.hitT then
-                local exp = Casts:TravelOf(rec.spellID, rec.band) or 0.5
-                offer("cast", rec, math.abs(now - rec.landedT - exp))
+                local learnedExp = Casts:TravelOf(rec.spellID, rec.band)
+                local exp = learnedExp or 0.5
+                -- far too early for its flight: someone else's hit right as ours left (log 12-01 05:31:
+                -- Auto Shot learned 0.00s at 35 yd)
+                -- (only with a known distance band: without one a spell may really have become instant)
+                if not (rec.band and learnedExp and learnedExp >= 0.2 and now - rec.landedT < learnedExp * 0.4) then
+                    offer("cast", rec, math.abs(now - rec.landedT - exp))
+                end
             end
         end
     end
@@ -664,6 +695,15 @@ local function onHealth(unit)
     end
 end
 ns:On("UNIT_HEALTH", onHealth)
+
+--- Is a shot of our spell `spellID` in the air (cast, not yet hit)?
+function Casts:OwnInFlight(spellID)
+    for _, r in ipairs(inflight) do
+        -- (also while a seen hit lingers: the HP bar hasn't moved yet)
+        if r.unit == "player" and r.spellID == spellID and r.flightUntil > GetTime() then return true end
+    end
+    return false
+end
 
 --- A miss/resist/immune was reported on `victim`: its in-flight casts did no damage.
 function Casts:DropInFlight(victim)

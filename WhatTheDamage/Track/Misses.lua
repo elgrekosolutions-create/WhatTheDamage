@@ -33,6 +33,7 @@ local function onCombat(unit, action, flagText, amount)
             "amount=" .. S.Describe(amount), "combat=" .. tostring(InCombatLockdown()))
     end
     action = S.Str(action)
+    if unit == "target" and ns.Swing then ns.Swing:TargetCombat(action) end
     if unit == "player" and InCombatLockdown() then
         local f = Misses.fight
         if not action then f.unreadable = f.unreadable + 1

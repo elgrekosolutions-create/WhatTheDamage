@@ -185,6 +185,16 @@ directory. CurseForge/Wago pick it automatically.
   (`Priors:RatioKey`); old `myratio:` values for them were measured against the bonus alone.
 - Ranged autos (`Priors.RANGED_AUTO`: wand Shoot 5019, Auto Shot 75, Shoot 3018, Throw 2764): each shot is its own
   SUCCEEDED; prior = ranged weapon hit, ratio under `myratiow:`. Auto Shot firing SUCCEEDED on Forever is UNCONFIRMED.
+- Own auto-attacks (`Track/Swing.lua` + `Model/Providers/Autos.lua`): next ranged auto = last shot's SUCCEEDED + ranged
+  weapon speed (`UnitRangedDamage`, cached), only while auto-repeat is on and the previous shot has landed. Melee: on/off
+  = PLAYER_ENTER/LEAVE_COMBAT; swings seen = on-next-swing SUCCEEDED (Raptor/Heroic Strike, Cleave, Maul: fires AT the
+  swing) or a target UNIT_COMBAT within 0.35s of due; next = last + `UnitAttackSpeed` (cached). Queued next-swing ability
+  (`C_Spell.IsCurrentSpell`) replaces the swing. Overdue > 0.4s (moving, out of range) = hidden until seen again.
+  Melee-range abilities (maxRange 1-5) and on-next-swing ones don't wait for a flight. Off-hand: not done. All UNCONFIRMED.
+- Weapon-based own spells (Raptor Strike, Aimed Shot, autos) = tooltip bonus (0 for autos) + weapon hit. The weapon hit is
+  sheet (`UnitDamage`/`UnitRangedDamage`, cached out of combat; no armor) x learned `myweappct:<melee|ranged>[:<band>]` =
+  % of the sheet real hits did (meter: perCast - bonus, or Attack total / swings counted) per 5-level mob band (mob armor;
+  also glancing/misses), else over all levels, blended with one prior sample = `Mitigation:MobArmorFactor(level)` (60 armor/level). Mob fights only. `my:`/`myratiow:` unused for them.
 - `rangeSpells` is account-wide: `Range:Band` tries every spell per range and skips ones this character can't use
   (nil); before that a mage always got band nil and long-range missiles used the close-range flight time.
 - Missile hits (Track/Casts `plausibleHit`): UNIT_HEALTH fires for anyone's damage, so a change counts as our missile

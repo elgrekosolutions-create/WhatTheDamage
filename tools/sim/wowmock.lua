@@ -381,11 +381,20 @@ end
 C_AddOns = { GetAddOnMetadata = function(_, k) return k == "Version" and "sim" or nil end }
 M.descriptions = {}
 M.spellNames = {}
+M.spellRanges = {}
+M.currentSpells = {}
 M.helpfulSpells = {}
 M.aurasBlocked = false
-M.sessionDuration = 10
+M.sessionDuration = nil -- (tests set it; nil = the client gave none)
 C_Spell = {
-    GetSpellInfo = function(id) return { name = M.spellNames[id] or ("Spell" .. id), iconID = 1 } end,
+    GetSpellInfo = function(id)
+        if type(id) == "string" then -- by name: the player's known spell of that name
+            for k, n in pairs(M.spellNames) do if n == id then id = k; break end end
+            if type(id) == "string" then return nil end
+        end
+        return { name = M.spellNames[id] or ("Spell" .. id), iconID = 1, spellID = id, maxRange = M.spellRanges[id] }
+    end,
+    IsCurrentSpell = function(id) return M.currentSpells[id] == true end,
     GetSpellDescription = function(id) return M.descriptions[id] or "" end,
     IsSpellHarmful = function(id) return not M.helpfulSpells[id] end,
 }

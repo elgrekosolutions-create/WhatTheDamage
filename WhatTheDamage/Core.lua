@@ -127,7 +127,13 @@ function ns.Util.RemainingTicks(applied, interval, totalTicks, now)
     return n
 end
 
---- Compact whole-number text: 87, 432, 1.2k, 15k, 1.3m
+---- Curse of Agony tick k of n as a multiple of the average tick (Classic: 1/3 at 0.5, 1/3 at 1, 1/3 at 1.5).
+function ns.Util.AgonyWeight(k, n)
+    if k <= n / 3 then return 0.5 elseif k <= 2 * n / 3 then return 1 end
+    return 1.5
+end
+
+-- Compact whole-number text: 87, 432, 1.2k, 15k, 1.3m
 function ns.Util.Short(n)
     n = math.floor((n or 0) + 0.5)
     if n < 1000 then return tostring(n) end

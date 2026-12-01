@@ -25,13 +25,26 @@ local speedCache = {}
 
 local function now() return GetTime() end
 
---- Main-hand swing speed (s), cached while readable.
+--- Main-hand swing speed (s), cached per form while readable (cat/bear swing at their own speed).
 function Swing:MeleeSpeed()
+    local key = "melee:" .. ns.Mitigation:Form()
+    local saved = WhatTheDamageCharDB and WhatTheDamageCharDB.swingSpeed
+    if WhatTheDamageCharDB and not saved then saved = {}; WhatTheDamageCharDB.swingSpeed = saved end
     if UnitAttackSpeed then
         local s = ns.Secret.Num((UnitAttackSpeed("player")))
-        if s and s > 0 then speedCache.melee = s end
+        if s and s > 0 then speedCache[key] = s; if saved then saved[key] = s end end
     end
-    return speedCache.melee
+    if not speedCache[key] and saved then speedCache[key] = saved[key] end
+    return speedCache[key]
+end
+
+--- Our pet's attack speed (s), cached while readable.
+function Swing:PetSpeed()
+    if UnitAttackSpeed and UnitExists("pet") then
+        local s = ns.Secret.Num((UnitAttackSpeed("pet")))
+        if s and s > 0 then speedCache.pet = s end
+    end
+    return speedCache.pet or (UnitExists("pet") and 2.0 or nil)
 end
 
 --- Ranged weapon speed (s), cached while readable.
@@ -100,11 +113,16 @@ ns:On("START_AUTOREPEAT_SPELL", function() ranged.on = true end)
 ns:On("STOP_AUTOREPEAT_SPELL", function() ranged.on, ranged.last = false, nil end)
 -- weapon speed / damage are secret in combat: read them whenever they may be readable
 local function refresh()
-    Swing:MeleeSpeed(); Swing:RangedSpeed()
+    Swing:MeleeSpeed(); Swing:RangedSpeed(); Swing:PetSpeed()
     ns.Priors:OwnWeaponHit(false); ns.Priors:OwnWeaponHit(true)
 end
 ns:On("PLAYER_REGEN_ENABLED", refresh)
 ns:On("ID_READY", refresh)
+-- shifting resets the swing timer: the next target hit soon after is the new form's first swing
+ns:On("UPDATE_SHAPESHIFT_FORM", function()
+    if melee.on then melee.last, melee.onT = nil, now() end
+    C_Timer.After(0.3, function() if not InCombatLockdown() then refresh() else Swing:MeleeSpeed() end end)
+end)
 ns:On("PLAYER_EQUIPMENT_CHANGED", function() if not InCombatLockdown() then refresh() end end)
 
 ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)

@@ -31,6 +31,11 @@ ns.Estimator:Register({
             local info = C_Spell.GetSpellInfo(id)
             segment(out, amount, conf, info and ns.Secret.Str(info.name) or "Auto Shot", id)
         end
+        -- our pet's next hit (no swing timer for it: shown while it fights)
+        if ns.db.showMyCasts and UnitExists("pet") and ns.Secret.Bool(UnitAffectingCombat("pet")) == true then
+            local hit, n = ns.Samples:Mean("mypet:melee", ns.db.sampleWindow)
+            if hit and n > 0 then segment(out, hit * ns.Mitigation:OwnHitFactor(6603, "target"), n / (n + 1), "Pet attack", 6603) end
+        end
         due = S:NextMelee()
         if due then
             local q, qname = S:Queued()

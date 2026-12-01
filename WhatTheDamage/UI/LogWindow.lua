@@ -23,6 +23,8 @@ function LogWindow:Build()
     W.Movable(f, ns.db.logWindow)
     f.TitleText:SetText("WhatTheDamage? v" .. ns.version .. " (" .. tostring(ns.build) .. ") — Log")
     tinsert(UISpecialFrames, f:GetName()) -- close with Escape
+    -- the template's X calls HideUIPanel, which does nothing for frames the panel manager doesn't own
+    if type(f.CloseButton) == "table" then f.CloseButton:SetScript("OnClick", function() f:Hide() end) end
 
     local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 12, -32)

@@ -24,8 +24,16 @@ ns.Estimator:Register({
             if tick then perTick, conf = tick, math.max(conf, tn / (tn + ns.db.priorWeight)) end
             -- all whole ticks still to come (ticks at applied + k*interval): shrinks one tick at a time
             local ticks = ns.Util.RemainingTicks(d.applied, interval, totalTicks, ctx.now)
+            local amount, rate = perTick * ticks, perTick / interval
+            if d.name and d.name:find("Agony") then
+                -- Curse/Bane of Agony ramps up: first third of ticks at half, last third at 1.5x the average
+                local w, first = 0, totalTicks - ticks + 1
+                for k = first, totalTicks do w = w + ns.Util.AgonyWeight(k, totalTicks) end
+                amount = perTick * w
+                if ticks > 0 then rate = rate * ns.Util.AgonyWeight(first, totalTicks) end
+            end
             local r, g, b, a, icon = ns.Colors:ForDot(d)
-            ns.Estimator:Segment(out, perTick * ticks, conf, "dot:mine", d.name, r, g, b, a, icon, perTick / interval)
+            ns.Estimator:Segment(out, amount, conf, "dot:mine", d.name, r, g, b, a, icon, rate)
         end
     end,
 })

@@ -188,6 +188,10 @@ local function learnHeal(sp)
     if not id or not amount or amount <= 0 or not ns.Priors:OwnHot(id) then return end
     amount = fullAmount(sp, amount, "heal")
     local casts = ns.Casts:OwnCount(id)
+    if casts <= 0 and ns.Priors.RANGED_AUTO[id] then
+        -- the meter lists wand Shoot (5019) as Auto Shot (75): count every ranged auto we fired
+        for rid in pairs(ns.Priors.RANGED_AUTO) do casts = casts + ns.Casts:OwnCount(rid) end
+    end
     if casts <= 0 then return end
     local info = C_Spell.GetSpellInfo(id)
     ns.Samples:Add("myheal:" .. id, amount / casts, 1, { name = info and info.name, kind = "myheal" })
@@ -210,9 +214,21 @@ function ns.DamageMeter:LearnWeapon(ranged, hit, level, what)
         hit, sheet, pct, tostring(band)))
 end
 
-local function learnDone(sp)
+local function learnDone(sp, fightDuration)
     local S = ns.Secret
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
+    local from = S.Str(sp.creatureName)
+    local me = UnitName("player")
+    if id == MELEE_SPELL and amount and amount > 0 and from and from ~= "" and from ~= me then
+        -- our pet's melee (listed as Attack from <pet name>): per hit = total / (fight time / pet speed)
+        local speed = ns.Swing:PetSpeed()
+        if speed and fightDuration and fightDuration > 3 then
+            local hits = fightDuration / speed
+            ns.Samples:Add("mypet:melee", amount / hits, 1, { name = "Pet attack", kind = "mycast" })
+            ns.Log:Info("learn", "mypet:melee", from, string.format("perHit=%.1f total=%d hits~%.1f", amount / hits, amount, hits))
+        end
+        return
+    end
     if id == MELEE_SPELL and amount and amount > 0 then
         -- our melee autos: total / swings counted by the swing timer (on-next-swing abilities are
         -- listed under their own ID and not counted)
@@ -257,6 +273,18 @@ local function learnDone(sp)
         return
     end
     local perCast = amount / casts
+    -- DoTs cut short (mob died, recast): scale up to the whole cast's damage, which is what the bar shows
+    local cov = ns.Casts:OwnDotCoverage(id)
+    if cov < 1 then
+        if cov < 0.35 then
+            ns.Log:Info("learn", "my:" .. id, info and info.name or "?",
+                string.format("skipped: DoT ran only %d%% of its damage", cov * 100))
+            return
+        end
+        ns.Log:Info("learn", "my:" .. id, info and info.name or "?", string.format("DoT cut short: %d%% done, per cast %.0f -> %.0f",
+            cov * 100, perCast, perCast / cov))
+        perCast = perCast / cov
+    end
     -- physical spell that only hit enemy players of one armor group this fight: learn that group's armor
     -- as a ratio to our usual per cast, and keep it out of "my:" (that stays the mob baseline)
     local vs = ns.db.pvpArmor and ns.Priors:SchoolOf(id) == "Physical" and ns.Casts:OwnVictims(id)

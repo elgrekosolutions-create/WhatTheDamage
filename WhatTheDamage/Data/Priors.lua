@@ -256,7 +256,7 @@ end
 --- The character-sheet weapon hit (before target armor), cached while readable.
 function Priors:SheetWeaponHit(ranged)
     self:OwnWeaponHit(ranged, nil, true)
-    return weaponCache[ranged and "ranged" or "melee"]
+    return weaponCache[ranged and "ranged" or ("melee:" .. ns.Mitigation:Form())]
 end
 
 --- Our weapon hit on a mob of `level`: sheet x the % of the sheet our real hits did (meter) on mobs of that
@@ -271,9 +271,16 @@ function Priors:OwnWeaponHit(ranged, level, sheetOnly)
         lo, hi = S.Num(a), S.Num(b)
     end
     local key = ranged and "ranged" or "melee"
-    if lo and hi and hi > 0 then weaponCache[key] = (lo + hi) / 2 end
-    if sheetOnly then return weaponCache[key] end
-    local sheet = weaponCache[key]
+    -- the melee sheet changes with the form (cat/bear paws): cached per form, saved per character
+    local ck = ranged and key or ("melee:" .. ns.Mitigation:Form())
+    local saved = WhatTheDamageCharDB and WhatTheDamageCharDB.weaponSheet
+    if WhatTheDamageCharDB and not saved then saved = {}; WhatTheDamageCharDB.weaponSheet = saved end
+    if lo and hi and hi > 0 then
+        weaponCache[ck] = (lo + hi) / 2
+        if saved then saved[ck] = weaponCache[ck] end
+    elseif not weaponCache[ck] and saved then weaponCache[ck] = saved[ck] end
+    if sheetOnly then return weaponCache[ck] end
+    local sheet = weaponCache[ck]
     if not sheet then return nil, 0 end
     local band = self.WeaponBand(level)
     local mean, n
@@ -313,6 +320,14 @@ end
 --- ratios there were measured against the bonus alone (~10x too high against bonus + weapon).
 function Priors:RatioKey(spellID)
     return (self:IsWeaponBased(spellID) and "myratiow:" or "myratio:") .. spellID
+end
+
+--- Tooltip parts of a DoT spell: { direct, dot, over, name } or nil.
+function Priors:DotParts(spellID)
+    local d = parseDescription(spellID)
+    if not d then return nil end
+    local info = C_Spell.GetSpellInfo(spellID)
+    return { direct = d.direct, dot = d.dot, over = d.over, name = info and ns.Secret.Str(info.name) }
 end
 
 function Priors:ForOwnDotTick(spellID, duration)

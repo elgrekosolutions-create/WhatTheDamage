@@ -185,6 +185,37 @@ local function countOwnLanded(rec)
         mobLevel = onTarget and ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil }
 end
 
+local fightEndT
+ns:On("PLAYER_REGEN_ENABLED", function() fightEndT = GetTime() end)
+ns:On("PLAYER_REGEN_DISABLED", function() fightEndT = nil end)
+
+--- Share of their full damage (direct + every DoT tick) our `spellID` casts had time to do this fight:
+--- a DoT stops when the mob dies or it's recast, so the meter's per cast is low (Agony loses its big late ticks).
+--- 1 for non-DoTs. Ticks run from each cast to the next cast of it or the end of combat.
+function Casts:OwnDotCoverage(spellID)
+    local P = ns.Priors
+    local d = P.DotParts and P:DotParts(spellID)
+    if not (d and d.dot and d.over and d.over > 0) then return 1 end
+    local interval = P:TickInterval(spellID)
+    local total = math.max(1, math.floor(d.over / interval))
+    local direct = d.direct or 0
+    local agony = (d.name or ""):find("Agony") ~= nil
+    local endT = fightEndT or GetTime()
+    local casts = {}
+    for _, c in ipairs(ownLanded) do if c.id == spellID then casts[#casts + 1] = c.t end end
+    if #casts == 0 then return 1 end
+    local full, got = 0, 0
+    for i, t in ipairs(casts) do
+        local stop = math.min(casts[i + 1] or endT, endT)
+        local k = math.max(0, math.min(total, math.floor((stop - t) / interval + 0.05)))
+        local w = 0
+        for j = 1, k do w = w + (agony and ns.Util.AgonyWeight(j, total) or 1) end
+        full = full + direct + d.dot
+        got = got + direct + d.dot * w / total
+    end
+    return full > 0 and got / full or 1
+end
+
 --- Average level of the mobs our `spellID` casts hit this fight (nil: none known, or players among them).
 function Casts:OwnVictimLevel(spellID)
     local sum, n = 0, 0
@@ -291,7 +322,7 @@ local function finish(unit, landed, eventSpellID)
         -- is already on the bar (log 12-01 05:02 learned a 0.00s "flight"); other melee ones hit now
         local info = waits and rec.spellID and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(rec.spellID)
         local maxRange = info and ns.Secret.Num(info.maxRange)
-        if waits and (nextSwing or (maxRange and maxRange > 0 and maxRange <= 5)) then
+        if waits and (nextSwing or (maxRange and maxRange <= 5)) then
             waits = false
             if not ns.Swing:IsNextSwing(rec.spellID) then
                 ownInstant[#ownInstant + 1] = { t = rec.landedT, name = rec.name }

@@ -149,7 +149,7 @@ end
 --- Instant and over-time parts of one of our casts (tooltip shares; the meter gives one total
 --- per spell, so the split is the tooltip's). nil, nil for anything that is not a hybrid spell.
 local function split(key, mean)
-    local kind, id = key:match("^(my%a*):(%d+)$")
+    local kind, id = key:match("^(my%a*):(%d+)")  -- also "my:707@r1" (spec keys)
     id = tonumber(id)
     if not id or not mean then return nil, nil end
     local share

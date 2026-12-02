@@ -85,6 +85,17 @@ local function learnTaken(sp, fightDuration, fctx)
     if not amount or amount <= 0 then return end
     amount = fullAmount(sp, amount, "taken")
     local class = S.Str(d.classification) or "normal"
+    local isPlayer = S.Bool(d.isMob) == false or nil
+    -- our own damage to ourselves (Life Tap, Hellfire, falling): not an enemy
+    if isPlayer and name and ((name:gsub(" ", "-", 1)) == ns.Util.FullName("player") or name == S.Str(UnitName("player"))) then
+        return
+    end
+    if name and name ~= "" and isPlayer then
+        -- an enemy player (battlegrounds: often hit us from beyond nameplate range, so never remembered)
+        local p = ns.Units:NotePlayerFromMeter(name, S.Str(d.unitClassFilename))
+        -- class unknown (secret when their plate was read, not in the meter entry): the class whose spell it is
+        if p and not p.class and id ~= MELEE_SPELL then p.class = ns.EnemyPower:ClassOf(id) end
+    end
 
     if id ~= MELEE_SPELL then
         ns.store.damaging[id] = true
@@ -140,7 +151,7 @@ local function learnTaken(sp, fightDuration, fctx)
         local armor = ns.Mitigation:PlayerArmor()
         local meta = { name = "Melee", kind = "melee", srcName = name, classification = class,
             level = seenMob and seenMob.level, plevel = S.Num(UnitLevel("player")), armor = armor,
-            zone = S.Str(GetRealZoneText()), form = ns.Mitigation:Form() }
+            zone = S.Str(GetRealZoneText()), form = ns.Mitigation:Form(), player = isPlayer }
         if ns.db.devMode and seenMob and armor then
             local fitted = ns.Priors:FittedMelee(seenMob.level, class)
             local dr = ns.Mitigation:ArmorDR(armor, seenMob.level)
@@ -175,17 +186,37 @@ local function learnTaken(sp, fightDuration, fctx)
             end
         end
         local key = "rate:name:" .. name .. ":" .. id
-        ns.Samples:Add(key, amount / fightDuration, 1, { name = name, kind = "rate", srcName = name, classification = class })
+        ns.Samples:Add(key, amount / fightDuration, 1, { name = name, kind = "rate", srcName = name,
+            classification = class, player = isPlayer, zone = S.Str(GetRealZoneText()) })
         ns.Log:Info("learn", key, "dps=" .. math.floor(amount / fightDuration + 0.5))
     end
 end
+
+--- Is `perCast` believable for one cast of our spell `id`? Reactive spells (Thorns) never are; anything
+--- above MAX_TOOLTIP_RATIO x the tooltip is a miscount (procs, missed casts, merged ranks). Logs why not.
+local function plausibleOwn(key, id, perCast, name)
+    if ns.Priors:IsReactive(id) then
+        ns.Log:Info("learn", key, name or "?", "skipped: reactive spell (hits attackers / procs), total / casts isn't one hit")
+        return false
+    end
+    local tip = ns.Casts:OwnTooltipAvg(id) or ns.Priors:TooltipTotal(id)
+    if tip and tip > 0 and perCast > ns.Priors.MAX_TOOLTIP_RATIO * tip then
+        ns.Log:Warn("learn", key, name or "?", string.format("rejected: %.0f per cast is %.1fx its tooltip %.0f",
+            perCast, perCast / tip, tip))
+        return false
+    end
+    return true
+end
+ns.DamageMeter.PlausibleOwn = plausibleOwn
 
 --- Our own damage: meter total per spell / how many times we landed it this fight = per cast.
 --- Our healing: meter HealingDone total per spell / our casts of it = healing per cast.
 local function learnHeal(sp)
     local S = ns.Secret
     local id, amount = S.Num(sp.spellID), S.Num(sp.totalAmount)
-    if not id or not amount or amount <= 0 or not ns.Priors:OwnHot(id) then return end
+    -- every heal we cast (direct ones too: Holy Light, Lay on Hands), so the explorer lists them; only
+    -- HoTs are drawn (OwnHots). Procs with no cast of their own (casts = 0) are skipped below.
+    if not id or not amount or amount <= 0 then return end
     amount = fullAmount(sp, amount, "heal")
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 and ns.Priors.RANGED_AUTO[id] then
@@ -194,6 +225,7 @@ local function learnHeal(sp)
     end
     if casts <= 0 then return end
     local info = C_Spell.GetSpellInfo(id)
+    if not plausibleOwn("myheal:" .. id, id, amount / casts, info and info.name) then return end
     ns.Samples:Add("myheal:" .. id, amount / casts, 1, { name = info and info.name, kind = "myheal" })
     ns.Log:Info("learn", ns.Samples:WriteKey("myheal:" .. id), info and info.name or "?", "perCast=" .. math.floor(amount / casts + 0.5),
         "total=" .. amount, "casts=" .. casts)
@@ -340,6 +372,7 @@ local function learnDone(sp, fightDuration)
             return -- keep player fights out of the mob baseline
         end
     end
+    if not plausibleOwn("my:" .. id, id, perCast, info and info.name) then return end
     ns.Samples:Add("my:" .. id, perCast, 1, { name = info and info.name, kind = "mycast" })
     -- weapon-based (Raptor Strike = weapon hit + bonus, Auto Shot = weapon hit): learn the WEAPON part,
     -- shared by every such spell; a % of (bonus + weapon) went wrong whenever the weapon hit was unknown
@@ -380,6 +413,52 @@ local function noteDoneIDs(spells)
     ns.DamageMeter.doneIDs = ids
 end
 
+-- Meter totals are per SESSION, and a session can span many of our fights (battlegrounds: the whole match,
+-- log 12-02 WSG 80s/548s vs ~10s fights). Learning the running total each fight re-counted earlier fights
+-- (enemy rates inflated, ally per second tiny and repeated). So each entry's last total is kept and only
+-- the change since the previous read is learned. A new session (shorter than the last read's, or no
+-- longer than this fight) starts from zero. An entry first seen in a long session whose start we didn't
+-- read (after a /reload mid-battleground) is only remembered: false = "baseline, learn nothing".
+local snaps, snapDur = {}, nil
+local function newSession(dur, fightDuration)
+    if not dur then wipe(snaps); snapDur = nil; return end -- no session info: every read stands alone
+    if not snapDur or dur + 1 < snapDur or (fightDuration and dur <= fightDuration + 4) then wipe(snaps) end
+    snapDur = dur
+end
+
+--- Amount of meter entry `sp` (with overkill) added since the last read; false when first seen in a long
+--- session (unknown start), nil when unreadable. `scope` separates meter types / sources.
+local function meterDelta(scope, sp, fightDuration)
+    local S = ns.Secret
+    local id, total = S.Num(sp.spellID), S.Num(sp.totalAmount)
+    if not id or not total then return nil end
+    local d = sp.combatSpellDetails
+    local who = type(d) == "table" and not S.Is(d) and S.Str(d.unitName) or S.Str(sp.creatureName) or ""
+    local full = total + math.max(0, S.Num(sp.overkillAmount) or 0)
+    local key = scope .. "|" .. id .. "|" .. who
+    local last = snaps[key]
+    snaps[key] = full
+    if last then return math.max(0, full - last) end
+    -- first sight: the whole total belongs to this fight only when the session is this fight
+    if snapDur and fightDuration and snapDur > fightDuration + 4 then return false end
+    return full
+end
+ns.DamageMeter.Delta = meterDelta
+ns:On("PLAYER_ENTERING_WORLD", function() wipe(snaps); snapDur = nil end)
+
+--- A view of `sp` whose amounts are only this fight's (`amount`, overkill folded in). amountPerSecond is
+--- dropped when it describes a longer session (it would give a wrong active time).
+local function fightView(sp, amount)
+    local S = ns.Secret
+    if amount == S.Num(sp.totalAmount) then return sp end
+    local v = setmetatable({ totalAmount = amount, overkillAmount = 0, amountPerSecond = false }, { __index = sp })
+    local d = sp.combatSpellDetails
+    if type(d) == "table" and not S.Is(d) then
+        v.combatSpellDetails = setmetatable({ amount = amount }, { __index = d })
+    end
+    return v
+end
+
 local function readType(typeName, sessionType, learn, fightDuration, fctx)
     local dmType = Enum.DamageMeterType and Enum.DamageMeterType[typeName]
     if not dmType then
@@ -399,29 +478,45 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
     end
     ns.Log:Info("fight", typeName, "total=", src.totalAmount, "spells=", #spells,
         "meterDuration=", meterDuration, "ourFight=", fightDuration)
-    if typeName == "DamageDone" and learn and meterDuration and fightDuration and meterDuration > fightDuration + 4 then
-        -- the meter's session spans more than our fight (log 12-01 05:31: 14s vs 5.6s, two pulls merged):
-        -- its totals include casts we already counted and reset -> per cast 2-3x too high. Skip.
-        ns.Log:Info("learn", "own damage skipped: meter session longer than our fight",
-            string.format("%.0fs vs %.1fs", meterDuration, fightDuration))
-        learn = nil
+    -- (a session longer than our fight, log 12-01 05:31 / 12-02 WSG: only the change since the last read
+    -- is learned, see meterDelta; before that, own damage was skipped and enemy rates double-counted)
+    -- this fight's part of each entry (computed once, now: the next read moves the snapshot)
+    local amounts, baseline = {}, 0
+    for i, sp in ipairs(spells) do
+        amounts[i] = meterDelta(typeName, sp, fightDuration)
+        if amounts[i] == false then baseline = baseline + 1 end
     end
+    local function thisFight(i) return amounts[i] and amounts[i] > 0 end
     if fctx then
-        -- fight-wide melee context for hit counting (see learnTaken)
-        local onlyMelee, meleeTotal = #spells > 0, 0
-        for _, sp in ipairs(spells) do
-            local sid, tot = ns.Secret.Num(sp.spellID), ns.Secret.Num(sp.totalAmount)
-            if sid ~= MELEE_SPELL then onlyMelee = false elseif tot then meleeTotal = meleeTotal + tot end
+        -- fight-wide melee context for hit counting (see learnTaken); only entries that grew this fight
+        local onlyMelee, meleeTotal, any = true, 0, false
+        for i, sp in ipairs(spells) do
+            if thisFight(i) then
+                any = true
+                if ns.Secret.Num(sp.spellID) ~= MELEE_SPELL then onlyMelee = false else meleeTotal = meleeTotal + amounts[i] end
+            end
         end
+        onlyMelee = onlyMelee and any
         fctx.onlyMelee, fctx.meleeTotal = onlyMelee and fctx.unreadable == 0, meleeTotal
         -- distinct non-melee spells per source: one spell = all that source's casts were it
         local spellsBy = {}
-        for _, sp in ipairs(spells) do
+        for i, sp in ipairs(spells) do
             local sid, d = ns.Secret.Num(sp.spellID), sp.combatSpellDetails
             local who = type(d) == "table" and not ns.Secret.Is(d) and ns.Secret.Str(d.unitName)
-            if sid and sid ~= MELEE_SPELL and who then spellsBy[who] = (spellsBy[who] or 0) + 1 end
+            if thisFight(i) and sid and sid ~= MELEE_SPELL and who then spellsBy[who] = (spellsBy[who] or 0) + 1 end
         end
         fctx.spellsBy = spellsBy
+        -- this fight's damage per source + ability, for Calibrate (per-hit values from the hit count)
+        local entries = {}
+        for i, sp in ipairs(spells) do
+            local sid, d = ns.Secret.Num(sp.spellID), sp.combatSpellDetails
+            local who = type(d) == "table" and not ns.Secret.Is(d) and ns.Secret.Str(d.unitName)
+            if thisFight(i) and sid and who and who ~= "" then
+                entries[#entries + 1] = { name = who, id = sid, amount = amounts[i],
+                    player = ns.Secret.Bool(d.isMob) == false }
+            end
+        end
+        fctx.entries = entries
     end
     local saved = {}
     for i, sp in ipairs(spells) do
@@ -431,8 +526,14 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
             "total=", sp.totalAmount, "from=", sp.creatureName)
         if i == 1 and ns.db.debug then dumpTable(typeName .. ".spell1", sp) end
         -- learning (sample writes, logging) runs in the background queue, a few entries per frame
-        if learn then ns.Util.Queue(function() learn(sp, fightDuration, fctx) end) end
+        if learn and thisFight(i) then
+            local view = fightView(sp, amounts[i])
+            ns.Util.Queue(function() learn(view, fightDuration, fctx) end)
+        end
         saved[#saved + 1] = { id = id, total = ns.Secret.Num(sp.totalAmount), from = ns.Secret.Str(sp.creatureName) }
+    end
+    if baseline > 0 then
+        ns.Log:Info("learn", typeName, baseline .. " entries first seen mid-session: kept as baseline, not learned")
     end
     return saved
 end
@@ -470,6 +571,115 @@ local function learnEnemyCasts(agg)
     ns.Log:Info("learn", zoneKey, "perCast=" .. math.floor(agg.total / count + 0.5), "casts=" .. count, "dmg=" .. agg.total)
 end
 
+--- Rank the group by the meter's session totals (battlegrounds: the whole match so far) and save each
+--- member's standing: { dmg, heal = rank or nil, n, zone, pvp, match, t }. Ours goes to store.myStanding.
+--- `match` = zone + session start, so standings from one match are compared with each other only.
+function ns.DamageMeter.Standings(board, sessionType)
+    if #board < 2 then return end
+    local S = ns.Secret
+    local dur = C_DamageMeter.GetSessionDurationSeconds and S.Num(C_DamageMeter.GetSessionDurationSeconds(sessionType)) or 0
+    local zone = S.Str(GetRealZoneText()) or "?"
+    local _, kind = IsInInstance()
+    local now = time()
+    local match = zone .. "@" .. math.floor((now - dur) / 60)
+    local function rank(field)
+        local list = {}
+        for _, b in ipairs(board) do if b[field] > 0 then list[#list + 1] = b end end
+        table.sort(list, function(a, c) return a[field] > c[field] end)
+        for i, b in ipairs(list) do b[field .. "Rank"] = i end
+    end
+    rank("dmg"); rank("heal")
+    local me = ns.Util.FullName("player")
+    for _, b in ipairs(board) do
+        local st = { dmg = b.dmgRank, heal = b.healRank, n = #board, zone = zone, pvp = kind == "pvp" or nil,
+            match = match, t = now, dmgTotal = b.dmg, healTotal = b.heal }
+        if b.name == me then ns.store.myStanding = st
+        else
+            local p = ns.Units:Ally(b.name)
+            if p then p.standing = st end
+        end
+    end
+    ns.Log:Info("learn", "standings", zone, #board .. " players", "me: dmg #" .. tostring(ns.store.myStanding
+        and ns.store.myStanding.match == match and ns.store.myStanding.dmg) .. " heal #" .. tostring(ns.store.myStanding
+        and ns.store.myStanding.match == match and ns.store.myStanding.heal))
+end
+
+--- Allied players (party/raid/battleground): what each of their spells did since the last read (deltas,
+--- see meterDelta): "ally:" / "allyheal:" = per second of our fight, "allycast:" / "allyhealcast:" = per cast
+--- when we counted their casts (party/raid UNIT_SPELLCAST_SUCCEEDED).
+local function learnAllies(sessionType, fightDuration)
+    local S = ns.Secret
+    local n = GetNumGroupMembers and GetNumGroupMembers() or 0
+    if n == 0 or not fightDuration or fightDuration < 3 then ns.Units:ResetAllyCasts(); return end
+    local types = { { "DamageDone", "ally:", "allycast:" }, { "HealingDone", "allyheal:", "allyhealcast:" } }
+    local prefix = IsInRaid() and "raid" or "party"
+    local me = ns.Util.FullName("player")
+    -- meter session totals per group member (us too), ranked after the last member is read
+    local board = {}
+    local function total(guid, typeName)
+        local dmType = Enum.DamageMeterType and Enum.DamageMeterType[typeName]
+        local ok, src = pcall(C_DamageMeter.GetCombatSessionSourceFromType, sessionType, dmType, guid)
+        return ok and type(src) == "table" and S.Num(src.totalAmount) or 0
+    end
+    ns.Util.Queue(function()
+        local guid = S.Str(UnitGUID("player"))
+        if guid and me then board[#board + 1] = { name = me, dmg = total(guid, "DamageDone"), heal = total(guid, "HealingDone") } end
+    end)
+    for i = 1, n do
+        ns.Util.Queue(function()
+            local unit = prefix .. i
+            -- (UnitIsUnit is secret in battlegrounds: "not false" skipped EVERY member there; names decide)
+            if not UnitExists(unit) or S.Bool(UnitIsUnit(unit, "player")) == true then return end
+            local guid, name, realm = S.Str(UnitGUID(unit)), UnitName(unit)
+            name, realm = S.Str(name), S.Str(realm)
+            if not guid or not name then return end
+            local full = (realm and realm ~= "") and (name .. "-" .. realm) or name
+            if full == me then return end
+            board[#board + 1] = { name = full, dmg = total(guid, "DamageDone"), heal = total(guid, "HealingDone") }
+            local who = ns.Units:Ally(full)
+            local learned, perCast, firstSight = 0, 0, 0
+            for _, t in ipairs(types) do
+                local dmType = Enum.DamageMeterType and Enum.DamageMeterType[t[1]]
+                local ok, src = pcall(C_DamageMeter.GetCombatSessionSourceFromType, sessionType, dmType, guid)
+                if ok and type(src) == "table" and type(src.combatSpells) == "table" then
+                    for _, sp in ipairs(src.combatSpells) do
+                        local id = S.Num(sp.spellID)
+                        local amount = id and ns.DamageMeter.Delta(t[1] .. ":" .. guid, sp, fightDuration)
+                        if amount == false then firstSight = firstSight + 1 end
+                        if amount and amount > 0 then
+                            local info = C_Spell.GetSpellInfo(id)
+                            local meta = { name = info and info.name, kind = "ally", srcName = full, level = who and who.level }
+                            ns.Samples:Add(t[2] .. full .. ":" .. id, amount / fightDuration, 1, meta)
+                            learned = learned + 1
+                            local casts = ns.Units:AllyCasts(full, id)
+                            if casts > 0 then
+                                local sane, est = ns.EnemyPower:AllySane(id, full, amount / casts)
+                                if sane then
+                                    ns.Samples:Add(t[3] .. full .. ":" .. id, amount / casts, 1, meta)
+                                    if t[3] == "allycast:" then ns.EnemyPower:LearnAlly(full, who and who.level, id, amount / casts) end
+                                    perCast = perCast + 1
+                                else
+                                    ns.Log:Info("learn", "ally", full, id, "perCast rejected",
+                                        math.floor(amount / casts + 0.5), "model=" .. math.floor(est + 0.5), "casts=" .. casts)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if learned > 0 or firstSight > 0 then
+                ns.Log:Info("learn", "ally", full, "spells=" .. learned, "perCast=" .. perCast,
+                    "baseline=" .. firstSight, string.format("fight=%.0fs", fightDuration))
+            end
+        end)
+    end
+    ns.Util.Queue(function() ns.DamageMeter.Standings(board, sessionType) end)
+    ns.Util.Queue(function()
+        local unreadable = ns.Units:ResetAllyCasts()
+        if unreadable > 0 then ns.Log:Info("learn", "allyCasts unreadable=" .. unreadable) end
+    end)
+end
+
 local function read(fightDuration, fctx)
     if not C_DamageMeter then
         ns.Log:Warn("meter", "C_DamageMeter not available")
@@ -478,6 +688,8 @@ local function read(fightDuration, fctx)
     local sessionEnum = Enum.DamageMeterSessionType
     ns.Log:Info("meter", "SessionType enum:", enumKeys(sessionEnum))
     local sessionType = sessionEnum and (sessionEnum.Current or sessionEnum.Last or 1) or 1
+    newSession(C_DamageMeter.GetSessionDurationSeconds
+        and ns.Secret.Num(C_DamageMeter.GetSessionDurationSeconds(sessionType)), fightDuration)
     local entry = {
         t = time(), zone = GetRealZoneText(),
         version = ns.version, build = ns.build,
@@ -489,12 +701,15 @@ local function read(fightDuration, fctx)
             ns.Util.Queue(function()
                 ns.DamageMeter.castAgg = nil
                 if fightDuration then learnEnemyCasts(agg) end
+                -- after melee/casts were learned this fight: they count as known sources
+                if fightDuration and fctx then ns.Calibrate:Fight(fctx) end
             end)
             return r
         end)(),
         done = readType("DamageDone", sessionType, learnDone, fightDuration),
         healed = readType("HealingDone", sessionType, learnHeal, fightDuration),
     }
+    if fightDuration then learnAllies(sessionType, fightDuration) else ns.Units:ResetAllyCasts() end
     -- reset own cast counts only after the queued learnDone jobs have used them
     if fightDuration then ns.Util.Queue(function() ns.Casts:ResetOwnCounts() end) end
     local log = ns.store.meter
@@ -527,3 +742,22 @@ ns:On("PLAYER_REGEN_ENABLED", function()
 end)
 
 ns.DamageMeter.Read = read
+
+-- v12 cleanup (Config sets the flag; spell tooltips are only readable once logged in): drop own per-cast
+-- data of reactive spells, learned as total / casts before plausibleOwn existed (Thorns 417 on a 17 tooltip)
+ns:On("ID_LOGIN", function()
+    if not ns.store.cleanReactive then return end
+    ns.Util.Queue(function()
+        local dropped = {}
+        for key in pairs(ns.store.samples) do
+            local id = tonumber(key:match("^my%a*:(%d+)"))
+            if id and ns.Priors:IsReactive(id) then
+                ns.store.samples[key] = nil
+                dropped[#dropped + 1] = key
+            end
+        end
+        ns.store.cleanReactive = nil
+        ns.Samples:ClearCache()
+        ns.Log:Info("learn", "v12 cleanup: dropped reactive-spell own data:", #dropped > 0 and table.concat(dropped, " ") or "none")
+    end)
+end)

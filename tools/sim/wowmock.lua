@@ -266,6 +266,27 @@ GameTooltip = newFrame("GameTooltip", "GameTooltip")
 function GameTooltip_Hide() end
 ColorPickerFrame = newFrame("Frame", "ColorPickerFrame")
 UISpecialFrames = {}
+-- ScrollBox lists: the data provider's first rows are built with the view's initializer (so row code runs)
+function CreateScrollBoxListLinearView()
+    local v = {}
+    function v.SetElementExtent() end
+    function v.SetElementInitializer(self, _, fn) self.init = fn end
+    return v
+end
+ScrollUtil = { InitScrollBoxListWithScrollBar = function(box, _, view) box._view = view end }
+function CreateDataProvider(t) return { items = t or {} } end
+ScrollBoxConstants = { RetainScrollPosition = true }
+function Frame:SetDataProvider(dp)
+    self._rows = self._rows or {}
+    for i, item in ipairs(dp.items) do
+        if i > 40 then break end
+        local row = self._rows[i] or newFrame("Button", nil, self)
+        self._rows[i] = row
+        if self._view and self._view.init then self._view.init(row, item) end
+    end
+    for i = #self._rows, math.min(#dp.items, 40) + 1, -1 do self._rows[i] = nil end -- shown rows only
+end
+function Frame:ForEachFrame(fn) for _, r in ipairs(self._rows or {}) do fn(r) end end
 SlashCmdList = {}
 Settings = {
     RegisterCanvasLayoutCategory = function(panel, name) return { GetID = function() return name end } end,
@@ -307,7 +328,7 @@ local function healthSecret() return M.secretHealth end
 function UnitExists(u) return U(u) ~= nil end
 function UnitHealth(u) local x = U(u); return maybeSecret(x and x.health or 0, healthSecret()) end
 function UnitHealthMax(u) local x = U(u); return maybeSecret(x and x.max or 0, M.secretHealth and x ~= M.units.player) end
-function UnitName(u) local x = U(u); return x and x.name end
+function UnitName(u) local x = U(u); if x then return x.name, x.realm end end
 function UnitGUID(u) local x = U(u); return x and x.guid end
 function UnitLevel(u) local x = U(u); return x and x.level or 0 end
 function UnitClassification(u) local x = U(u); return x and (x.classification or "normal") end
@@ -360,6 +381,8 @@ end
 LE_PARTY_CATEGORY_HOME, LE_PARTY_CATEGORY_INSTANCE = 1, 2
 M.raid, M.guild, M.channels = false, false, {}
 function IsInRaid() return M.raid end
+M.groupSize = 0
+function GetNumGroupMembers() return M.groupSize end
 function IsInGuild() return M.guild end
 function GetChannelName(name) return M.channels[name] or 0, name end
 function Ambiguate(name) return (name:gsub("%-.*$", "")) end
@@ -433,10 +456,12 @@ C_UnitAuras = {
 Enum = { DamageMeterType = { DamageTaken = 7, DamageDone = 0, HealingDone = 2 }, DamageMeterSessionType = { Overall = 0, Current = 1 } }
 M.meterSpells = {}
 M.meterDone = {}
+M.meterByGuid = {} -- [guid] = { [dmType] = spells }: another group member's meter entries
 C_DamageMeter = {
     GetSessionDurationSeconds = function() return M.sessionDuration end,
-    GetCombatSessionSourceFromType = function(_, dmType)
-        local list = dmType == Enum.DamageMeterType.DamageTaken and M.meterSpells
+    GetCombatSessionSourceFromType = function(_, dmType, guid)
+        local byGuid = M.meterByGuid and M.meterByGuid[guid]
+        local list = byGuid and (byGuid[dmType] or {}) or dmType == Enum.DamageMeterType.DamageTaken and M.meterSpells
             or dmType == Enum.DamageMeterType.HealingDone and M.meterHealed or M.meterDone
         local total = 0
         for _, s in ipairs(list) do total = total + s.totalAmount end

@@ -79,6 +79,9 @@ local function parseDescription(spellID)
     if text and text ~= "" then
         text = text:gsub(",", "")
         local dotAmt, over = text:match("(%d+)%s+[%a ]-damage over (%d+%.?%d*) sec")
+        -- "Heals the target of 370 damage over 15 sec." (Renew): a HoT worded like a DoT
+        local healOf = text:find("[Hh]eals? [%a ]-of %d+ damage") ~= nil
+        if healOf then dotAmt, over = nil, nil end
         local lo, hi = text:match("(%d+)%s+to%s+(%d+)")
         local direct = lo and (tonumber(lo) + tonumber(hi)) / 2 or nil
         if not direct then
@@ -177,6 +180,33 @@ function Priors:IsArea(spellID)
     t = t:lower()
     return (t:find("all enemies") or t:find("enemies within") or t:find("nearby enemies")
         or t:find("enemies in") or t:find("in a cone") or t:find("enemies in front")) and true or false
+end
+
+--- True for spells that damage or heal in reaction to something, many times per cast (Thorns "damage to
+--- attackers when hit", Lightning Shield, Fire Shield, Retribution Aura, Holy Shield, Earth Shield): the
+--- meter's total / casts is dozens of procs, never one hit (Thorns learned 417 per cast on a 17 tooltip).
+function Priors:IsReactive(spellID)
+    local t = self:DescriptionText(spellID)
+    if not t then return false end
+    t = t:lower()
+    -- ("strikes a " with the space: Hammer of Wrath "a hammer that strikes an enemy" is a normal spell)
+    for _, pat in ipairs({ "attacker", "when hit", "strikes a ", "strikes the caster", "hits the caster",
+        "against the caster", "is struck", "when struck", "when blocked", "takes damage" }) do
+        if t:find(pat, 1, true) then return true end
+    end
+    return false
+end
+
+--- Most one cast of our spell can plausibly do, as a multiple of its tooltip (which already holds our spell
+--- power and the whole DoT/HoT): crits, buffs and debuffs stay well under it (log22: Arcane Wrath ~1.5x).
+Priors.MAX_TOOLTIP_RATIO = 4
+
+--- Tooltip total of one cast (direct + over time), or nil.
+function Priors:TooltipTotal(spellID)
+    local d = parseDescription(spellID)
+    if not d then return nil end
+    local t = (d.direct or 0) + (d.dot or 0) + (d.hot or 0) + (d.shield or 0)
+    return t > 0 and t or nil
 end
 
 function Priors:DescriptionText(spellID)

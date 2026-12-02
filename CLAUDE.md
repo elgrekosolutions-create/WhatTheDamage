@@ -136,6 +136,41 @@ directory. CurseForge/Wago pick it automatically.
   Whispers only from friends/guild/group/share partner unless `share.accept.strangers`.
   Nothing is sent in combat, and received data is processed after combat. Addon-message limits in Midnight
   instances are UNCONFIRMED.
+- Meter names players "Name Surname"; we save "Name-Surname" (`Units` lookup handles both, log 12-02 WSG). Enemy players
+  the meter reports (`isMob=false`, `unitClassFilename`) but we never saw on a plate are saved without a level
+  (`Units:NotePlayerFromMeter`). Allies (party/raid/BG, friendly plates) go to `WhatTheDamageDB.allies`; after each fight
+  their meter DamageDone/HealingDone per spell is learned per second of the session as `ally:`/`allyheal:<name>:<id>`
+  (Explorer "Allied players", not shared). Per-guid meter queries for group members: UNCONFIRMED.
+  Ally casts are counted from party/raid UNIT_SPELLCAST_SUCCEEDED (readable ID in BG combat UNCONFIRMED, logged
+  `allyCasts unreadable=N`): when the meter session is this fight, per cast = `allycast:`/`allyhealcast:`, and
+  spell-power spells solve `sp:ally:<name>` (`EnemyPower:LearnAlly`). Explorer Predicts for allies =
+  `EnemyPower:AllyEstimate` (tooltip base + learned SP, else the class/level gear guess).
+  Guards: a measured ally per cast outside 1/3..3x the model is dropped (`AllySane`, miscounted casts); ally SP is
+  capped at 3x the gear guess + 50; Samples' own median outlier guard (0.5-2x, after 4 samples) applies on top.
+- Gear curves (EnemyPower, player data 2026-12-02, other levels interpolated/UNCONFIRMED): spell power ~120 at
+  level 40, healing power = 1.4x spell power, attack power ~350 at 40. Weapon hit prior = (0.75 x level weapon dps
+  + AP/14) x 2.8 s (replaced the mob-melee x class multiplier guess; affects enemy players too).
+- Meter sessions can span many fights (battlegrounds: the whole match). `DamageMeter` keeps each entry's last total
+  (`meterDelta`, per type/source/spell/name) and learns only the change since the previous read; a session no longer
+  than the fight starts fresh; an entry first seen mid-session (after /reload in a BG) is a baseline only.
+  Applies to taken, done, healing and allies (before 12-02: enemy rates re-counted earlier fights, v11 dropped ally:).
+- Samples from player sources carry `player = true`; `build-seed` skips them, plr/ally keys, names in the SV's
+  players/allies and `tools/seed/exclude-names.txt` (players learned before the flag). Never ship player names.
+- Meter standings (`DamageMeter.Standings`): after each group fight everyone (us too) is ranked by the meter's session
+  totals for damage and healing; saved as `allies[name].standing` / `store.myStanding` = { dmg, heal, n, zone, pvp,
+  match = zone@session start, t }. In battlegrounds the session is the match, so the last read = final standing.
+  Inspector Allies tab sorts by it (newest match, best rank) and shows "#2 dmg" / "top 2 damage of 10 in WSG".
+- UnitIsUnit(x, "player") is secret in battlegrounds: compare names (`Util.FullName`) to tell us apart.
+- Calibration (`Model/Calibrate.lua`): enemy players' casts can't be counted in battlegrounds, but hits on US can
+  (Misses.fight.wounds). Per fight: k = sum(meter total_i x hitsPerCast_i / model_i) / (wounds - hits of known
+  sources); model_i = EnemyPower:Raw after our armor/resist (`Cal.Defense`), hitsPerCast = 1 direct + DoT ticks,
+  ranged autos = one ranged weapon hit. Learned per player as `pow:plr:<name>` (%) only when they were the only
+  unknown source; 0.2 <= k <= 5; unreadable hits / unknown sources -> fight skipped (`calib` log lines).
+  `EnemyPower:Estimate` uses the factor instead of the class DoneMod. Inspector shows their per-fight abilities as
+  per cast "calibrated" rows. UNCONFIRMED: one UNIT_COMBAT WOUND per DoT tick.
+- Own per-cast sanity (`DamageMeter` `plausibleOwn`, my: and myheal:): reactive spells (`Priors:IsReactive`, tooltip
+  "attackers", "hits the caster", "strikes a "... Thorns, Lightning Shield, Retribution Aura) are never learned per
+  cast; anything > `Priors.MAX_TOOLTIP_RATIO` (4) x the tooltip is rejected with a warning. v12 drops old reactive data.
 - Not done yet: enemy heals (imported, unused), pet abilities.
 
 ## Casts, channels, flight (0.16.0)
@@ -260,6 +295,30 @@ directory. CurseForge/Wago pick it automatically.
 - The tools are in `tools/bin/` (Lua 5.1.5, luac, luacheck 1.2.0).
 - `tools/sim/wowmock.lua` is a mock client: a virtual clock, C_Timer, frames/events, unit state, and secret
   values that error on compare/math/concat. `tools/sim/run.lua` holds the scenarios. Add one for each new behavior.
+- `tools/sim/inspect.lua <SV file> [category] [maxRows]` loads a real SavedVariables file (copy it to `data/live/`)
+  into the mock, with spell names/tooltips from reference/forever/spells.tsv, and dumps every Explorer panel plus
+  health counts (empty panels, rows without class, unnamed spells, wide spreads). Use it to check UI/data issues.
+- Main data window = `UI/Inspector.lua` (Details-style; minimap left-click, `/wtd`, `/wtd data`, `/wtd inspect <name>`):
+  tabs Enemy players / Allies / Mobs / My characters; left = one bar per source (names merged "Name-Surname" ==
+  "Name Surname"), ranked by biggest per hit/cast, then per fight, then per second (never mixed); players from the
+  players/allies stores without data listed greyed after. Right = header + spell bars; click = Explorer:DetailText.
+  The flat table (Explorer) is "Raw data" / `/wtd raw`. Pure data: `Inspector:Sources(mode, filt)`,
+  `:Breakdown(s, spec, {totals}, mode)` (sections Damage / Healing / Predicted / Totals; ranks merged, newest shown;
+  per fight / per second rows hidden unless "Totals" is ticked), `:TooltipLines(r, mode, s, alt)`. Predicted rows =
+  every class family (SpellRanks.families) at their level not seen yet, via EnemyPower. Tabs: My characters first.
+  Filters per tab (class/level/seen; mobs zone/type; allies friend/guild from `players|allies[name].friend/.guild`).
+  Window resizable (size in `db.inspector.w/h`). Check it offline with tools/sim/inspect.lua (prints every tab).
+  Not done (phase 2): per-player stat inference module (spec, gear, AP, crit) feeding predictions; crit split
+  (no crit data from the meter); per fight -> per hit conversion needs cast counts (unknown for enemies).
+- Explorer hides empty categories on open (`NonEmptyCats`; My spells / Everything always shown). Class is a filter
+  (dropdown), not a category. Mob categories (`mob = true`) leave out known players.
+- `tools/sim/validate.lua <SV file>` = REAL-DATA invariants: loads a real SavedVariables file + every Forever tooltip
+  (reference/forever/spells.tsv, effect text only, "(18.8 * 1)" rendered) and checks rules that must always hold
+  (spell base > 0, class predictions bounded at every level, own values vs tooltip, no self/duplicate people,
+  no players in mob panels, every Inspector row/tooltip sane, implied power plausible, player hits vs model).
+  test.bat runs it on data/WhatTheDamage-latest.lua (deploy.bat's copy) when that and the reference exist.
+  run.lua scenarios use data we wrote, so they share our assumptions; add a validate.lua check for every
+  "the real data looked different" bug (meter names, BG sessions, Thorns procs, HoT tooltips, Renew wording).
 - The mock only knows what we taught it. Real API behavior still has to be confirmed in game via the probe/log.
 
 ## Releases (CurseForge / Wago)

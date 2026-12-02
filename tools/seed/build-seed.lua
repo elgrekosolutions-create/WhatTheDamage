@@ -1,21 +1,52 @@
 -- Builds WhatTheDamage/Data/Seed.lua (shipped starter data) from one or more SavedVariables files.
 -- Usage: tools\bin\lua5.1.exe tools\seed\build-seed.lua <SV file> [<SV file> ...]
 -- Accepts WhatTheDamage.lua and old IncomingDamage.lua files. Per key, the copy with the most samples wins.
--- Skips "my:" and "myheal:" keys (the contributor's own spells: depends on their gear/talents, useless to others).
+-- Skips keys about one player (enemy/ally names, plr:/ally:/sp:plr:). Skips "my:" and "myheal:" keys (the contributor's own spells: depends on their gear/talents, useless to others).
 local KEEP = 10 -- values per sample key; small so a user's own learning takes over after a few fights
 local OUT = "WhatTheDamage/Data/Seed.lua"
 
 local samples, damaging, travel, npcSpells, nfiles = {}, {}, {}, {}, 0
+-- names that are players (or test mobs) but were learned before samples carried `player`: one per line
+local EXCLUDE = {}
+local ef = io.open("tools/seed/exclude-names.txt", "r")
+if ef then
+    for line in ef:lines() do
+        line = line:gsub("^%s+", ""):gsub("%s+$", "")
+        if line ~= "" and not line:find("^#") then EXCLUDE[line] = true end
+    end
+    ef:close()
+end
 for _, path in ipairs(arg) do
     WhatTheDamageDB, IncomingDamageDB = nil, nil
     dofile(path)
     local db = WhatTheDamageDB or IncomingDamageDB
     if db then
         nfiles = nfiles + 1
+        -- player names (enemy or ally): their data is about one person, useless to others, and their
+        -- names don't belong in a public file. Saved "Name-Surname", the meter writes "Name Surname".
+        local people = {}
+        for _, list in ipairs({ db.players or {}, db.allies or {} }) do
+            for name in pairs(list) do people[name] = true; people[(name:gsub("%-", " ", 1))] = true end
+        end
+        local function personal(k, e)
+            if e.player then return true end
+            if k:find("^plr") or k:find("^ally") or k:find("^sp:plr:") or k:find("^sp:ally:") then return true end
+            local who = k:match("^rate:name:(.+):%d+$") or k:match("^melee:name:(.+)$") or k:match("^cast:name:(.+)$")
+            return who ~= nil and (people[who] == true or EXCLUDE[who] == true)
+        end
         for k, e in pairs(db.samples or {}) do
-            if not k:find("^my") and not k:find("^tick:") and type(e) == "table" and (e.n or 0) > 0 then
+            if not k:find("^my") and not k:find("^tick:") and not personal(k, e) and type(e) == "table" and (e.n or 0) > 0 then
                 local cur = samples[k]
-                if not cur or e.n > cur.n then samples[k] = e end
+                if not cur or e.n > cur.n then
+                    if e.src and (people[e.src] or EXCLUDE[e.src]) then
+                        -- a shared key (zone) whose last label was a player: keep the data, not the name
+                        local copy = {}
+                        for f, v in pairs(e) do copy[f] = v end
+                        copy.src = nil
+                        e = copy
+                    end
+                    samples[k] = e
+                end
             end
         end
         for id in pairs(db.damaging or {}) do damaging[id] = true end

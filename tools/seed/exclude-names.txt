@@ -1,0 +1,8 @@
+# Sources never shipped in Data/Seed.lua (players learned before samples were flagged `player`, test mobs).
+# One name per line, exactly as in the key ("rate:name:<name>:id", "melee:name:<name>").
+Athrana Felbane
+Coi Kabam
+Embi Horncut
+Nimzowitsch Larsen
+Benny Blaanco
+Dark Caster

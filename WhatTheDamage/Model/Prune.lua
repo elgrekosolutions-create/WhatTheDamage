@@ -94,9 +94,12 @@ function Prune:Run(done)
     local function finish()
         stats.capped = cap(samples, Prune.MAX_KEYS, function(k) return now - lastSeen(samples[k]) end)
         -- enemy players / NPC spell lists: same age rule
-        for name, p in pairs(store.players or {}) do
-            if not p.seen then p.seen = now
-            elseif keep > 0 and now - p.seen > keep then store.players[name] = nil; stats.players = stats.players + 1 end
+        for _, which in ipairs({ "players", "allies" }) do
+            local list = store[which] or {}
+            for name, p in pairs(list) do
+                if not p.seen then p.seen = now
+                elseif keep > 0 and now - p.seen > keep then list[name] = nil; stats.players = stats.players + 1 end
+            end
         end
         local npcSeen = store.npcSeen
         for name in pairs(store.npcSpells) do

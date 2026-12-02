@@ -6,7 +6,7 @@ ns.Config = Config
 
 -- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
 -- (otherwise e.g. v6 would turn devMode on for every new user).
-local SCHEMA = 10
+local SCHEMA = 12
 
 local function migrate(db)
     db.schema = db.schema or 1
@@ -75,6 +75,22 @@ local function migrate(db)
         end
         db.schema = 10
     end
+    if db.schema < 11 then
+        -- v11: in battlegrounds the meter session is the whole match; ally:/allyheal: values were learned
+        -- from its running total every fight (re-counted, divided by the match length). Provably wrong:
+        -- drop them (relearned per fight from meter deltas). Enemy keys keep their data (mixed with good fights).
+        for k in pairs(db.samples or {}) do
+            if k:find("^ally:") or k:find("^allyheal:") then db.samples[k] = nil end
+        end
+        db.schema = 11
+    end
+    if db.schema < 12 then
+        -- v12: reactive spells (Thorns, Lightning Shield...) were learned as meter total / casts = dozens of
+        -- procs per "cast" (Thorns 417 on a 17 tooltip). Provably wrong; tooltips are only readable after
+        -- login, so DamageMeter drops them on ID_LOGIN.
+        db.cleanReactive = true
+        db.schema = 12
+    end
 end
 
 --- Shipped starter data (Data/Seed.lua): fills in keys this user hasn't learned yet. Never overwrites
@@ -121,6 +137,7 @@ ns:On("ADDON_LOADED", function(name)
     db.meter = db.meter or {}       -- C_DamageMeter post-combat dumps
     db.damaging = db.damaging or {} -- [spellID] = true: seen dealing damage (meter), i.e. a real DoT
     db.players = db.players or {}   -- [enemy player name] = { class, level, guid, seen } (Units)
+    db.allies = db.allies or {}     -- [allied player name] = { class, level, guid, seen } (Units)
     db.travel = db.travel or {}     -- [spellID] = { n, avg }: cast end -> hit delay (own spells)
     db.rectFix = db.rectFix or {}           -- [bar key] = { from, to }: Blizzard's late relayout (Overlay)
     db.spellLook = db.spellLook or {}       -- [spellID] = slot: per-spell shade/hue (Colors)

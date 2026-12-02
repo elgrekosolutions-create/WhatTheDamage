@@ -1989,13 +1989,13 @@ scenarios["explorer lists learned data by category, class summary, search"] = fu
     ns.Samples:Add("my:8921", 400, 1, { name = "Moonfire" })
     local mf = ns.Explorer:Rows("mine", "moonfire")[1]
     check(mf and mf.direct == 100 and mf.over == 300, "hybrid spell split into instant + over time")
-    check(#ns.Explorer:Rows("class", nil, "MAGE") == 2 and #ns.Explorer:Rows("class", nil, "ROGUE") == 0, "class filter")
+    check(#ns.Explorer:Rows("power", nil, "MAGE") == 2 and #ns.Explorer:Rows("power", nil, "ROGUE") == 0, "class filter")
     check(#ns.Explorer:Rows("mine", nil, nil, "Me") == 3 and #ns.Explorer:Rows("mine", nil, nil, "Alt") == 0, "source filter")
-    local cls = ns.Explorer:Rows("class")
+    local cls = ns.Explorer:Rows("power")
     check(#cls == 2 and cls[1].class == "MAGE", "enemy player rows carry the class")
     local sum = ns.Explorer:ClassSummary().MAGE
     check(sum and sum.spells == 2 and sum.total / sum.spells == 500, "per-class average")
-    check(#ns.Explorer:Rows("class", "frost") == 1, "search filters")
+    check(#ns.Explorer:Rows("power", "frost") == 1, "search filters")
     local function find(rows, key) for _, r in ipairs(rows) do if r.key == key then return r end end end
     local ogre = find(ns.Explorer:Rows("melee"), "melee:name:Ogre")
     check(ogre and ogre.group == "Ogre" and ogre.name == "Melee per hit", "mob melee row")
@@ -2564,6 +2564,150 @@ scenarios["raid: frames of the hidden layout draw nothing; no net text on group 
     check(visibleBars == 1, "HoT drawn once (visible cell only, not the hidden layout's), got " .. visibleBars)
     check(shownCell:IsVisible(), "the visible cell is the shown one")
     finish("raid layouts", M)
+end
+
+scenarios["battleground: enemy players from the meter, allies learned"] = function()
+    local M, ns = setup({ secret = true })
+    -- an enemy seen on a nameplate is saved as "Name-Surname"; the meter says "Name Surname"
+    M.unit("nameplate2", { name = "Dass", realm = "Fører", guid = "Player-6948-0001", level = 30, isPlayer = true,
+        class = "PRIEST", hostile = true })
+    M.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+    M.unit("party1", { name = "Buddy", realm = "Ally", guid = "Player-6948-0009", level = 30, isPlayer = true,
+        class = "MAGE" })
+    M.groupSize = 1
+    M.fire("GROUP_ROSTER_UPDATE")
+    check(WhatTheDamageDB.allies["Buddy-Ally"] and WhatTheDamageDB.allies["Buddy-Ally"].class == "MAGE", "ally remembered")
+    check(WhatTheDamageDB.players["Buddy-Ally"] == nil, "ally is not an enemy")
+    M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "c1", 133)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "c2", 133)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "c3", 2136)
+    M.descriptions[133] = "Hurls a fiery ball that causes 360 to 380 Fire damage."
+    M.descriptions[2136] = "Blasts the enemy for 60 to 70 Fire damage."
+    M.advance(10)
+    M.meterSpells = {
+        { spellID = 2767, totalAmount = 945, combatSpellDetails = { unitName = "Dass Fører", isMob = false,
+            unitClassFilename = "PRIEST", amount = 945 } },
+        { spellID = 8439, totalAmount = 455, combatSpellDetails = { unitName = "Ruine Yoor", isMob = false,
+            unitClassFilename = "MAGE", amount = 455 } } }
+    M.meterByGuid["Player-6948-0009"] = { [Enum.DamageMeterType.DamageDone] = {
+        { spellID = 133, totalAmount = 800 },
+        -- 5 Fire Blasts but we saw only one cast: 2000 "per cast" is a miscount, ~30x the model
+        { spellID = 2136, totalAmount = 2000 } } }
+    M.sessionDuration = 10
+    M.setCombat(false); M.advance(8)
+    check(ns.Units:Player("Dass Fører") ~= nil, "meter name 'Name Surname' finds the saved 'Name-Surname'")
+    local r = WhatTheDamageDB.players["Ruine-Yoor"]
+    check(r and r.class == "MAGE", "enemy never seen on a plate is saved from the meter")
+    local plr = 0
+    for k in pairs(WhatTheDamageDB.samples) do if k:find("^plr") then plr = plr + 1 end end
+    check(plr == 2, "both enemy players got plr keys, got " .. plr)
+    local a = WhatTheDamageDB.samples["ally:Buddy-Ally:133"]
+    check(a and a.ring[1] == 80, "ally damage per second of session learned, got " .. tostring(a and a.ring[1]))
+    local c = WhatTheDamageDB.samples["allycast:Buddy-Ally:133"]
+    check(c and c.ring[1] == 400, "ally per cast from counted casts (800 / 2), got " .. tostring(c and c.ring[1]))
+    check(WhatTheDamageDB.samples["allycast:Buddy-Ally:2136"] == nil, "implausible ally per cast rejected")
+    local sp = WhatTheDamageDB.samples["sp:ally:Buddy-Ally"]
+    check(sp and sp.ring[1] > 0 and sp.ring[1] < 400, "ally spell power solved and capped, got " .. tostring(sp and sp.ring[1]))
+    check(ns.Units:AllyCasts("Buddy-Ally", 133) == 0, "ally cast counts reset after the read")
+    local rows = ns.Explorer:Rows("allies")
+    check(#rows >= 2, "explorer lists the ally spell per second and per cast, got " .. #rows)
+    local enemyRows = ns.Explorer:Rows("players")
+    check(#enemyRows >= 2, "explorer lists enemy players, got " .. #enemyRows)
+    local leaked
+    for _, r in ipairs(ns.Explorer:Rows("casts")) do if r.key:find("Dass") or r.key:find("Ruine") then leaked = r.key end end
+    check(not leaked, "enemy players are not listed as mob spells, got " .. tostring(leaked))
+    -- second fight in the same battleground: the meter session keeps running and totals add up
+    M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "c4", 133)
+    M.advance(10)
+    M.meterSpells[1].totalAmount, M.meterSpells[1].combatSpellDetails.amount = 1345, 1345 -- +400 this fight
+    M.meterSpells[2].totalAmount, M.meterSpells[2].combatSpellDetails.amount = 455, 455   -- nothing new
+    M.meterByGuid["Player-6948-0009"][Enum.DamageMeterType.DamageDone][1].totalAmount = 1200 -- +400
+    M.sessionDuration = 30
+    M.setCombat(false); M.advance(8)
+    local rate = WhatTheDamageDB.samples["rate:name:Dass Fører:2767"]
+    check(rate and rate.n == 2 and math.abs(rate.ring[2] - 40) < 1,
+        "second fight learns only its own part (400 / 10s), got " .. tostring(rate and rate.ring[2]))
+    local mage = WhatTheDamageDB.samples["rate:name:Ruine Yoor:8439"]
+    check(mage and mage.n == 1, "an entry that didn't grow is not learned again")
+    local a2 = WhatTheDamageDB.samples["ally:Buddy-Ally:133"]
+    check(a2 and a2.n == 2 and math.abs(a2.ring[2] - 40) < 1, "ally per second from this fight only, got " .. tostring(a2 and a2.ring[2]))
+    local c2 = WhatTheDamageDB.samples["allycast:Buddy-Ally:133"]
+    check(c2 and c2.n == 2 and c2.ring[2] == 400, "ally per cast from this fight's delta, got " .. tostring(c2 and c2.ring[2]))
+    -- inspector (Details-style): one entry per person, allies listed even before their data comes back
+    local I = ns.Inspector
+    local enemies = I:Sources("enemies")
+    local dass
+    for _, s in ipairs(enemies) do if s.name == "Dass Fører" then dass = s end end
+    check(dass and dass.class == "PRIEST" and #dass.rows >= 2, "inspector: Dass is one source with their spells")
+    local allies = I:Sources("allies")
+    check(allies[1] and allies[1].name == "Buddy Ally" and not allies[1].noData, "inspector: ally listed with data")
+    WhatTheDamageDB.allies["Newbie-Friend"] = { class = "PRIEST", level = 30, seen = time() }
+    local withNew = I:Sources("allies")
+    check(#withNew == 2 and withNew[2].noData, "inspector: seen ally without data listed after the ones with data")
+    M.descriptions[1004] = "Smite an enemy for 158 to 178 Holy damage."
+    local items, totals = I:Breakdown(dass, nil, {}, I.MODES[2])
+    check(items[1] and items[1].header, "inspector: list starts with a section header")
+    local hasRate = false
+    for _, r in ipairs(items) do if r.key and r.key:find("^rate:") then hasRate = true end end
+    check(hasRate and totals > 0, "inspector: nothing per hit -> per fight / per second rows shown anyway")
+    local withTotals = I:Breakdown(dass, nil, { totals = true }, I.MODES[2])
+    check(#withTotals == #items, "inspector: same rows when totals are asked for")
+    local predictedRows = 0
+    for _, r in ipairs(items) do if r.predicted then predictedRows = predictedRows + 1 end end
+    check(predictedRows > 0, "inspector: priest spells not seen yet are predicted")
+    local lines = I:TooltipLines(withTotals[#withTotals], I.MODES[2], dass, true)
+    check(#lines > 3, "inspector: tooltip has a breakdown")
+    check(#I:Sources("enemies", { class = "MAGE" }) == 1, "inspector: class filter")
+    check(#I:Sources("enemies", { seen = 1 }) >= 0, "inspector: recency filter runs")
+    WhatTheDamageDB.allies["Buddy-Ally"].guild = true
+    check(#I:Sources("allies", { social = "guild" }) == 1, "inspector: guild filter")
+    check(I.MODES[1].id == "me", "inspector: my characters is the first tab")
+    local st = WhatTheDamageDB.allies["Buddy-Ally"].standing
+    check(st and st.dmg == 1 and st.n == 2, "meter standing saved for the ally (#1 damage of 2)")
+    check(I.StandingText(st):find("top 1 damage of 2"), "standing text, got " .. tostring(I.StandingText(st)))
+    WhatTheDamageDB.allies["Me"] = { class = "WARRIOR", seen = time() }
+    ns:Fire("ID_LOGIN")
+    check(WhatTheDamageDB.allies["Me"] == nil, "we are never our own ally")
+    -- calibration: Dass (priest 30) Smites us 3 times for 300 = 900; we counted 3 hits -> factor = 300 / model
+    local smiteModel = ns.Calibrate:Expect("Dass Fører", { class = "PRIEST", level = 30 }, 1004)
+    local k = ns.Calibrate:Fight({ wounds = 3, unreadable = 0,
+        entries = { { name = "Dass Fører", id = 1004, amount = 900, player = true } } })
+    check(k and math.abs(k - 300 / smiteModel) < 0.01, "calibration factor = 300 / model per cast, got " .. tostring(k))
+    local scale = ns.Calibrate:Scale("Dass Fører")
+    check(scale and math.abs(scale - k) < 0.02, "factor learned per player, got " .. tostring(scale))
+    check(ns.Calibrate:Fight({ wounds = 3, unreadable = 1, entries = { { name = "Dass Fører", id = 1004, amount = 900,
+        player = true } } }) == nil, "unreadable hits: no calibration")
+    check(ns.Calibrate:Fight({ wounds = 50, unreadable = 0, entries = { { name = "Dass Fører", id = 1004, amount = 300,
+        player = true } } }) == nil, "absurd factor (50 hits for one Smite's damage) rejected")
+    check(ns.Calibrate:Fight({ wounds = 4, unreadable = 0, entries = { { name = "Dass Fører", id = 1004, amount = 900,
+        player = true }, { name = "Mystery Mob", id = 99999, amount = 100 } } }) == nil, "unknown source: skipped")
+    local cal
+    for _, r in ipairs(I:Breakdown(I:Sources("enemies", "dass")[1], nil, {}, I.MODES[2])) do
+        if r.calibrated then cal = r end
+    end
+    check(cal == nil or cal.mean > 0, "calibrated rows have a value")
+    -- heals: base = HoT/direct heal minus our healing power share (was 0: only damage parts were read)
+    M.descriptions[1058] = "Heals the target for 148 over 12 sec."
+    GetSpellBonusHealing = function() return 50 end
+    local hd, ho = ns.EnemyPower:Base(1058)
+    check(hd == 0 and ho == 108, "heal base: 148 - 50 x 0.8 over time = 108, got " .. tostring(hd) .. "/" .. tostring(ho))
+    GetSpellBonusHealing = nil
+    -- reactive spells: total / casts is many procs, never learned per cast (Thorns 417 on a 17 tooltip)
+    M.descriptions[467] = "Thorns sprout from the friendly target causing 17 Nature damage to attackers when hit."
+    check(ns.Priors:IsReactive(467), "thorns is reactive")
+    M.descriptions[24275] = "Hurls a hammer that strikes an enemy for 316 to 348 Holy damage."
+    check(not ns.Priors:IsReactive(24275), "hammer of wrath is not reactive")
+    check(not ns.DamageMeter.PlausibleOwn("my:467", 467, 417, "Thorns"), "thorns per cast rejected")
+    check(not ns.DamageMeter.PlausibleOwn("my:24275", 24275, 2000, "Hammer"), "6x the tooltip rejected")
+    check(ns.DamageMeter.PlausibleOwn("my:24275", 24275, 500, "Hammer"), "a crit-sized hit is fine")
+    check(#I:Sources("enemies", "ruine") == 1, "inspector: search by name")
+    check(I:Open("dass") and I.mode == "enemies" and I.selected == "Dass Fører", "inspector: open on a player by name")
+    check(I.header:GetText():find("Dass"), "inspector: header shows the selected player")
+    I:Open("buddy")
+    check(I.mode == "allies", "inspector: open on an ally switches tab")
+    finish("battleground players", M)
 end
 
 local names = {}

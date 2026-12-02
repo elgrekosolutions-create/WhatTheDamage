@@ -6,7 +6,7 @@ local _, ns = ...
 local function onClick(mouse)
     if mouse == "RightButton" then ns.Options:Open()
     elseif IsShiftKeyDown() then ns.LogWindow:Toggle()
-    else ns.Explorer:Toggle() end
+    else ns.Inspector:Toggle() end
 end
 ns.OnIconClick = onClick
 

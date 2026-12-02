@@ -13,16 +13,17 @@ local CATS = {
     { id = "heals",  label = "My heals",       match = { "^myheal:" } },
     { id = "ticks",  label = "My ticks",       match = { "^tick:" } },
     { id = "players", label = "Enemy players", player = true },
-    { id = "class",  label = "Enemy classes",  match = { "^cls:" } },
-    { id = "power",  label = "Enemy power", match = { "^sp:", "^mod:" } },
+    { id = "allies", label = "Allied players", match = { "^ally", "^sp:ally:" } },
+    { id = "power",  label = "Enemy power", match = { "^sp:", "^mod:", "^cls:" } },
     { id = "armor",  label = "Armor groups",   match = { "^armor:grp:" } },
-    { id = "melee",  label = "Mob melee",      match = { "^melee:name:", "^melee:npc:" } },
-    { id = "casts",  label = "Mob spells",     match = { "^npc:", "^cast:name:", "^rate:name:", "^spell:" } },
+    { id = "melee",  label = "Mob melee",      match = { "^melee:name:", "^melee:npc:" }, mob = true },
+    { id = "casts",  label = "Mob spells",     match = { "^npc:", "^cast:name:", "^rate:name:", "^spell:" }, mob = true },
     { id = "dots",   label = "DoTs on me",     match = { "^dot:" } },
     { id = "zones",  label = "Per zone",       match = { "^melee:zone:", "^cast:zone:" } },
     { id = "all",    label = "Everything",     match = { "" } },
 }
 
+Explorer.CATS = CATS
 local COLS = {
     { id = "name",  label = "Ability",  width = 180 },
     { id = "group", label = "Source",   width = 130 },
@@ -70,7 +71,17 @@ end
 describeBase = function(key, e)
     local p = { strsplit(":", key) }
     local kind = p[1]
-    if kind == "tick" then
+    local ALLY_SUFFIX = { ally = " (dmg/s)", allyheal = " (heal/s)", allycast = "", allyhealcast = " (heal)" }
+    if ALLY_SUFFIX[kind] then
+        local id = p[#p]
+        local who = key:match("^%a+:(.+):%d+$")
+        local a = ns.Units:Ally(who)
+        return (e.name or spellName(id) or ("spell " .. id)) .. ALLY_SUFFIX[kind], who, a and a.class
+    elseif kind == "sp" and p[2] == "ally" then
+        local who = key:match("^sp:ally:(.+)$")
+        local a = ns.Units:Ally(who)
+        return "Spell power (learned)", who, a and a.class
+    elseif kind == "tick" then
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (per tick)", e.char or "(older data)", e.charClass
     elseif kind == "mychanfull" or kind == "mychan" then
         local what = kind == "mychan" and " (per sec channeled)" or " (whole channel)"
@@ -98,8 +109,10 @@ describeBase = function(key, e)
     elseif kind == "cast" then
         return "Enemy cast per hit", e.src or p[3]
     elseif kind == "rate" then
-        return (e.name and e.name ~= p[3] and e.name) or spellName(p[4]) or ("spell " .. tostring(p[4])),
-            (e.src or p[3]) .. " (per sec)"
+        -- source = the plain name, like that mob's / player's other rows (one entry in the Source filter)
+        local key3 = key:match("^rate:name:(.+):%d+$") or p[3]
+        return ((e.name and e.name ~= key3 and e.name) or spellName(p[#p]) or ("spell " .. tostring(p[#p]))) .. " (per sec)",
+            e.src or key3
     elseif kind == "sp" and p[2] == "plr" then
         local who = ns.Units:Player(p[3])
         return "Spell power (learned)", p[3], who and who.class
@@ -121,14 +134,16 @@ local function sourceName(key)
 end
 
 local function inCat(key, cat)
-    if cat.player then
-        local who = sourceName(key)
-        return who ~= nil and ns.Units:Player(who) ~= nil
-    end
+    local who = sourceName(key)
+    local isPlayer = who ~= nil and ns.Units:Player(who) ~= nil
+    if cat.player then return isPlayer end
+    -- mob categories: an enemy player's melee/casts belong under Enemy players only
+    if isPlayer and cat.mob then return false end
     for _, pat in ipairs(cat.match) do
         if key:find(pat) then return true end
     end
 end
+Explorer.InCat = inCat
 
 --- Low/high over the same recent window the average uses (ns.db.sampleWindow, newest first), so
 --- old values from a lower level or older gear drop out of all three. Returns lo, hi, count.
@@ -154,7 +169,8 @@ local function split(key, mean)
     if not id or not mean then return nil, nil end
     local share
     if kind == "myheal" then
-        share = 1 - ns.Priors:HotShare(id)
+        -- direct-only heal (no HoT part in the tooltip): all instant
+        share = ns.Priors:OwnHot(id) and (1 - ns.Priors:HotShare(id)) or 1
     else
         local parts = ns.Priors:OwnSpellParts(id)
         if not (parts and parts.dot) then return nil, nil end
@@ -173,12 +189,22 @@ function Explorer:Rows(catId, search, classFilter, sourceFilter)
     cat = cat or CATS[1]
     search = search and search ~= "" and search:lower() or nil
     local rows, now = {}, time()
+    -- enemy players whose class was secret when seen: the class of any spell they hit us with
+    local spellClass = {}
+    if cat.player then
+        for key in pairs(ns.store.samples) do
+            local who = sourceName(key)
+            local sid = who and not spellClass[who] and tonumber(key:match(":(%d+)$"))
+            if sid then spellClass[who] = ns.EnemyPower:ClassOf(sid) end
+        end
+    end
     for key, e in pairs(ns.store.samples) do
         if e.n and e.n > 0 and inCat(key, cat) then
             local name, group, class, spec = describe(key, e)
             if not class and cat.player then
                 local who = ns.Units:Player(sourceName(key))
                 class = who and who.class
+                class = class or spellClass[sourceName(key)]
             end
             local hay = (tostring(name) .. " " .. tostring(group) .. " " .. spec .. " " .. key):lower()
             if (not search or hay:find(search, 1, true)) and (not classFilter or class == classFilter)
@@ -192,11 +218,19 @@ function Explorer:Rows(catId, search, classFilter, sourceFilter)
                     floor = hot and hot / ns.Priors:HotShare(healID)
                     -- (kept as "used": the prediction; "mean" stays what the meter really reported)
                 end
+                local predicts
+                -- per-cast rows only: a per-second row next to a per-cast prediction read as a mistake
+                local allyWho, allyID = key:match("^allycast:(.+):(%d+)$")
+                if allyWho then
+                    -- one cast from their tooltip + spell power (learned from counted casts, else gear guess)
+                    predicts = ns.EnemyPower:AllyEstimate(tonumber(allyID), allyWho)
+                end
                 local lo, hi, used = recent(e)
                 local direct, over = split(key, mean)
                 rows[#rows + 1] = {
                     learned = learned, floor = floor,
-                    used = (floor and mean and floor > mean) and floor or (mean or 0),
+                    used = predicts or ((floor and mean and floor > mean) and floor
+                        or ((key:find("^ally:") or key:find("^allyheal:")) and -1 or mean or 0)),
                     key = key, e = e, name = tostring(name), group = tostring(group), class = class, spec = spec,
                     mean = mean or 0, min = lo or 0, max = hi or 0, n = used, total = e.n, direct = direct or -1, over = over or -1,
                     age = e.lastSeen and (now - e.lastSeen) or math.huge,
@@ -269,6 +303,7 @@ function Explorer:Build()
         b.catId = c.id
         self.catButtons[#self.catButtons + 1] = b
     end
+    f:HookScript("OnShow", function() Explorer:LayoutCats() end)
 
     -- search
     local search = CreateFrame("EditBox", nil, f, "SearchBoxTemplate")
@@ -399,9 +434,9 @@ function Explorer:InitRow(row, data)
     if cc then c[2]:SetTextColor(cc.r, cc.g, cc.b) else c[2]:SetTextColor(0.8, 0.8, 0.8) end
     c[3]:SetText(data.spec); c[3]:SetTextColor(0.55, 0.8, 1)
     c[4]:SetText(fmt(data.mean))
-    c[5]:SetText(fmt(data.used))
+    c[5]:SetText(data.used >= 0 and fmt(data.used) or "")
     -- prediction above what was learned (tooltip floor for overhealed heals): highlight
-    if data.used > data.mean + 0.5 then c[5]:SetTextColor(0.4, 1, 0.4) else c[5]:SetTextColor(1, 1, 1) end
+    if data.used > data.mean + 0.5 and not data.key:find("^ally") then c[5]:SetTextColor(0.4, 1, 0.4) else c[5]:SetTextColor(1, 1, 1) end
     c[6]:SetText(data.direct >= 0 and fmt(data.direct) or "")
     c[7]:SetText(data.over >= 0 and fmt(data.over) or "")
     c[8]:SetText(fmt(data.min)); c[9]:SetText(fmt(data.max))
@@ -429,6 +464,11 @@ local function origin(e)
 end
 
 function Explorer:ShowDetail(r)
+    self.detail:SetText(self:DetailText(r))
+end
+
+--- Detail text for one row (recent values, context, origin). Also used by the Inspector.
+function Explorer:DetailText(r)
     local e, vals = r.e, {}
     for i = 0, r.n - 1 do
         local j = ((e.idx - 1 - i) % #e.ring) + 1
@@ -448,11 +488,12 @@ function Explorer:ShowDetail(r)
             .. "predicting the tooltip value %s (green) instead.", fmt(r.learned), fmt(r.floor))
     end
     local hits = parts .. ((e.noDamage or 0) > 0 and string.format("  |  hit chance %d%%", 100 * ns.Samples:HitChance(r.key)) or "")
-    self.detail:SetText(string.format("|cffffd100%s|r  —  %s   |cff888888(%s)|r\n"
+    return (string.format("|cffffd100%s|r  —  %s   |cff888888(%s)|r\n"
         .. "Average, low and high over the last %d of %d samples%s%s\nUsed, newest first (average %s): %s\n%s",
         r.name, r.group .. (r.spec ~= "" and (", " .. r.spec) or ""), r.key, r.n, r.total, hits, origin(e),
         fmt(r.mean), table.concat(vals, ", "), #ctx > 0 and ("Learned at: " .. table.concat(ctx, "  ")) or ""))
 end
+Explorer.Fmt, Explorer.AgeText = fmt, ageText
 
 local PAGE = 200
 Explorer.PAGE = PAGE
@@ -482,6 +523,35 @@ function Explorer:Page(rows, page)
     local text = pages > 1 and string.format("%d-%d of %d entries", (page - 1) * PAGE + 1,
         math.min(#rows, page * PAGE), #rows) or (#rows .. " entries")
     return shown, page, pages, text
+end
+
+--- Categories that hold at least one entry (one scan of the samples). Pure data (tested by the sim).
+function Explorer:NonEmptyCats()
+    local has, left = {}, #CATS
+    for key, e in pairs(ns.store.samples) do
+        if e.n and e.n > 0 then
+            for _, c in ipairs(CATS) do
+                if not has[c.id] and inCat(key, c) then has[c.id] = true; left = left - 1 end
+            end
+            if left == 0 then break end
+        end
+    end
+    has.mine, has.all = true, true -- always offered (the default page / the catch-all)
+    return has
+end
+
+--- Hide empty categories and stack the rest (on open: data only grows while the window is shut).
+function Explorer:LayoutCats()
+    local has, y = self:NonEmptyCats(), 0
+    for _, b in ipairs(self.catButtons or {}) do
+        b:SetShown(has[b.catId] == true)
+        if has[b.catId] then
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", 12, -34 - y * 27)
+            y = y + 1
+        end
+    end
+    if not has[self.cat] then self.cat = "mine" end
 end
 
 function Explorer:Refresh()
@@ -524,9 +594,16 @@ function Explorer:Refresh()
         end
         table.sort(parts)
         s = #parts > 0 and table.concat(parts, "   ") or "No enemy class data yet."
+    elseif self.cat == "allies" then
+        local known = 0
+        for _ in pairs(ns.store.allies or {}) do known = known + 1 end
+        s = known .. " allied players seen. (dmg/s) = per second of our fights. Rows without it are per cast "
+            .. "(their casts counted). Predicts = one cast: tooltip + their spell power (solved from counted casts, "
+            .. "else a gear guess for their class and level)."
     elseif self.cat == "heals" then
         s = "Learned = Blizzard's meter per cast, which leaves out overhealing. Predicts = what the bar shows: the tooltip "
-            .. "(with your spell power) when the meter is lower (green). Out-of-combat HoT ticks refine it (My ticks)."
+            .. "(with your spell power) when the meter is lower (green). Out-of-combat HoT ticks refine it (My ticks). "
+            .. "Direct heals are listed for reference; only HoTs are drawn on the bars."
     elseif self.cat == "armor" then
         s = "Your physical damage against each armor group, as a percentage of your damage against mobs (dev switch pvpArmor)."
     end

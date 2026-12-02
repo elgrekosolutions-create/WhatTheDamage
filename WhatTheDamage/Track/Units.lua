@@ -66,39 +66,59 @@ function Units:Seen(name) return name and seen[name] end
 -- GUID is stored too: it is the stable ID, but it is secret in combat and the meter never gives it.
 local PLAYERS_MAX = 2000
 local playerCount -- counted once, then kept up to date (Prune may lower it: recounted next session)
+local allyCount
+--- Find or create the saved entry for `key` in store `which` ("players" = enemies, "allies").
+local function playerEntry(which, key)
+    local store = ns.store[which] or {}
+    ns.store[which] = store
+    local p = store[key]
+    if p then return p end
+    local count = which == "players" and playerCount or allyCount
+    if not count then
+        count = 0
+        for _ in pairs(store) do count = count + 1 end
+    end
+    if count >= PLAYERS_MAX then
+        -- full: drop the longest-unseen tenth in one go (not one scan per new player in a battleground)
+        local list = {}
+        for k, v in pairs(store) do list[#list + 1] = { k, v.seen or 0 } end
+        table.sort(list, function(a, b) return a[2] < b[2] end)
+        for i = 1, math.floor(PLAYERS_MAX / 10) do store[list[i][1]] = nil end
+        count = count - math.floor(PLAYERS_MAX / 10)
+    end
+    count = count + 1
+    if which == "players" then playerCount = count else allyCount = count end
+    p = {}
+    store[key] = p
+    return p
+end
+
 local function rememberPlayer(unit)
     local S = ns.Secret
-    if not S.Bool(UnitIsPlayer(unit)) or not S.Bool(UnitCanAttack("player", unit)) then return end
+    if not UnitExists(unit) or not S.Bool(UnitIsPlayer(unit)) or S.Bool(UnitIsUnit(unit, "player")) then return end
+    local hostile = S.Bool(UnitCanAttack("player", unit))
+    if hostile == nil then return end
     local name, realm = UnitName(unit)
     name, realm = S.Str(name), S.Str(realm)
     if not name then return end
-    local store = ns.store.players or {}
-    ns.store.players = store
     local key = (realm and realm ~= "") and (name .. "-" .. realm) or name
-    local p = store[key]
-    if not p then
-        if not playerCount then
-            playerCount = 0
-            for _ in pairs(store) do playerCount = playerCount + 1 end
-        end
-        if playerCount >= PLAYERS_MAX then
-            -- full: drop the longest-unseen tenth in one go (not one scan per new player in a battleground)
-            local list = {}
-            for k, v in pairs(store) do list[#list + 1] = { k, v.seen or 0 } end
-            table.sort(list, function(a, b) return a[2] < b[2] end)
-            for i = 1, math.floor(PLAYERS_MAX / 10) do store[list[i][1]] = nil end
-            playerCount = playerCount - math.floor(PLAYERS_MAX / 10)
-        end
-        playerCount = playerCount + 1
-        p = {}
-        store[key] = p
-    end
+    -- us (UnitIsUnit is secret in battlegrounds, so it didn't catch it): never our own ally
+    if key == ns.Util.FullName("player") or (name == S.Str(UnitName("player")) and not realm) then return end
+    local which = hostile and "players" or "allies"
+    local p = playerEntry(which, key)
     local _, class = UnitClass(unit)
     p.class = S.Str(class) or p.class
     local level = S.Num(UnitLevel(unit))
     if level and level > 0 then p.level = level end
     p.guid = S.Str(UnitGUID(unit)) or p.guid
     p.seen = time()
+    if not hostile then
+        -- friends / guild (Inspector filters); unreadable = keep what we knew
+        local friend = p.guid and C_FriendList and C_FriendList.IsFriend and S.Bool(C_FriendList.IsFriend(p.guid))
+        if friend ~= nil then p.friend = friend or nil end
+        local guild = UnitIsInMyGuild and S.Bool(UnitIsInMyGuild(unit))
+        if guild ~= nil then p.guild = guild or nil end
+    end
 end
 
 --- The nameplate frame showing `unit`, or nil. Unlike GUIDs and UnitIsUnit (secret in instance combat,
@@ -150,12 +170,28 @@ function Units:ResolveName(name)
     return nil, targetDiffers
 end
 
---- Saved info { class, level, guid, seen } for an enemy player name ("Name" or "Name-Realm"), or nil.
-function Units:Player(name)
-    local store = ns.store.players
+local function lookup(store, name)
     if not store or not name then return nil end
     name = name:gsub("@.*$", "") -- per-spec key part ("Name@nFire")
-    return store[name] or store[(name:match("^([^%-]+)%-"))]
+    -- the damage meter writes "Name Surname" (Forever: realm = surname), we save "Name-Surname" (log 12-02 WSG)
+    return store[name] or store[(name:gsub(" ", "-", 1))] or store[(name:match("^([^%- ]+)[%- ]"))]
+end
+
+--- Saved info { class, level, guid, seen } for an enemy player name ("Name", "Name-Realm" or the
+--- meter's "Name Realm"), or nil.
+function Units:Player(name) return lookup(ns.store.players, name) end
+
+--- Saved info { class, level, guid, seen } for an allied player (party/raid/battleground/friendly plates).
+function Units:Ally(name) return lookup(ns.store.allies, name) end
+
+--- An enemy player the meter reported (combatSpellDetails: isMob=false, unitClassFilename) whose
+--- nameplate we never read (battlegrounds: hit from out of sight). Saved without a level. Returns the entry.
+function Units:NotePlayerFromMeter(name, class)
+    if not name or name == "" or not class or self:Ally(name) then return self:Player(name) end
+    local p = self:Player(name) or playerEntry("players", (name:gsub(" ", "-", 1)))
+    p.class = p.class or class
+    p.seen = time()
+    return p
 end
 
 --- Spec token last detected for an enemy player ("nFire"), or nil.
@@ -193,6 +229,62 @@ end
 ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID) enemySpec(unit, spellID) end)
 
 ns:On("PLAYER_TARGET_CHANGED", function() rememberPlayer("target") end)
+-- we were saved as our own ally in battlegrounds (secret UnitIsUnit): drop that entry
+ns:On("ID_LOGIN", function()
+    -- (and our own characters saved as enemies: self-damage before the meter skipped it)
+    local mine = { [ns.Util.FullName("player") or ""] = true, [ns.Secret.Str(UnitName("player")) or ""] = true }
+    for _, e in pairs(ns.store.samples or {}) do if e.char then mine[e.char] = true end end
+    for _, which in ipairs({ "allies", "players" }) do
+        local list = ns.store[which]
+        for k in pairs(mine) do if list and list[k] then list[k] = nil end end
+    end
+    -- damage "taken from" our own characters (self-damage learned as an enemy source): never real
+    local names = {}
+    for k in pairs(mine) do if k ~= "" then names[k] = true; names[(k:gsub("%-", " ", 1))] = true end end
+    local dropped = 0
+    for key in pairs(ns.store.samples or {}) do
+        local who = key:match("^rate:name:(.+):%d+$") or key:match("^plrfight:(.+):%d+$")
+            or key:match("^plr:(.+):%d+$") or key:match("^melee:name:(.+)$") or key:match("^cast:name:(.+)$")
+        who = who and who:gsub("@.*$", "")
+        if who and names[who] then ns.store.samples[key] = nil; dropped = dropped + 1 end
+    end
+    if dropped > 0 then ns.Log:Info("learn", "dropped " .. dropped .. " entries with our own character as the damage source") end
+end)
+-- allies: whole group on roster changes (battleground raids too), out of combat only (names may be secret)
+local function rememberGroup()
+    if InCombatLockdown() then return end
+    local n = GetNumGroupMembers and GetNumGroupMembers() or 0
+    local prefix = IsInRaid and IsInRaid() and "raid" or "party"
+    for i = 1, n do rememberPlayer(prefix .. i) end
+end
+Units.RememberGroup = rememberGroup
+
+-- Allied casts: UNIT_SPELLCAST_SUCCEEDED fires for party/raid members. Counted per name + spell when the
+-- spell ID is readable (in instance combat it may be secret: UNCONFIRMED, logged as allyCasts unreadable=N),
+-- so the meter's per-spell totals turn into per cast. Reset after each post-combat meter read.
+local allyCasts, allyUnreadable = {}, 0
+ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
+    if not unit or not (unit:find("^party%d") or unit:find("^raid%d")) then return end
+    local S = ns.Secret
+    local id = S.Num(spellID)
+    local name, realm = UnitName(unit)
+    name, realm = S.Str(name), S.Str(realm)
+    if not id or not name then allyUnreadable = allyUnreadable + 1; return end
+    local full = (realm and realm ~= "") and (name .. "-" .. realm) or name
+    local t = allyCasts[full] or {}
+    allyCasts[full] = t
+    t[id] = (t[id] or 0) + 1
+end)
+--- Casts of `spellID` by ally `full` ("Name-Surname") since the last reset, or 0.
+function Units:AllyCasts(full, spellID) return allyCasts[full] and allyCasts[full][spellID] or 0 end
+--- Clears the counts; returns how many ally casts had no readable spell ID / name.
+function Units:ResetAllyCasts()
+    local u = allyUnreadable
+    allyCasts, allyUnreadable = {}, 0
+    return u
+end
+ns:On("GROUP_ROSTER_UPDATE", rememberGroup)
+ns:On("PLAYER_REGEN_ENABLED", rememberGroup)
 ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(unit); rememberPlayer(unit) end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) nameplates[unit] = nil end)
 function Units:Nameplates()

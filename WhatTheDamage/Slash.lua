@@ -8,7 +8,13 @@ end)
 
 local commands = {
     log = function() ns.LogWindow:Toggle() end,
-    data = function() ns.Explorer:Toggle() end,
+    data = function() ns.Inspector:Toggle() end,
+    raw = function() ns.Explorer:Toggle() end,
+    inspect = function(rest)
+        if not ns.Inspector:Open(rest) and rest and rest ~= "" then
+            print("|cffff6060WhatTheDamage|r nobody called '" .. rest .. "' in the learned data")
+        end
+    end,
     options = function() ns.Options:Open() end,
     probe = function() ns.Probe:Run("manual") end,
     samples = function() ns.Samples:Dump() end,
@@ -48,6 +54,7 @@ SlashCmdList.WHATTHEDAMAGE = function(msg)
     if fn then
         fn(rest)
     else
-        print("|cffff6060/wtd|r data | log | options | share | probe | samples | meter | perf | exceptions | reset | debug")
+        print("|cffff6060/wtd|r data | inspect <name> | raw | log | options | share | probe | samples | meter | perf"
+            .. " | exceptions | reset | debug")
     end
 end

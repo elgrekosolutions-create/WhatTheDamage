@@ -32,7 +32,7 @@ local CHUNK = 250       -- keys per message: ~15 ms to encode, a few ms to decod
 local LEVEL = 3         -- deflate level: 9 was 40x slower for 3% smaller
 local MAX_PEERS = 5 -- senders kept per key (the oldest copy is dropped)
 
-local OWN = { "^my", "^tick:", "^armor:grp:" }
+local OWN = { "^my", "^tick:", "^armor:grp:", "^ally" } -- allies: only meaningful to their group
 -- meta fields that travel with a sample and their allowed types
 local META = { name = "string", src = "string", kind = "string", icon = "any", level = "number",
     classification = "string", zone = "string", plevel = "number", armor = "number", school = "string",

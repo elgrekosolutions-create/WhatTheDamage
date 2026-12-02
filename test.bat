@@ -18,6 +18,11 @@ echo == luacheck ==
 echo == simulation ==
 "%BIN%\lua5.1.exe" tools\sim\run.lua || set FAIL=1
 
+echo == real data (latest SavedVariables + Forever spell reference) ==
+if exist "data\WhatTheDamage-latest.lua" if exist "reference\forever\spells.tsv" (
+    "%BIN%\lua5.1.exe" tools\sim\validate.lua data\WhatTheDamage-latest.lua || set FAIL=1
+) else echo skipped: no data\WhatTheDamage-latest.lua or reference\forever\spells.tsv
+
 echo == stress (years of data) ==
 "%BIN%\lua5.1.exe" tools\sim\stress.lua || set FAIL=1
 

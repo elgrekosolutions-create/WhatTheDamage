@@ -27,12 +27,22 @@ local SP_MAX = 1500
 local BAND = 5
 
 -- { level, total spell power } for a pure caster in typical levelling gear (see header). Unconfirmed.
-local SP_CURVE = { { 1, 0 }, { 10, 12 }, { 20, 65 }, { 30, 80 }, { 40, 105 }, { 50, 125 }, { 60, 170 } }
+-- Level 40 = ~120 (player data 2026-12-02); the other points are the older guess, kept rising.
+local SP_CURVE = { { 1, 0 }, { 10, 12 }, { 20, 65 }, { 30, 90 }, { 40, 120 }, { 50, 140 }, { 60, 170 } }
+-- healing gear carries ~40% more healing power than damage gear carries spell power (player data 2026-12-02)
+local HEAL_MULT = 1.4
+-- { level, attack power } of a melee class in levelling gear. Level 40 = ~350 (player data 2026-12-02);
+-- the rest is scaled linearly from it. UNCONFIRMED.
+local AP_CURVE = { { 1, 20 }, { 20, 170 }, { 40, 350 }, { 60, 560 } }
+local AP_ROLE = { WARRIOR = 1, ROGUE = 1, HUNTER = 1, PALADIN = 0.9, SHAMAN = 0.9, DRUID = 0.8, DEATHKNIGHT = 1,
+    MAGE = 0.15, WARLOCK = 0.15, PRIEST = 0.15 }
+-- levelling weapon: dps ~0.75 x level (Classic greens/blues), ~2.8 s average speed. UNCONFIRMED.
+local WEAPON_DPS_PER_LEVEL, WEAPON_SPEED = 0.75, 2.8
+-- a measured ally per cast this far from the model is a miscount (casts missed / cast twice), not data
+local ALLY_SANE_LOW, ALLY_SANE_HIGH = 1 / 3, 3
 -- share of that a class's typical gear carries
 local ROLE = { MAGE = 1, WARLOCK = 1, PRIEST = 1, DRUID = 0.8, SHAMAN = 0.8, PALADIN = 0.5,
     HUNTER = 0.1, WARRIOR = 0, ROGUE = 0, DEATHKNIGHT = 0 }
--- weapon hit of a player vs a mob of the same level (players carry better weapons + attack power)
-local WEAPON_MULT = { WARRIOR = 1.6, ROGUE = 1.3, PALADIN = 1.5, SHAMAN = 1.4, HUNTER = 1.2, DRUID = 1.1 }
 
 local function ranks() return ns.SpellRanks or { byId = {}, families = {} } end
 local function band(level) return math.floor((level or 60) / BAND) * BAND end
@@ -64,13 +74,19 @@ function EP:RankFor(family, level)
     return best
 end
 
-local function curve(level)
+local function interp(points, level)
     level = math.max(1, math.min(60, level or 60))
-    for i = 2, #SP_CURVE do
-        local a, b = SP_CURVE[i - 1], SP_CURVE[i]
+    for i = 2, #points do
+        local a, b = points[i - 1], points[i]
         if level <= b[1] then return a[2] + (b[2] - a[2]) * (level - a[1]) / (b[1] - a[1]) end
     end
-    return SP_CURVE[#SP_CURVE][2]
+    return points[#points][2]
+end
+local function curve(level) return interp(SP_CURVE, level) end
+
+--- Attack power guess for a class at a level (gear + stats). For weapon hits.
+function EP:PriorAP(level, class)
+    return interp(AP_CURVE, level) * (AP_ROLE[class or "WARRIOR"] or 0.8)
 end
 
 local function mySpellPower()
@@ -98,6 +114,13 @@ end
 --- Spell power of a caster. Returns value, source ("player" | "guess").
 function EP:SpellPower(name, class, level)
     local prior = self:PriorSP(level, class)
+    -- an ally whose spell power we solved from our own count of their casts (DamageMeter learnAllies)
+    if name and ns.Units:Ally(name) then
+        local k = "sp:ally:" .. name
+        local e = ns.store.samples[k]
+        if e and e.n > 0 then return ns.Samples:Expected(k, prior + 1) - 1, "player" end
+        return prior, "guess"
+    end
     -- this spec's value once learned, else the player's older (pre-spec) value
     for _, k in ipairs(name and { ns.Units:PlayerKey(name), name } or {}) do
         local e = ns.store.samples["sp:plr:" .. k]
@@ -119,13 +142,46 @@ function EP:TakenMod(class, level)
 end
 
 --- Their weapon hit: learned melee per hit for this player, else the level estimate x class multiplier.
-function EP:WeaponHit(name, class, level)
-    local e = name and ns.store.samples["melee:name:" .. name]
-    if e and e.n > 0 then return (ns.Samples:Mean("melee:name:" .. name, ns.db.sampleWindow)), true end
-    return ns.Priors:Estimate("melee", level, "normal") * (WEAPON_MULT[class] or 1), false
+--- Their weapon hit, with its parts: { hit, learned, dps, ap, speed, level }. Melee: their learned melee
+--- per hit when we have it. Ranged (`ranged` true): always the estimate (their melee swings say nothing
+--- about their bow). Estimate = (weapon dps by level + attack power / 14) x weapon speed.
+function EP:WeaponParts(name, class, level, ranged)
+    local lv = level or 60
+    local t = { level = lv, dps = WEAPON_DPS_PER_LEVEL * lv, ap = self:PriorAP(lv, class), speed = WEAPON_SPEED }
+    t.hit = (t.dps + t.ap / 14) * t.speed
+    local e = not ranged and name and ns.store.samples["melee:name:" .. name]
+    if e and e.n > 0 then
+        t.learnedHit = ns.Samples:Mean("melee:name:" .. name, ns.db.sampleWindow)
+        t.hit, t.learned = t.learnedHit, true
+    end
+    return t
 end
 
-local function weaponPct(spellID)
+function EP:WeaponHit(name, class, level, ranged)
+    local t = self:WeaponParts(name, class, level, ranged)
+    return t.hit, t.learned or false
+end
+
+--- Everything behind a weapon ability's estimate: weapon parts + { pct | bonus, total, ranged }, or nil.
+function EP:WeaponAbility(spellID, src)
+    local r = self:Rank(spellID)
+    if not r or (r.kind ~= "w" and r.kind ~= "f") then return nil end
+    local ranged = ns.Priors:IsRangedWeapon(spellID)
+    local t = self:WeaponParts(src and src.name, src and src.class or self:ClassOf(spellID), src and src.level, ranged)
+    t.ranged = ranged
+    if r.kind == "w" then
+        t.pct = self.WeaponPct(spellID)
+        if not t.pct then return nil end
+        t.total = t.hit * t.pct / 100
+    else
+        t.bonus = ns.Priors:ForOwnSpell(spellID) or 0
+        t.total = t.hit + t.bonus
+    end
+    return t
+end
+
+--- The "N%" of a weapon-% ability's tooltip (Holy Strike 29%), or nil.
+function EP.WeaponPct(spellID)
     local text = ns.Priors:DescriptionText(spellID)
     local pct = text and text:match("(%d+)%%")
     return pct and tonumber(pct)
@@ -136,6 +192,12 @@ function EP:Base(spellID)
     local r = self:Rank(spellID)
     local parts = r and ns.Priors:OwnSpellParts(spellID)
     if not parts then return nil end
+    if r.kind == "h" then
+        -- heals: the tooltip holds OUR healing power (not spell damage); over time = the HoT part
+        -- (before: dot/spell damage only -> Rejuvenation showed "Base 0 + 0.80 x healing power")
+        local mine = GetSpellBonusHealing and ns.Secret.Num(GetSpellBonusHealing()) or 0
+        return math.max(0, (parts.direct or 0) - mine * r.direct), math.max(0, (parts.hot or 0) - mine * r.over)
+    end
     local school = ns.Priors:SchoolOf(spellID)
     local idx = school and SCHOOL_INDEX[school]
     local mine = idx and GetSpellBonusDamage and ns.Secret.Num(GetSpellBonusDamage(idx)) or 0
@@ -149,16 +211,9 @@ function EP:Raw(spellID, src)
     if not r or r.kind == "h" then return nil end
     local name, class, level = src and src.name, src and src.class, src and src.level
     if r.kind == "w" or r.kind == "f" then
-        local hit, learned = self:WeaponHit(name, class, level)
-        local total
-        if r.kind == "w" then
-            local pct = weaponPct(spellID)
-            if not pct then return nil end
-            total = hit * pct / 100
-        else
-            total = hit + (ns.Priors:ForOwnSpell(spellID) or 0)
-        end
-        return total, 1, learned
+        local t = self:WeaponAbility(spellID, { name = name, class = class, level = level })
+        if not t then return nil end
+        return t.total, 1, t.learned or false
     end
     local bd, bo = self:Base(spellID)
     if not bd then return nil end
@@ -173,7 +228,11 @@ end
 function EP:Estimate(spellID, src)
     local total, share, own = self:Raw(spellID, src)
     if not total then return nil end
-    if not own then total = total * self:DoneMod(src and src.class or self:ClassOf(spellID), src and src.level) end
+    if not own then
+        -- this player's learned factor (hits counted on us, Calibrate) beats the class-wide modifier
+        local scale = src and src.name and ns.Calibrate and ns.Calibrate:Scale(src.name)
+        total = total * (scale or self:DoneMod(src and src.class or self:ClassOf(spellID), src and src.level))
+    end
     return total, share
 end
 
@@ -205,6 +264,59 @@ function EP:Learn(name, class, level, spellID, perCast, defense)
             return sp
         end
     end
+end
+
+--- An ally's measured per cast against mobs (no player defenses: mobs barely resist) -> their effective
+--- spell power (gear + talents + crits averaged in). Spell-power ranks only. Returns sp or nil.
+function EP:LearnAlly(name, level, spellID, perCast)
+    local r = self:Rank(spellID)
+    if not r or r.kind ~= "s" or not name or not perCast or perCast <= 0 then return nil end
+    local coef = r.direct + r.over
+    if coef < 0.05 then return nil end
+    local bd, bo = self:Base(spellID)
+    if not bd then return nil end
+    -- at most 3x the gear guess for their level (crits and talents stay well under that)
+    local a = ns.Units:Ally(name)
+    local cap = math.min(SP_MAX, 3 * self:PriorSP(level, a and a.class or self:ClassOf(spellID)) + 50)
+    local sp = math.min(cap, math.max(0, (perCast - bd - bo) / coef))
+    ns.Samples:Add("sp:ally:" .. name, sp + 1, 1, { name = "Spell power", kind = "sp", srcName = name, level = level })
+    ns.Log:Info("learn", "ally spellpower", name, "lvl=" .. tostring(level), "spell=" .. spellID,
+        "perCast=" .. math.floor(perCast + 0.5), "sp=" .. math.floor(sp + 0.5))
+    return sp
+end
+
+--- One cast of `spellID` by ally `name`: tooltip base + their spell power (learned, else the gear guess for
+--- their class/level) x coefficient, or their weapon hit for weapon abilities. No enemy class modifier.
+function EP:AllyEstimate(spellID, name)
+    local a = ns.Units:Ally(name)
+    local src = { name = name, class = a and a.class or self:ClassOf(spellID), level = a and a.level }
+    local r = self:Rank(spellID)
+    if r and r.kind == "h" then return self:HealEstimate(spellID, src) end
+    return (self:Raw(spellID, src))
+end
+
+--- One heal by `src`: tooltip minus OUR healing power's share + their healing power (spell power guess
+--- x HEAL_MULT, or their learned spell power x HEAL_MULT) x coefficient. nil when the tooltip has no number.
+function EP:HealEstimate(spellID, src)
+    local r = self:Rank(spellID)
+    local parts = r and ns.Priors:OwnSpellParts(spellID)
+    if not parts then return nil end
+    local bd, bo = self:Base(spellID)
+    local base = (bd or 0) + (bo or 0)
+    if base <= 0 and (parts.shield or 0) > 0 then base = parts.shield end
+    if base <= 0 then return nil end
+    local coef = (r.direct or 0) + (r.over or 0)
+    local sp = self:SpellPower(src and src.name, src and src.class, src and src.level)
+    return base + sp * HEAL_MULT * coef
+end
+
+--- Is a measured ally per cast believable? false when it is far from the model's estimate (a miscounted cast:
+--- one SUCCEEDED we missed doubles the value). true when it fits or there is no estimate to judge by.
+function EP:AllySane(spellID, name, perCast)
+    local est = self:AllyEstimate(spellID, name)
+    if not est or est <= 0 then return true, nil end
+    local ratio = perCast / est
+    return ratio >= ALLY_SANE_LOW and ratio <= ALLY_SANE_HIGH, est
 end
 
 --- Learn how much OUR non-physical spell did to an enemy player class vs our usual per cast.

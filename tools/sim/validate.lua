@@ -56,6 +56,35 @@ do
     report("spell base > 0 when the tooltip has a number", bad, n)
 end
 
+-- 1b. ranks of one family never go down in tooltip value as their learn level goes up (a misparse of
+--     another number in the text breaks this), and seals read their per-hit number, not the Judgement's
+do
+    local bad, n = {}, 0
+    for family, fam in pairs(ns.SpellRanks.families) do
+        local list = {}
+        for _, id in ipairs(fam) do
+            local tip = M.descriptions[id] and Priors:TooltipTotal(id)
+            if tip then list[#list + 1] = { lv = ranks[id][1], tip = tip, id = id } end
+        end
+        table.sort(list, function(a, b) return a.lv < b.lv end)
+        for i = 2, #list do
+            n = n + 1
+            if list[i].tip < list[i - 1].tip * 0.95 then
+                bad[#bad + 1] = ("%s: L%d %s -> L%d %s"):format(family, list[i - 1].lv, list[i - 1].tip, list[i].lv, list[i].tip)
+            end
+        end
+        if family:find("^Seal of") then
+            for _, x in ipairs(list) do
+                local want = tonumber((M.descriptions[x.id] or ""):match("additional (%d+)"))
+                if want and math.abs(x.tip - want) > 0.5 then
+                    bad[#bad + 1] = ("%s %d: read %s, the seal's hit is %d"):format(family, x.id, x.tip, want)
+                end
+            end
+        end
+    end
+    report("tooltip values rise with rank; seals read their own hit", bad, n)
+end
+
 -- 2. predictions for every class family at every level it exists: positive, >= base, not absurd
 do
     local bad, n = {}, 0

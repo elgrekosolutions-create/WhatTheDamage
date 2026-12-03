@@ -117,6 +117,7 @@ function Samples:Add(key, amount, factor, meta)
         e.kind = meta.kind or e.kind
         e.classification = meta.classification or e.classification
         e.player = meta.player or e.player -- source is a player (meter isMob=false): never shipped in the seed
+        e.pet = meta.pet or e.pet -- done by the source's pet (meter isPet)
         e.zone = meta.zone or e.zone
         e.plevel = meta.plevel or e.plevel
         e.form = meta.form or e.form

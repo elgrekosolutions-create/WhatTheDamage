@@ -138,6 +138,7 @@ ns:On("ADDON_LOADED", function(name)
     db.damaging = db.damaging or {} -- [spellID] = true: seen dealing damage (meter), i.e. a real DoT
     db.players = db.players or {}   -- [enemy player name] = { class, level, guid, seen } (Units)
     db.allies = db.allies or {}     -- [allied player name] = { class, level, guid, seen } (Units)
+    db.chars = db.chars or {}       -- [our character "Name-Surname"] = { class, level, seen } (Units)
     db.travel = db.travel or {}     -- [spellID] = { n, avg }: cast end -> hit delay (own spells)
     db.rectFix = db.rectFix or {}           -- [bar key] = { from, to }: Blizzard's late relayout (Overlay)
     db.spellLook = db.spellLook or {}       -- [spellID] = slot: per-spell shade/hue (Colors)

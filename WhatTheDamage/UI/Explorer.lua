@@ -12,6 +12,7 @@ local CATS = {
     { id = "mine",   label = "My spells",      match = { "^my:" } },
     { id = "heals",  label = "My heals",       match = { "^myheal:" } },
     { id = "ticks",  label = "My ticks",       match = { "^tick:" } },
+    { id = "myextra", label = "My seals/weapon", match = { "^myseal:", "^myjudge:", "^mypet:", "^myweap", "^mychanfull:", "^myarea:" } },
     { id = "players", label = "Enemy players", player = true },
     { id = "allies", label = "Allied players", match = { "^ally", "^sp:ally:" } },
     { id = "power",  label = "Enemy power", match = { "^sp:", "^mod:", "^cls:" } },
@@ -83,9 +84,23 @@ describeBase = function(key, e)
         return "Spell power (learned)", who, a and a.class
     elseif kind == "tick" then
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (per tick)", e.char or "(older data)", e.charClass
+    elseif kind == "myseal" then
+        return (e.name or p[2]) .. " (per melee hit)", e.char or "(older data)", e.charClass
+    elseif kind == "myjudge" then
+        return e.name or ("Judgement (" .. tostring(p[2]) .. ")"), e.char or "(older data)", e.charClass
+    elseif kind == "mypet" then
+        return "Pet attack (per hit)", e.char or "(older data)", e.charClass
+    elseif kind == "myweappct" then
+        local band = tonumber(p[3])
+        return (p[2] == "ranged" and "Ranged" or "Melee") .. " weapon hit (% of sheet"
+            .. (band and (", mobs " .. band .. "-" .. (band + 4)) or "") .. ")", e.char or "(older data)", e.charClass
+    elseif kind == "myweap" then
+        return (p[2] == "ranged" and "Ranged" or "Melee") .. " weapon hit (older data)", e.char or "(older data)", e.charClass
     elseif kind == "mychanfull" or kind == "mychan" then
         local what = kind == "mychan" and " (per sec channeled)" or " (whole channel)"
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. what, e.char or "(older data)", e.charClass
+    elseif kind == "myarea" then
+        return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (per cast, all targets)", e.char or "(older data)", e.charClass
     elseif kind == "myratio" or kind == "myratiow" then
         return (e.name or spellName(p[2]) or ("spell " .. p[2])) .. " (% of tooltip)", e.char or "(older data)", e.charClass
     elseif kind == "my" or kind == "myheal" then

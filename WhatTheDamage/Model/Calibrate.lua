@@ -51,7 +51,7 @@ function Cal:Expect(name, p, id)
     if not r or r.kind == "h" then return nil end
     local total, share = EP:Raw(id, { name = name, class = class, level = level })
     if not total or total <= 0 then return nil end
-    local school = (r.kind == "w" or r.kind == "f") and "Physical" or ns.Priors:SchoolOf(id)
+    local school = (r.kind == "w" or r.kind == "f") and ns.Priors:WeaponSchool(id) or ns.Priors:SchoolOf(id)
     local hits = 0
     if share > 0.01 then hits = hits + 1 end
     if share < 0.99 then hits = hits + math.max(1, r.ticks or 1) end

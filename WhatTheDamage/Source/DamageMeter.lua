@@ -81,6 +81,8 @@ local function learnTaken(sp, fightDuration, fctx)
     local d = sp.combatSpellDetails
     if not id or type(d) ~= "table" or S.Is(d) then return end
     local name = S.Str(d.unitName)
+    -- a name the client hadn't loaded yet ("Unknown"): can't be predicted again by name, don't learn it
+    if ns.Units.IsUnknownName(name) then return end
     local amount = S.Num(d.amount) or S.Num(sp.totalAmount)
     if not amount or amount <= 0 then return end
     amount = fullAmount(sp, amount, "taken")
@@ -181,7 +183,15 @@ local function learnTaken(sp, fightDuration, fctx)
                 ns.Log:Info("learn", "plr:" .. name .. ":" .. id, spellName or "?", "perCast=" .. math.floor(amount / casts + 0.5),
                     "casts=" .. casts)
             else
-                ns.Samples:Add("plrfight:" .. pk .. ":" .. id, amount, 1, meta)
+                local fk = "plrfight:" .. pk .. ":" .. id
+                local before = ns.store.samples[fk] and ns.store.samples[fk].idx
+                ns.Samples:Add(fk, amount, 1, meta)
+                -- the fight's length next to its total (same ring slot): caps how many casts fit in it
+                local fe = ns.store.samples[fk]
+                if fe and type(fe.ring) == "table" and #fe.ring > 0 and fe.idx ~= before then
+                    fe.secs = fe.secs or {}
+                    fe.secs[fe.idx] = math.floor(fightDuration * 10 + 0.5) / 10
+                end
                 ns.Log:Info("learn", "plrfight:" .. name .. ":" .. id, spellName or "?", "perFight=" .. amount, "casts not countable")
             end
         end
@@ -303,7 +313,14 @@ local function learnDone(sp, fightDuration)
         local hits = swings + ns.Casts:OwnMeleeStrikes()
         -- without our Judgement of the Crusader's bonus (added back when it is up)
         local jHits, jBonus = ns.Judgement:FightCrusaderHits()
+        local raw = amount
         if ns.Swing.EVERY_HIT_SEALS[sname] then amount = math.max(0, amount - jHits * jBonus) end
+        if amount <= 0 then
+            -- (log 12-02: Seal of Fury total=0 after the bonus took all of it -> nothing learned, no row)
+            ns.Log:Info("learn", "myseal:" .. sname, string.format("skipped: Crusader bonus (%d hits x %s) >= the seal's total %d",
+                jHits, tostring(jBonus), raw))
+            return
+        end
         if hits > 0 and not pvp then
             ns.Samples:Add("myseal:" .. sname, amount / hits, 1, { name = sname, kind = "mycast" })
             ns.Log:Info("learn", "myseal:" .. sname, string.format("perHit=%.1f total=%d hits=%d (swings %d)",
@@ -312,6 +329,15 @@ local function learnDone(sp, fightDuration)
         return
     end
     local casts = ns.Casts:OwnCount(id)
+    if casts <= 0 and sname then
+        -- the meter lists some spells under an effect ID, not the one we cast (Consecration): match by name
+        local castId, n = ns.Casts:OwnCastIdByName(sname)
+        if castId and castId ~= id then
+            ns.Log:Info("learn", "my:" .. id, sname, "meter ID -> our cast " .. castId)
+            id, casts = castId, n
+        end
+    end
+    if ns.Priors:IsReactive(id) then return end -- Thorns & co: never per cast (plausibleOwn), no log spam
     if casts <= 0 then
         ns.Log:Info("learn", "my:" .. id, (C_Spell.GetSpellInfo(id) or {}).name or "?", "skipped: no cast of it counted",
             "total=" .. amount)
@@ -328,7 +354,10 @@ local function learnDone(sp, fightDuration)
     if ns.Priors:IsArea(id) then
         -- one cast hits a whole pack: total / casts is several targets' worth (log 13:11 Flamestrike learned
         -- 566 per cast, ~3x one target). The target's own HP drop is secret, so area spells use the tooltip.
-        ns.Log:Info("learn", "my:" .. id, info and info.name or "?", "skipped: area spell, meter total covers every target hit")
+        -- shown as "per cast, all targets" (myarea:), never used for one target's bar
+        ns.Samples:Add("myarea:" .. id, amount / casts, 1, { name = info and info.name, kind = "mycast" })
+        ns.Log:Info("learn", "myarea:" .. id, info and info.name or "?", string.format(
+            "area spell: per cast over all targets %.0f (total %d, casts %d), not used for one target", amount / casts, amount, casts))
         return
     end
     local perCast = amount / casts
@@ -419,15 +448,28 @@ end
 -- the change since the previous read is learned. A new session (shorter than the last read's, or no
 -- longer than this fight) starts from zero. An entry first seen in a long session whose start we didn't
 -- read (after a /reload mid-battleground) is only remembered: false = "baseline, learn nothing".
-local snaps, snapDur = {}, nil
+local snaps, snapDur, snapStart, fresh = {}, nil, nil, false
+--- Track the meter session across reads. A session is identified by its START time (now - duration):
+--- a different start = a new session. In groups the meter starts when ANYONE pulls, so a new session is
+--- often longer than our fight (Deadmines 69s vs our 34s) and still belongs wholly to this pull: `fresh`.
+--- Only a long session we never saw start (after /reload mid-battleground) is a baseline.
 local function newSession(dur, fightDuration)
-    if not dur then wipe(snaps); snapDur = nil; return end -- no session info: every read stands alone
-    if not snapDur or dur + 1 < snapDur or (fightDuration and dur <= fightDuration + 4) then wipe(snaps) end
+    if not dur then wipe(snaps); snapDur, snapStart, fresh = nil, nil, true; return end -- every read stands alone
+    local start = GetTime() - dur
+    if not snapStart or math.abs(start - snapStart) > 5 then
+        wipe(snaps)
+        -- we saw the previous session end, or this one is just our fight: all of it is new
+        fresh = snapStart ~= nil or (fightDuration ~= nil and dur <= fightDuration + 4)
+        snapStart = start
+    else
+        fresh = false
+    end
     snapDur = dur
 end
+ns.DamageMeter.SessionFresh = function() return fresh, snapDur end
 
 --- Amount of meter entry `sp` (with overkill) added since the last read; false when first seen in a long
---- session (unknown start), nil when unreadable. `scope` separates meter types / sources.
+--- session whose start we didn't see, nil when unreadable. `scope` separates meter types / sources.
 local function meterDelta(scope, sp, fightDuration)
     local S = ns.Secret
     local id, total = S.Num(sp.spellID), S.Num(sp.totalAmount)
@@ -439,7 +481,8 @@ local function meterDelta(scope, sp, fightDuration)
     local last = snaps[key]
     snaps[key] = full
     if last then return math.max(0, full - last) end
-    -- first sight: the whole total belongs to this fight only when the session is this fight
+    if fresh then return full end
+    -- first sight in a session we joined late: its start isn't ours to learn
     if snapDur and fightDuration and snapDur > fightDuration + 4 then return false end
     return full
 end
@@ -614,6 +657,9 @@ local function learnAllies(sessionType, fightDuration)
     local types = { { "DamageDone", "ally:", "allycast:" }, { "HealingDone", "allyheal:", "allyhealcast:" } }
     local prefix = IsInRaid() and "raid" or "party"
     local me = ns.Util.FullName("player")
+    -- per second over the pull: a new group session (someone pulled before us) runs longer than our fight
+    local isFresh, sessDur = ns.DamageMeter.SessionFresh()
+    local rateSecs = (isFresh and sessDur and sessDur > fightDuration) and sessDur or fightDuration
     -- meter session totals per group member (us too), ranked after the last member is read
     local board = {}
     local function total(guid, typeName)
@@ -648,8 +694,11 @@ local function learnAllies(sessionType, fightDuration)
                         if amount == false then firstSight = firstSight + 1 end
                         if amount and amount > 0 then
                             local info = C_Spell.GetSpellInfo(id)
-                            local meta = { name = info and info.name, kind = "ally", srcName = full, level = who and who.level }
-                            ns.Samples:Add(t[2] .. full .. ":" .. id, amount / fightDuration, 1, meta)
+                            local det = sp.combatSpellDetails
+                            local pet = type(det) == "table" and not S.Is(det) and S.Bool(det.isPet) or nil
+                            local meta = { name = info and info.name, kind = "ally", srcName = full, level = who and who.level,
+                                pet = pet }
+                            ns.Samples:Add(t[2] .. full .. ":" .. id, amount / rateSecs, 1, meta)
                             learned = learned + 1
                             local casts = ns.Units:AllyCasts(full, id)
                             if casts > 0 then

@@ -12,7 +12,7 @@ local Inspector = {}
 ns.Inspector = Inspector
 
 local MODES = {
-    { id = "me",      label = "My characters", cats = { "mine", "heals", "ticks" } },
+    { id = "me",      label = "My characters", cats = { "mine", "heals", "ticks", "myextra" } },
     { id = "enemies", label = "Enemy players", cats = { "players" }, store = "players", people = true },
     { id = "allies",  label = "Allies",        cats = { "allies" },  store = "allies", people = true },
     { id = "mobs",    label = "Mobs",          cats = { "melee", "casts", "dots" } },
@@ -45,6 +45,7 @@ local function spellID(r) return tonumber(r.key:match(":(%d+)$") or r.key:match(
 
 --- "hit" (per hit / cast), "fight" (per whole fight) or "rate" (per second): only hits are damage numbers.
 local function measure(r)
+    if r.name:find("%% of sheet") then return "pct" end
     if r.name:find("%(per fight%)") then return "fight" end
     if r.name:find("%(per sec%)") or r.name:find("%(dmg/s%)") or r.name:find("%(heal/s%)") then return "rate" end
     return "hit"
@@ -116,6 +117,19 @@ function Inspector:Sources(modeId, filt)
             s.saved, s.savedName = p, name
         end
     end
+    if mode.id == "me" then
+        -- our characters' saved class and level (Units, from each character's login)
+        local chars = {}
+        for name, c in pairs(ns.store.chars or {}) do chars[canon(name)] = c end
+        for _, s in ipairs(list) do
+            local c = chars[s.name]
+            if c then
+                s.level, s.class = c.level or s.level, s.class or c.class
+                -- one spec slot (no dual spec): only the current spec is "the" spec
+                if c.spec and (c.specGroups or 1) < 2 then s.curSpec = ns.Spec:Label(c.spec, s.class) end
+            end
+        end
+    end
     if mode.id == "mobs" then
         for _, s in ipairs(list) do
             local seen = ns.Units:Seen(s.name)
@@ -143,7 +157,8 @@ function Inspector:Sources(modeId, filt)
         local function key(s)
             local st = s.saved and s.saved.standing
             if not st then return nil end
-            return st.t or 0, math.min(st.dmg or 99, st.heal or 99)
+            local _, rank = Inspector.StandingRole(st)
+            return st.t or 0, rank or 99
         end
         table.sort(out, function(a, b)
             local ta, ra = key(a)
@@ -159,6 +174,28 @@ function Inspector:Sources(modeId, filt)
         end)
         return out
     end
+    if mode.id == "me" then
+        -- our characters: highest level first
+        table.sort(out, function(a, b)
+            local oa, ob = a.name:find("^%(") ~= nil, b.name:find("^%(") ~= nil -- "(older data)" last
+            if oa ~= ob then return ob end
+            if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
+            return a.name < b.name
+        end)
+        return out
+    end
+    if mode.id == "enemies" then
+        -- seen most recently first (by hour: one battleground stays together), then most damage done to us
+        table.sort(out, function(a, b)
+            if (a.noData or false) ~= (b.noData or false) then return not a.noData end
+            local ha, hb = math.floor(a.age / 3600), math.floor(b.age / 3600)
+            if ha ~= hb then return ha < hb end
+            local oa, ob = Inspector.Output(a), Inspector.Output(b)
+            if oa ~= ob then return oa > ob end
+            return a.name < b.name
+        end)
+        return out
+    end
     table.sort(out, function(a, b)
         if (a.noData or false) ~= (b.noData or false) then return not a.noData end
         if a.noData then return a.age < b.age end
@@ -171,6 +208,20 @@ function Inspector:Sources(modeId, filt)
     return out
 end
 
+--- Total damage (or healing, whichever is bigger) a source did that we saw: per fight rows x fights, per hit
+--- rows x hits. For ranking only.
+function Inspector.Output(s)
+    if s._out then return s._out end
+    local d, h = 0, 0
+    for _, r in ipairs(s.rows or {}) do
+        local m = measure(r)
+        local v = (m == "fight" or m == "hit") and (r.mean or 0) * (r.total or r.n or 1) or 0
+        if isHeal(r) then h = h + v else d = d + v end
+    end
+    s._out = math.max(d, h)
+    return s._out
+end
+
 --- How a source is ranked: unit (1 per hit/cast, 2 per fight, 3 per second), value, suffix.
 function Inspector.Measure(s)
     if s.top > 0 then return 1, s.top, "" end
@@ -181,6 +232,7 @@ end
 --- Spec sections of a source: { label, count, age } list, most recently seen first; "" = unknown.
 function Inspector:Specs(s)
     local by, out = {}, {}
+    if s and s.curSpec then return out end -- one spec slot: nothing to pick
     for _, r in ipairs(s and s.rows or {}) do
         local label = r.spec or ""
         local x = by[label]
@@ -189,6 +241,44 @@ function Inspector:Specs(s)
     end
     table.sort(out, function(a, b) return a.age < b.age end)
     return out
+end
+
+local function rankLevel(r)
+    local id = spellID(r)
+    local rank = id and ns.EnemyPower:Rank(id)
+    return rank and rank.level or 0
+end
+
+-- area channels that tick for many seconds: their per cast is big but spread out, so they sort low
+local LONG_CHANNELS = { Blizzard = true, Hurricane = true, ["Rain of Fire"] = true, Volley = true,
+    ["Rain of Arrows"] = true, Tranquility = true }
+function Inspector.IsLongChannel(r)
+    local n = (r.name or ""):gsub("%s*%b()$", "")
+    if LONG_CHANNELS[n] then return true end
+    local id = r.spellID or spellID(r)
+    local d = id and ns.Priors.ParseDescription(id)
+    return d ~= nil and d.every ~= nil and (d.over or 0) >= 4 and ns.Priors:IsArea(id) == true
+end
+
+-- Generic rows other than melee / ranged / wand / weapon hit / pet leave the list after this long unseen
+Inspector.GENERIC_KEEP = 7 * 86400
+
+--- Always-kept Generic rows: auto-attacks, ranged autos (wand, Auto Shot, throw), melee per hit, weapon hit, pet.
+function Inspector.GenericCore(r)
+    local id = r.spellID or spellID(r)
+    if id == 6603 or (id and ns.Priors.RANGED_AUTO[id]) or (r.e and r.e.pet) then return true end
+    if r.key:find("^myweap") or r.key:find("^melee:") or r.key:find("^mypet:") then return true end
+    return (r.name or ""):find("^Melee") ~= nil
+end
+
+--- Talent tree index (ns.TalentTrees order) an ability of `class` belongs to, or nil = generic.
+function Inspector.TreeOf(class, r)
+    local map = ns.SpellTrees and ns.SpellTrees[class or ""]
+    if not map then return nil end
+    local id = r.spellID or spellID(r)
+    if id == 6603 or (id and ns.Priors.RANGED_AUTO[id]) or (r.e and r.e.pet) then return nil end
+    local n = (r.name or ""):gsub("%s*%b()$", "")
+    return map[n] or map[n:match("^(.-) of ") or ""]
 end
 
 local function predictSrc(s) return { name = s.savedName or s.name, class = s.class, level = s.level } end
@@ -219,6 +309,48 @@ local function predicted(mode, s, seenFamilies)
     return out
 end
 
+--- A per hit row for an ability we only saw as a total (people only; nil = keep the row as it is).
+--- Per fight: casts in a fight = total / model per hit, rounded (at least 1), so per hit = total / casts,
+--- from the real totals ("~", full colour). Per second: the fight length is unknown, so the model's per
+--- hit (faded, like a prediction). The original total stays in the tooltip (others).
+function Inspector.PerHitRow(main, id, mode, s)
+    if not (id and s and mode.people) then return nil end
+    local EP = ns.EnemyPower
+    local model = mode.id == "allies" and EP:AllyEstimate(id, s.savedName or s.name) or EP:Estimate(id, predictSrc(s))
+    if not model or model <= 0 then return nil end
+    -- casts in a fight = total / model hit, rounded, but never more than fit in the fight: the cooldown,
+    -- cast time and global cooldown allow 1 + length / interval casts (worst case: cast on cooldown)
+    local interval = EP.CastInterval(id)
+    local function perHit(total, secs)
+        if not total or total < 0 then return -1 end
+        local casts = math.max(1, math.floor(total / model + 0.5))
+        if secs and secs > 0 then casts = math.min(casts, 1 + math.floor(secs / interval)) end
+        return total / casts
+    end
+    local row = { key = main.key, name = baseName(main), spellID = id, e = main.e, age = main.age, n = main.n,
+        total = main.total, spec = main.spec, heal = isHeal(main), used = model, direct = -1, over = -1,
+        others = { main }, fromTotal = measure(main) }
+    if measure(main) == "fight" then
+        -- every saved fight converted on its own; average / low / high of those (consistent with each other)
+        local e, vals = main.e, {}
+        if e and type(e.ring) == "table" and (e.n or 0) > 0 then
+            for i = 0, math.min(e.n, #e.ring) - 1 do
+                local j = ((e.idx - 1 - i) % #e.ring) + 1
+                local v = e.ring[j]
+                if type(v) == "number" and v > 0 then vals[#vals + 1] = perHit(v, e.secs and e.secs[j]) end
+            end
+        end
+        if #vals == 0 then vals = { perHit(main.mean) } end
+        local sum, lo, hi = 0, math.huge, -math.huge
+        for _, v in ipairs(vals) do sum = sum + v; lo = math.min(lo, v); hi = math.max(hi, v) end
+        row.mean, row.min, row.max, row.estimated = sum / #vals, lo, hi, true
+    else
+        row.mean, row.min, row.max, row.modelOnly = model, -1, -1, true
+    end
+    for _, o in ipairs(main.others or {}) do row.others[#row.others + 1] = o end
+    return row
+end
+
 --- Ability list for a source and spec section (nil = all): items for the list, with section headers,
 --- and how many total-only rows exist. Ranks of one ability are merged (newest shown, the others in its
 --- tooltip). `opts.totals` adds the per fight / per second rows (hidden by default: not damage per hit).
@@ -232,28 +364,68 @@ function Inspector:Breakdown(s, spec, opts, mode)
         if base then hasSpec[base] = true end
     end
     local groups, order, seenFamilies = {}, {}, {}
+    local respec = {} -- rows from a spec this character no longer has (single spec slot)
     for _, r in ipairs(s and s.rows or {}) do
-        if not hasSpec[r.key] and (spec == nil or (r.spec or "") == spec) then
+        if s.curSpec and not hasSpec[r.key] and r.spec and r.spec ~= "" and r.spec ~= s.curSpec then
+            respec[#respec + 1] = r
+        elseif not hasSpec[r.key] and (spec == nil or (r.spec or "") == spec) then
             local id = spellID(r)
             local rank = id and ns.EnemyPower:Rank(id)
             if rank then seenFamilies[rank.family] = true end
-            local gk = measure(r) .. "|" .. (isHeal(r) and "h" or "d") .. "|" .. baseName(r)
+            -- (weapon % rows per mob level band are separate values, not ranks: keep each)
+            -- every weapon-hit row (each mob level band, older data) = ONE row per melee / ranged
+            local weap = r.key:match("^myweap%a*:(%a+)")
+            local gk = weap and ("weap|" .. weap) or ((isHeal(r) and "h" or "d") .. "|" .. baseName(r))
             local g = groups[gk]
             if not g then g = { rows = {} }; groups[gk] = g; order[#order + 1] = gk end
             g.rows[#g.rows + 1] = r
         end
     end
-    local dmg, heal, totals = {}, {}, {}
+    local dmg, heal, totals, pct, outdated = {}, {}, {}, {}, respec
     -- enemy players with a learned factor (Calibrate: hits counted on us): their per-fight abilities
     -- become per cast = model x factor
     local scale = mode.id == "enemies" and s and ns.Calibrate:Scale(s.savedName or s.name)
     local calibrated = {}
     for _, gk in ipairs(order) do
         local g = groups[gk]
-        table.sort(g.rows, function(a, b) return a.age < b.age end)
+        -- the best rank stays (highest rank level, then newest); older ranks / weapons go to their own section
+        -- one row per ability: per hit beats per fight beats per second; then best rank, then newest
+        local MP = { hit = 1, pct = 1, fight = 2, rate = 3 }
+        table.sort(g.rows, function(a, b)
+            local ma, mb = MP[measure(a)] or 4, MP[measure(b)] or 4
+            if ma ~= mb then return ma < mb end
+            local la, lb = rankLevel(a), rankLevel(b)
+            if la ~= lb then return la > lb end
+            return a.age < b.age
+        end)
         local main = g.rows[1]
-        main.others = #g.rows > 1 and { unpack(g.rows, 2) } or nil
-        if measure(main) ~= "hit" then
+        if gk:find("^weap|") then
+            -- weapon hit: the all-levels % first, then the newest band; the rest only in its tooltip
+            local function wrank(r)
+                if r.name:find("%(older data%)") then return 3 end
+                return (r.key:find("^myweappct:%a+$") or r.key:find("^myweappct:%a+@")) and 1 or 2
+            end
+            table.sort(g.rows, function(a, b)
+                local wa, wb = wrank(a), wrank(b)
+                if wa ~= wb then return wa < wb end
+                return a.age < b.age
+            end)
+            main = g.rows[1]
+            main.others = #g.rows > 1 and { unpack(g.rows, 2) } or nil
+        else
+            -- the same ability measured another way (per fight / per second): in its tooltip only
+            local others = {}
+            for i = 2, #g.rows do
+                local r = g.rows[i]
+                if measure(r) ~= measure(main) then others[#others + 1] = r else outdated[#outdated + 1] = r end
+            end
+            main.others = #others > 0 and others or nil
+        end
+        if main.name:find("%(older data%)") and not gk:find("^weap|") then
+            outdated[#outdated + 1] = main -- (only older-data rows: nothing for the main sections)
+        elseif measure(main) == "pct" then
+            pct[#pct + 1] = main
+        elseif measure(main) ~= "hit" then
             totals[#totals + 1] = main
             local id = spellID(main)
             if scale and id and not calibrated[id] and not isHeal(main) then
@@ -267,43 +439,98 @@ function Inspector:Breakdown(s, spec, opts, mode)
                         perFight = main.mean, scale = scale }
                 end
             end
+            -- seen as a total only (per fight / per second): shown in its normal section, unless the
+            -- calibrated per cast above already stands for it
+            if not calibrated[id or -1] then
+                local row = Inspector.PerHitRow(main, id, mode, s) or main
+                if isHeal(main) then heal[#heal + 1] = row else dmg[#dmg + 1] = row end
+            end
         elseif isHeal(main) then heal[#heal + 1] = main
         else dmg[#dmg + 1] = main end
     end
-    -- nothing per hit at all: show what we have (per fight) instead of an empty list
-    if #dmg == 0 and #heal == 0 then opts = { totals = true } end
     local pred = predicted(mode, s or {}, seenFamilies)
-    local function byMean(a, b) if a.mean ~= b.mean then return a.mean > b.mean end return a.name < b.name end
-    local items = {}
-    local function add(title, rows)
-        if #rows == 0 then return end
-        table.sort(rows, byMean)
-        items[#items + 1] = { header = true, name = title, key = "hdr:" .. title, mean = 0 }
-        for _, r in ipairs(rows) do items[#items + 1] = r end
+    -- seen / calibrated first, predicted below; damage before heals; long area channels (Blizzard) below
+    -- one-shot hits and whole DoTs; then the biggest number first
+    local function order3(r)
+        -- (totals-only rows: a per second / per fight number isn't comparable to a hit, so after the hits)
+        return ((r.predicted or r.modelOnly) and 8 or 0) + (isHeal(r) and 4 or 0) + (measure(r) ~= "hit" and 2 or 0)
+            + (Inspector.IsLongChannel(r) and 1 or 0)
     end
-    add("Damage", dmg)
-    add("Healing", heal)
-    add("Predicted — not seen yet (from class, level and estimated gear)", pred)
-    if opts.totals then add("Totals per fight / per second (their hits couldn't be counted)", totals) end
+    local function byRank(a, b)
+        local oa, ob = order3(a), order3(b)
+        if oa ~= ob then return oa < ob end
+        if a.mean ~= b.mean then return a.mean > b.mean end
+        return a.name < b.name
+    end
+    local items = {}
+    -- opts.collapsed(title) -> true hides that section's rows (the header stays, clickable)
+    local function add(title, rows, keepOrder)
+        if #rows == 0 then return end
+        if not keepOrder then table.sort(rows, byRank) end
+        local shut = opts.collapsed and opts.collapsed(title) or false
+        items[#items + 1] = { header = true, name = title, key = "hdr:" .. title, mean = 0, collapsed = shut, count = #rows }
+        if not shut then for _, r in ipairs(rows) do items[#items + 1] = r end end
+    end
+    local trees = s and s.class and ns.TalentTrees and ns.TalentTrees[s.class]
+    if trees and opts.groupBy ~= "type" then
+        -- Generic (autos, wands, weapon %, trinkets, procs, consumables), then one section per talent tree
+        local generic, per = {}, {}
+        for i = 1, #trees do per[i] = {} end
+        local function place(r)
+            local t = Inspector.TreeOf(s.class, r)
+            if t and per[t] then per[t][#per[t] + 1] = r
+            elseif Inspector.GenericCore(r) or r.predicted or (r.age or 0) <= Inspector.GENERIC_KEEP then
+                generic[#generic + 1] = r
+            end -- (potions, trinkets, procs not seen for a week drop out of the list)
+        end
+        for _, list in ipairs({ dmg, heal, pred }) do for _, r in ipairs(list) do place(r) end end
+        table.sort(generic, byRank)
+        table.sort(pct, function(a, b) return a.name < b.name end)
+        for _, r in ipairs(pct) do generic[#generic + 1] = r end
+        add("Generic: auto-attacks, wands, weapon hit, trinkets, procs, consumables", generic, true)
+        for i, t in ipairs(trees) do add(t.name, per[i]) end
+    else
+        if opts.groupBy == "type" then -- predicted rows sit under seen ones inside Damage / Healing
+            for _, r in ipairs(pred) do if isHeal(r) then heal[#heal + 1] = r else dmg[#dmg + 1] = r end end
+            pred = {}
+        end
+        add("Damage", dmg)
+        add("Healing", heal)
+        add("Weapon hit, % of your character sheet's weapon damage (mob armor, glancing blows, misses)", pct)
+        add("Predicted — not seen yet (from class, level and estimated gear)", pred)
+    end
+    add("Older ranks and weapons", outdated)
     return items, #totals
 end
 
---- "Top 2 damage, top 5 healing of 10 in Warsong Gulch (12m ago)" for a meter standing, or nil.
+--- The ranking that matches what they did: "heal" when healing was at least half their output (damage
+--- + healing), else "dmg"; rank in it (nil = not ranked). Old standings without totals: the better rank.
+function Inspector.StandingRole(st)
+    if not st then return nil end
+    local d, h = st.dmgTotal, st.healTotal
+    if d and h and d + h > 0 then
+        if h / (d + h) >= 0.5 then return "heal", st.heal end
+        return "dmg", st.dmg
+    end
+    if st.heal and (not st.dmg or st.heal < st.dmg) then return "heal", st.heal end
+    return "dmg", st.dmg
+end
+
+--- "Top 2 healing of 10 in Warsong Gulch (12m ago)" for a meter standing, or nil. Only the ranking of their role.
 function Inspector.StandingText(st)
     if not st then return nil end
-    local parts = {}
-    if st.dmg then parts[#parts + 1] = "top " .. st.dmg .. " damage" end
-    if st.heal then parts[#parts + 1] = "top " .. st.heal .. " healing" end
-    if #parts == 0 then return nil end
+    local role, rank = Inspector.StandingRole(st)
+    if not rank then return nil end
+    local parts = { "top " .. rank .. (role == "heal" and " healing" or " damage") }
     return string.format("%s of %d in %s%s (%s ago)", table.concat(parts, ", "), st.n or 0, st.zone or "?",
         st.pvp and "" or " fight", ns.Explorer.AgeText(time() - (st.t or time())))
 end
 
 --- Short list tag: "#2 dmg", "#1 heal" (the better of the two), or nil.
 local function standingTag(st)
-    if not st or not (st.dmg or st.heal) then return nil end
-    if st.heal and (not st.dmg or st.heal < st.dmg) then return "#" .. st.heal .. " heal" end
-    return "#" .. st.dmg .. " dmg"
+    local role, rank = Inspector.StandingRole(st)
+    if not rank then return nil end
+    return "#" .. rank .. (role == "heal" and " heal" or " dmg")
 end
 
 --- Header text for a source: who, class, level, type, social, last seen, power, data amount.
@@ -346,13 +573,21 @@ function Inspector:TooltipLines(r, mode, s, detail)
     local school = schoolOf(r)
     local sc = SCHOOL_COLOR[school or ""] or { 1, 0.82, 0 }
     line(baseName(r), rank and ("learned at level " .. rank.level) or nil, sc[1], sc[2], sc[3])
+    if r.estimated then
+        line("Per hit, from fight totals", "~" .. fmt(r.mean))
+        line("Their casts can't be counted: each fight's total is split into", nil, 0.6, 0.8, 1)
+        line("whole casts of the model's hit (" .. fmt(r.used) .. "), so 533 in a fight = 3 x 178.", nil, 0.6, 0.8, 1)
+    elseif r.modelOnly then
+        line("Per hit, model only", "~" .. fmt(r.mean), 0.7, 0.7, 0.7)
+        line("Only seen as damage per second; one hit is the model's estimate.", nil, 0.6, 0.6, 0.6)
+    end
     if r.calibrated then
         line("Per cast, calibrated", fmt(r.mean))
         line(string.format("= model x %.2f: their hits on you counted over fights", r.scale), nil, 0.6, 0.8, 1)
         line("Meter total per fight", fmt(r.perFight) .. " (" .. (r.total or 0) .. " fights)", 0.7, 0.7, 0.7)
     elseif r.predicted then
         line("Predicted: not seen yet", nil, 0.6, 0.6, 0.6)
-        line("Expected per cast", fmt(r.mean))
+        line(r.name:find("^Seal of") and "Expected per melee hit" or "Expected per cast", fmt(r.mean))
     else
         line("Average", fmt(r.mean))
         if r.min >= 0 then line("Low - high", fmt(r.min) .. " - " .. fmt(r.max)) end
@@ -432,7 +667,7 @@ function Inspector:TooltipLines(r, mode, s, detail)
         end
     end
     for _, o in ipairs(r.others or {}) do
-        line("Other rank / older data: " .. fmt(o.mean) .. " (" .. (o.total or o.n) .. " samples, " .. age(o.age) .. ")",
+        line("Also: " .. tostring(o.name) .. " = " .. fmt(o.mean) .. " (" .. (o.total or o.n) .. " samples, " .. age(o.age) .. ")",
             nil, 0.6, 0.6, 0.6)
     end
     if mode and mode.people and s and s.class and id then
@@ -447,8 +682,8 @@ end
 
 local BAR_TEX = "Interface\\TargetingFrame\\UI-StatusBar"
 local COLS = { -- right-aligned columns of the ability list, right to left
-    { label = "Seen", w = 40 }, { label = "n", w = 36 }, { label = "Over time", w = 64 },
-    { label = "Instant", w = 54 }, { label = "High", w = 50 }, { label = "Low", w = 50 },
+    { label = "Seen", w = 40 }, { label = "Over time", w = 64 },
+    { label = "Instant", w = 54 }, { label = "High", w = 72 }, { label = "Low", w = 72 },
     { label = "Predicted", w = 64 }, { label = "Average", w = 60 },
 }
 
@@ -637,11 +872,10 @@ function Inspector:Build()
     local right = 336
     self.header = W.Label(f, "", "GameFontHighlight")
     self.header:SetPoint("TOPLEFT", right, -86)
-    self.header:SetPoint("RIGHT", f, "RIGHT", -230, 0)
+    self.header:SetPoint("RIGHT", f, "RIGHT", -240, 0) -- right column: group button, totals (spec picker: Refresh)
     self.header:SetJustifyH("LEFT"); self.header:SetJustifyV("TOP"); self.header:SetHeight(34)
     self.specDD = CreateFrame("DropdownButton", nil, f, "WowStyle1DropdownTemplate")
-    self.specDD:SetWidth(200)
-    self.specDD:SetPoint("TOPRIGHT", -16, -86)
+    self.specDD:SetWidth(190)
     self.specDD:SetupMenu(function(_, root)
         root:CreateRadio("All specs", function() return Inspector.spec == nil end,
             function() Inspector.spec = nil; Inspector:Refresh() end)
@@ -656,6 +890,25 @@ function Inspector:Build()
     cb:SetPoint("TOPRIGHT", -16, -110)
     local cbText = W.Label(cb, "Totals per fight / second", "GameFontHighlightSmall")
     cbText:SetPoint("RIGHT", cb, "LEFT", -2, 0)
+    -- section grouping: by talent tree (spec) or by what the ability does (damage / healing)
+    local gb = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    gb:SetSize(200, 22)
+    gb:SetPoint("TOPRIGHT", -16, -84)
+    -- the spec picker (only for characters / players with more than one spec) sits left of the button
+    self.specDD:SetPoint("RIGHT", gb, "LEFT", -10, 0)
+    local function gbText() gb:SetText(Inspector:GroupBy() == "type" and "Group: damage / healing" or "Group: spec") end
+    gbText()
+    gb:SetScript("OnClick", function()
+        Inspector:SetGroupBy(Inspector:GroupBy() == "type" and "spec" or "type"); gbText()
+    end)
+    gb:SetScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Sections by talent tree (Generic + one per spec), or by what the ability does "
+            .. "(Damage, Healing). Classes only; mobs are always by damage / healing.", 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    gb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    self.groupBtn = gb
     cb:SetScript("OnClick", function(b) Inspector.showTotals = b:GetChecked() and true or false; Inspector:Refresh() end)
     cb:SetScript("OnEnter", function(b)
         GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
@@ -731,7 +984,6 @@ function Inspector:InitSource(row, s)
     end
     row.data = s
     local mode = modeOf(self.mode)
-    local _, v, suffix = Inspector.Measure(s)
     row.bar:SetValue(0) -- no filled bars (they ran under the numbers): the name carries the colour
     row.lvl:SetText(s.level and tostring(s.level) or "??")
     row.lvl:SetTextColor(levelColor(s.level))
@@ -740,7 +992,7 @@ function Inspector:InitSource(row, s)
     else row.left:SetTextColor(sourceColor(mode, s, false)) end
     local tag = mode.id == "allies" and standingTag(s.saved and s.saved.standing)
     if tag then row.right:SetText("|cffffd100" .. tag .. "|r")
-    else row.right:SetText(s.noData and "|cff777777no data|r" or (ns.Explorer.Fmt(v) .. "|cff999999" .. suffix .. "|r")) end
+    else row.right:SetText(s.noData and "|cff777777no data|r" or "") end
     row.bg:SetColorTexture(1, 1, 1, s.name == self.selected and 0.15 or 0.04)
 end
 
@@ -773,7 +1025,8 @@ function Inspector:InitSpell(row, r)
         row:SetScript("OnEnter", function(btn) Inspector.hover = btn; Inspector:ShowTooltip(btn) end)
         row:SetScript("OnLeave", function() Inspector.hover = nil; GameTooltip:Hide() end)
         row:SetScript("OnClick", function(btn)
-            if btn.data.header or btn.data.predicted or btn.data.calibrated then return end
+            if btn.data.header then Inspector:ToggleSection(btn.data.name); return end
+            if btn.data.predicted or btn.data.calibrated then return end
             Inspector.spell = btn.data.key
             Inspector.detail:SetText(ns.Explorer:DetailText(btn.data))
             Inspector.spellBox:ForEachFrame(function(fr) if fr.data then Inspector:InitSpell(fr, fr.data) end end)
@@ -783,7 +1036,8 @@ function Inspector:InitSpell(row, r)
     local fmt, age = ns.Explorer.Fmt, ns.Explorer.AgeText
     if r.header then
         row.bar:SetValue(0)
-        row.left:SetText(r.name)
+        row.left:SetText((r.collapsed and "[+] " or "[-] ") .. r.name
+            .. (r.collapsed and ("  |cff888888(" .. (r.count or 0) .. ")|r") or ""))
         row.left:SetTextColor(1, 0.82, 0)
         for _, c in ipairs(row.cells) do c:SetText("") end
         row.bg:SetColorTexture(1, 0.82, 0, 0.08)
@@ -797,21 +1051,65 @@ function Inspector:InitSpell(row, r)
     if specs and #specs > 1 and (r.spec or "") ~= specs[1].label then
         name = name .. "  |cff888888" .. ((r.spec or "") ~= "" and r.spec or "spec unknown") .. "|r"
     end
-    if r.others then name = name .. "  |cff888888+" .. #r.others .. "|r" end
     if r.calibrated then name = name .. "  |cff66aaffcalibrated|r" end
+    if r.e and r.e.pet then name = name .. "  |cff888888(pet)|r" end
     row.left:SetText(name)
-    if r.predicted then row.left:SetTextColor(sc[1] * 0.6, sc[2] * 0.6, sc[3] * 0.6)
+    if r.predicted or r.modelOnly then row.left:SetTextColor(sc[1] * 0.6, sc[2] * 0.6, sc[3] * 0.6)
     else row.left:SetTextColor(sc[1], sc[2], sc[3]) end
     local function num(v) return (v and v >= 0) and fmt(v) or "" end
     local pred = (not r.predicted and r.used and r.used >= 0 and math.abs(r.used - r.mean) >= 1) and r.used or nil
+    -- per second / per fight rows: the unit on the number, and the model's per hit next to it
+    local m = measure(r)
+    local unit = m == "rate" and "/s" or (m == "fight" and "/fight" or "")
+    if m ~= "hit" and not (r.e and r.e.pet) then
+        local id = spellID(r)
+        local mode = modeOf(self.mode)
+        if id and self.cur and mode.people then
+            pred = mode.id == "allies" and ns.EnemyPower:AllyEstimate(id, self.cur.savedName or self.cur.name)
+                or ns.EnemyPower:Estimate(id, predictSrc(self.cur))
+        end
+    end
+    local function withUnit(t) return (unit ~= "" and t ~= "") and (t .. "|cff888888" .. unit .. "|r") or t end
     local vals = {
-        r.predicted and "" or age(r.age), r.predicted and "" or tostring(r.total or r.n), num(r.over), num(r.direct),
+        r.predicted and "" or age(r.age), num(r.over), num(r.direct),
         -- (calibrated rows: low/high are -1, the average is model x factor)
-        num(r.max), num(r.min), pred and ("|cff66ff66" .. fmt(pred) .. "|r") or "",
-        r.predicted and ("|cffaaaaaa~" .. fmt(r.mean) .. "|r") or ("|cffffffff" .. fmt(r.mean) .. "|r"),
+        -- (low / high carry the same unit as the average: a per fight range is not a hit range)
+        withUnit(num(r.max)), withUnit(num(r.min)), pred and ("|cff66ff66" .. fmt(pred) .. "|r") or "",
+        (r.predicted or r.modelOnly) and ("|cffaaaaaa~" .. fmt(r.mean) .. "|r")
+            or r.estimated and ("|cffffffff~" .. fmt(r.mean) .. "|r")
+            or ("|cffffffff" .. fmt(r.mean) .. "|r" .. (unit ~= "" and ("|cff888888" .. unit .. "|r") or "")),
     }
     for i, c in ipairs(row.cells) do c:SetText(vals[i]) end
     row.bg:SetColorTexture(1, 1, 1, r.key == self.spell and 0.15 or 0.03)
+end
+
+-- sections closed by default until the user opens them
+Inspector.DEFAULT_COLLAPSED = { ["Older ranks and weapons"] = true }
+
+--- Collapsed state of a section header (saved in db.inspector.collapsed; default from DEFAULT_COLLAPSED).
+function Inspector:IsCollapsed(title)
+    local saved = ns.db and ns.db.inspector and ns.db.inspector.collapsed
+    local v = saved and saved[title]
+    if v == nil then return self.DEFAULT_COLLAPSED[title] == true end
+    return v
+end
+
+--- "spec" (talent tree sections, default) or "type" (damage / healing), saved in db.inspector.groupBy.
+function Inspector:GroupBy()
+    return ns.db and ns.db.inspector and ns.db.inspector.groupBy or "spec"
+end
+
+function Inspector:SetGroupBy(v)
+    ns.db.inspector = ns.db.inspector or {}
+    ns.db.inspector.groupBy = v
+    self:Refresh()
+end
+
+function Inspector:ToggleSection(title)
+    ns.db.inspector = ns.db.inspector or {}
+    ns.db.inspector.collapsed = ns.db.inspector.collapsed or {}
+    ns.db.inspector.collapsed[title] = not self:IsCollapsed(title)
+    self:Refresh()
 end
 
 function Inspector:Refresh()
@@ -833,22 +1131,27 @@ function Inspector:Refresh()
     end
     self.maxBy = maxBy
     self.leftTitle:SetText(string.format("%d with data · %d listed  |cff888888%s|r", withData, #sources,
-        self.mode == "allies" and "by meter standing, newest match first" or "biggest hit first"))
+        self.mode == "allies" and "by meter standing, newest match first"
+            or (self.mode == "me" and "highest level first")
+            or (self.mode == "enemies" and "newest first, then most damage") or "biggest hit first"))
     local cur
     for _, s in ipairs(sources) do if s.name == self.selected then cur = s end end
     if not cur then cur = sources[1]; self.selected = cur and cur.name; self.spec = nil end
     self.cur = cur
     self.sourceBox:SetDataProvider(CreateDataProvider(sources), ScrollBoxConstants.RetainScrollPosition)
-    local items, totals = self:Breakdown(cur, self.spec, { totals = self.showTotals }, mode)
+    local items = self:Breakdown(cur, self.spec, { totals = self.showTotals,
+        collapsed = function(title) return Inspector:IsCollapsed(title) end, groupBy = self:GroupBy() }, mode)
     local maxHit = 1
     for _, r in ipairs(items) do if not r.header then maxHit = math.max(maxHit, r.mean) end end
     self.maxHit = maxHit
     self.header:SetText(cur and self:Header(mode, cur) or "Nobody matches these filters.")
     local specs = self:Specs(cur)
     self.specDD:SetShown(#specs > 0)
+    -- keep the header text clear of the right-hand controls (wider while the spec picker shows)
+    self.header:SetPoint("RIGHT", self.frame, "RIGHT", #specs > 0 and -450 or -240, 0)
     if self.specDD.GenerateMenu then self.specDD:GenerateMenu() end
     self.specDD:SetDefaultText(self.spec and (self.spec ~= "" and self.spec or "Spec unknown") or ("All specs (" .. #specs .. ")"))
-    self.totals:SetShown(totals > 0 or self.showTotals == true)
+    self.totals:SetShown(false) -- (totals rows are in the normal sections now)
     self.totals:SetChecked(self.showTotals == true)
     self.spellBox:SetDataProvider(CreateDataProvider(items))
     if not self.spell then

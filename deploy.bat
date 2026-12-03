@@ -46,4 +46,6 @@ for /f "tokens=3" %%v in ('findstr /b /c:"## Version:" "%SRC%\WhatTheDamage.toc"
 if not exist "%~dp0logs" mkdir "%~dp0logs"
 > "%~dp0logs\CURRENT_BUILD.txt" echo v%VERSION% build %BUILD%
 echo Deployed v%VERSION% build %BUILD% to "%DST%" - type /reload in game.
+rem a ready-to-upload zip of exactly this code + the changelog's "## Unreleased" section in releases\next\
+call "%~dp0release.bat" snapshot >nul || echo Release snapshot FAILED (deploy itself is fine)
 exit /b 0

@@ -78,6 +78,9 @@ local function parseDescription(spellID)
     local result = false
     if text and text ~= "" then
         text = text:gsub(",", "")
+        -- seals: the per-hit effect only. "Unleashing this Seal's energy inflicts 32 to 34 ..." is the
+        -- Judgement (Track/Judgement reads it), not the seal's hit: Seal of Fury 6 was read as 33.
+        text = text:match("^(.-)%s*Unleashing this Seal's energy") or text
         local dotAmt, over = text:match("(%d+)%s+[%a ]-damage over (%d+%.?%d*) sec")
         -- "Heals the target of 370 damage over 15 sec." (Renew): a HoT worded like a DoT
         local healOf = text:find("[Hh]eals? [%a ]-of %d+ damage") ~= nil
@@ -112,8 +115,11 @@ local function parseDescription(spellID)
                 or tonumber(text:match("every (%d+%.?%d*) sec"))
             -- "causes 29% weapon damage plus an additional 15 to 20 as Holy damage" (Holy Strike)
             local wpct = weapon and tonumber(text:match("(%d+)%%%s+weapon damage"))
-            result = { school = school, weaponBased = weapon ~= nil, direct = direct,
+            local wsch = wpct and text:match("as (%u%a+) damage") or nil
+            result = { school = wsch or school, weaponBased = weapon ~= nil, direct = direct,
                 weaponMult = wpct and wpct / 100 or nil,
+                -- Holy Strike's weapon share is Holy too (in game 12-03): no armor on any of it
+                wschool = wsch,
                 ranged = weapon ~= nil and text:find("[Rr]anged") ~= nil,
                 every = every, dot = tonumber(dotAmt), over = tonumber(over),
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
@@ -151,6 +157,15 @@ function Priors:WeaponMult(spellID)
     if self.RANGED_AUTO[spellID] then return 1 end
     local d = parseDescription(spellID)
     return d and d.weaponMult or 1
+end
+
+--- School of a weapon-based spell's weapon part: "Holy" for Holy Strike ("29% weapon damage plus ... as Holy
+--- damage"), else "Physical".
+function Priors:WeaponSchool(spellID)
+    if self.RANGED_AUTO[spellID] then return "Physical" end
+    local d = parseDescription(spellID)
+    local w = d and d.wschool
+    return (w and w ~= "Physical") and w or "Physical"
 end
 
 function Priors:IsWeaponBased(spellID)
@@ -301,7 +316,17 @@ end
 
 --- Our weapon hit on a mob of `level`: sheet x the % of the sheet our real hits did (meter) on mobs of that
 --- level band (their armor, glancing, misses), else on any mob. Unlearned: the sheet (no armor). hit, conf
-function Priors:OwnWeaponHit(ranged, level, sheetOnly)
+function Priors:OwnWeaponHit(ranged, level, sheetOnly, magic)
+    local hit, conf = self:OwnWeaponHitPhys(ranged, level, sheetOnly)
+    -- a magic weapon share (Holy Strike) ignores the mob's armor: take the armor part back out
+    if magic and hit and not sheetOnly and level and ns.db.armorModel then
+        local f = ns.Mitigation:MobArmorFactor(level)
+        if f > 0 then hit = math.min(hit / f, (self:SheetWeaponHit(ranged) or hit / f)) end
+    end
+    return hit, conf
+end
+
+function Priors:OwnWeaponHitPhys(ranged, level, sheetOnly)
     local S, lo, hi = ns.Secret, nil, nil
     if ranged and UnitRangedDamage then
         local _, a, b = UnitRangedDamage("player")

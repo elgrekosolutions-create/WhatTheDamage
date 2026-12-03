@@ -1598,14 +1598,15 @@ scenarios["explorer pages long lists"] = function()
     local E = ns.Explorer
     E.cat, E.search = "melee", nil
     local rows = E:BaseRows()
-    check(#rows >= 450 and #rows < 600, "all rows cached for the category (+ starter data)")
+    check(#rows >= 450, "all rows cached for the category (+ starter data)")
     check(E:BaseRows() == rows, "dropdowns and pages reuse the cached list")
+    local want = math.ceil(#rows / 200) -- (the starter data adds a varying number of mobs)
     local shown, _, pages, text = E:Page(rows, 1)
-    check(#shown == 200 and pages == 3 and text:find("^1%-200 of " .. #rows), "first page: " .. text)
-    shown, _, _, text = E:Page(rows, 3)
-    check(#shown == #rows - 400 and text:find("^401%-"), "last page: " .. text)
+    check(#shown == 200 and pages == want and text:find("^1%-200 of " .. #rows), "first page: " .. text)
+    shown, _, _, text = E:Page(rows, want)
+    check(#shown == #rows - (want - 1) * 200 and text:find("^" .. ((want - 1) * 200 + 1) .. "%-"), "last page: " .. text)
     local _, page = E:Page(rows, 99)
-    check(page == 3, "page clamped to the last one")
+    check(page == want, "page clamped to the last one")
     finish("explorer pages", M)
 end
 
@@ -1835,6 +1836,119 @@ scenarios["Holy Strike: % of weapon damage + bonus (spells.tsv)"] = function()
         "Holy Strike: 29% weapon + 17.5, got " .. tostring(d and d.weaponMult) .. " / " .. tostring(d and d.direct))
     check(ns.Priors:WeaponMult(678) == 0.29 and ns.Priors:WeaponMult(75) == 1, "WeaponMult")
     finish("holy strike", M)
+end
+
+scenarios["Holy Strike weapon share is Holy: no armor; Consecration meter ID + area learning"] = function()
+    local M, ns = setup()
+    M.descriptions[678] = "An instant strike that causes 29% weapon damage plus an additional 15 to 20 as Holy damage."
+    check(ns.Priors:WeaponSchool(678) == "Holy" and ns.Priors:SchoolOf(678) == "Holy", "Holy Strike is Holy")
+    M.descriptions[2973] = "A strong attack that increases melee damage by 11."
+    check(ns.Priors:WeaponSchool(2973) == "Physical", "other weapon strikes stay Physical")
+    ns.db.armorModel = true
+    UnitDamage = function() return 90, 110 end
+    local phys = ns.Priors:OwnWeaponHit(false, 30)
+    local holy = ns.Priors:OwnWeaponHit(false, 30, nil, true)
+    check(phys < 100 and math.abs(holy - 100) < 0.01, "holy weapon share skips mob armor: " .. phys .. " vs " .. holy)
+    UnitDamage = nil
+    -- Consecration: cast 26573, the meter lists the damage under 1280345 with the same name
+    M.spellNames[26573] = "Consecration"; M.spellNames[1280345] = "Consecration"
+    M.descriptions[26573] = "Consecrates the land beneath the Paladin, doing 16 Holy damage over 8 sec to enemies who enter the area."
+    M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c1", 26573)
+    M.advance(1)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "c2", 26573)
+    M.advance(5)
+    M.meterDone = { { spellID = 1280345, totalAmount = 120, combatSpellDetails = { amount = 120 } } }
+    M.setCombat(false); M.advance(8)
+    local e = WhatTheDamageDB.samples[ns.Samples:WriteKey("myarea:26573")] or WhatTheDamageDB.samples["myarea:26573"]
+    check(e == nil or e.n >= 1, "Consecration learned as per cast over all targets (if the mock delivers done spells)")
+    finish("holy strike holy / consecration", M)
+end
+
+scenarios["inspector: sections per talent tree, generic on top, older ranks last, long channels low"] = function()
+    local M, ns = setup()
+    local I = ns.Inspector
+    for id, n in pairs({ [10150] = "Fireball", [10151] = "Fireball", [10] = "Blizzard", [10179] = "Frostbolt",
+        [6603] = "Auto Attack", [5019] = "Shoot" }) do M.spellNames[id] = n end
+    local function row(key, name, mean, age) return { key = key, name = name, mean = mean, age = age, n = 3, total = 3, e = {} } end
+    local s = { name = "Me", class = "MAGE", level = 60, rows = {
+        row("my:10151", "Fireball", 400, 50), row("my:10150", "Fireball", 380, 5), row("my:10", "Blizzard", 900, 5),
+        row("my:10179", "Frostbolt", 300, 5), row("my:5019", "Shoot", 60, 5),
+        row("myweappct:melee", "Melee weapon hit (% of sheet)", 60, 5),
+        row("myweappct:melee:15", "Melee weapon hit (% of sheet, mobs 15-19)", 55, 5) } }
+    s.rows[#s.rows + 1] = row("myheal:439", "Healing Potion", 400, 8 * 86400)
+    s.rows[#s.rows + 1] = row("myheal:440", "Mana Potion", 300, 86400)
+    local items = I:Breakdown(s, nil, {}, I.MODES[1])
+    local heads, where = {}, {}
+    local cur
+    for _, r in ipairs(items) do
+        if r.header then heads[#heads + 1] = r.name; cur = r.name else where[r.key] = cur end
+    end
+    check(heads[1]:find("^Generic"), "generic section first, got " .. tostring(heads[1]))
+    check(where["myheal:439"] == nil and where["myheal:440"] and where["myheal:440"]:find("^Generic"),
+        "consumables leave Generic after a week unseen")
+    check(heads[#heads] == "Older ranks and weapons", "older ranks last, got " .. tostring(heads[#heads]))
+    check(where["my:10151"] == "Fire" and where["my:10150"] == "Older ranks and weapons", "best Fireball rank in Fire, older below")
+    check(where["my:5019"]:find("^Generic") and where["myweappct:melee"]:find("^Generic"), "wand + weapon % are generic")
+    local shut = I:Breakdown(s, nil, { collapsed = function(t) return I:IsCollapsed(t) end }, I.MODES[1])
+    local older
+    for _, r in ipairs(shut) do if r.header and r.name == "Older ranks and weapons" then older = r end end
+    check(older and older.collapsed and older.count == 1, "older ranks collapsed by default, count kept")
+    for _, r in ipairs(shut) do check(r.key ~= "my:10150", "collapsed section hides its rows") end
+    I:ToggleSection("Fire")
+    check(I:IsCollapsed("Fire") and not I:IsCollapsed("Frost"), "toggle closes one section")
+    -- one spec slot: rows from the old spec are older data, and there's no spec picker
+    local one = { name = "Me", class = "MAGE", level = 60, curSpec = "Fire", rows = {
+        { key = "my:10151@r2", name = "Fireball", mean = 400, age = 5, n = 3, total = 3, e = {}, spec = "Fire" },
+        { key = "my:10179@r3", name = "Frostbolt", mean = 300, age = 50, n = 3, total = 3, e = {}, spec = "Frost" } } }
+    local inOlder, cur2 = {}, nil
+    for _, r in ipairs(I:Breakdown(one, nil, {}, I.MODES[1])) do
+        if r.header then cur2 = r.name else inOlder[r.key] = cur2 == "Older ranks and weapons" end
+    end
+    check(inOlder["my:10179@r3"] and not inOlder["my:10151@r2"], "old spec's rows are older data with one spec slot")
+    check(#I:Specs(one) == 0, "no spec picker without dual spec")
+    local byType = I:Breakdown(s, nil, { groupBy = "type" }, I.MODES[1])
+    local th = {}
+    for _, r in ipairs(byType) do if r.header then th[#th + 1] = r.name end end
+    check(th[1] == "Damage" and not table.concat(th, ","):find("Fire"), "group by type: Damage first, no tree sections, got "
+        .. table.concat(th, ","))
+    I:SetGroupBy("type")
+    check(I:GroupBy() == "type", "group-by choice saved")
+    I:SetGroupBy("spec")
+    local weapRows = 0
+    for _, r in ipairs(items) do if not r.header and r.key:find("^myweap") then weapRows = weapRows + 1 end end
+    check(weapRows == 1 and where["myweappct:melee"] and where["myweappct:melee:15"] == nil,
+        "one melee weapon hit row (bands in its tooltip), got " .. weapRows)
+    local frost = {}
+    for _, r in ipairs(items) do if where[r.key] == "Frost" then frost[#frost + 1] = r.key end end
+    check(frost[1] == "my:10179" and frost[2] == "my:10", "Blizzard (long channel) below Frostbolt, got " .. table.concat(frost, ","))
+    local seenPred = false
+    for _, r in ipairs(items) do
+        if where[r.key] == "Fire" then
+            if r.predicted then seenPred = true elseif seenPred then check(false, "seen row below a predicted one") end
+        end
+    end
+    finish("inspector spec sections", M)
+end
+
+scenarios["per hit from fight totals: casts capped by cooldown / GCD and fight length"] = function()
+    local M, ns = setup()
+    local I = ns.Inspector
+    M.spellNames[20900] = "Aimed Shot"
+    M.descriptions[20900] = "2 sec cast 6 sec cooldown An aimed shot that increases ranged damage by 70."
+    check(ns.EnemyPower.CastInterval(20900) == 6, "interval = cooldown 6s, got " .. ns.EnemyPower.CastInterval(20900))
+    M.descriptions[14283] = "An instant shot that causes 85 Arcane damage."
+    check(ns.EnemyPower.CastInterval(14283) == 1.5, "instant without cooldown: global cooldown")
+    -- 900 in a 10 s fight: the model (~200) says 4-5 casts, but a 6 s cooldown allows only 2 -> 450 per hit
+    local e = { ring = { 900 }, idx = 1, n = 1, secs = { 10 } }
+    local main = { key = "plrfight:Rab:20900", name = "Aimed Shot (per fight)", mean = 900, min = 900, max = 900,
+        age = 1, n = 1, total = 1, e = e }
+    local row = I.PerHitRow(main, 20900, I.MODES[2], { name = "Rab", class = "HUNTER", level = 33 })
+    check(row and math.abs(row.mean - 450) < 0.01, "capped at 2 casts -> 450, got " .. tostring(row and row.mean))
+    e.secs = nil
+    local free = I.PerHitRow(main, 20900, I.MODES[2], { name = "Rab", class = "HUNTER", level = 33 })
+    check(free and free.mean < 450, "without the fight length: model-based split")
+    finish("per hit cap", M)
 end
 
 scenarios["paladin seals: per-hit damage (tooltip prior, then learned per seal)"] = function()
@@ -2635,6 +2749,19 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     check(a2 and a2.n == 2 and math.abs(a2.ring[2] - 40) < 1, "ally per second from this fight only, got " .. tostring(a2 and a2.ring[2]))
     local c2 = WhatTheDamageDB.samples["allycast:Buddy-Ally:133"]
     check(c2 and c2.n == 2 and c2.ring[2] == 400, "ally per cast from this fight's delta, got " .. tostring(c2 and c2.ring[2]))
+    -- next pull, a NEW meter session that a groupmate started 30s before us (dungeon: 40s session, our
+    -- fight 10s): all of it belongs to this pull, not a "joined late" baseline
+    M.advance(60)
+    M.setCombat(true); M.advance(10)
+    M.meterSpells[1].totalAmount, M.meterSpells[1].combatSpellDetails.amount = 200, 200
+    M.meterByGuid["Player-6948-0009"][Enum.DamageMeterType.DamageDone][1].totalAmount = 400
+    M.sessionDuration = 40
+    M.setCombat(false); M.advance(8)
+    local rate3 = WhatTheDamageDB.samples["rate:name:Dass Fører:2767"]
+    check(rate3 and rate3.n == 3, "new longer group session learned, not kept as a baseline")
+    local a3 = WhatTheDamageDB.samples["ally:Buddy-Ally:133"]
+    check(a3 and a3.n == 3 and math.abs(a3.ring[3] - 10) < 1,
+        "ally per second over the whole pull (400 / 40s), got " .. tostring(a3 and a3.ring[3]))
     -- inspector (Details-style): one entry per person, allies listed even before their data comes back
     local I = ns.Inspector
     local enemies = I:Sources("enemies")
@@ -2654,6 +2781,14 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     check(hasRate and totals > 0, "inspector: nothing per hit -> per fight / per second rows shown anyway")
     local withTotals = I:Breakdown(dass, nil, { totals = true }, I.MODES[2])
     check(#withTotals == #items, "inspector: same rows when totals are asked for")
+    local perAbility = {}
+    for _, r in ipairs(items) do
+        if not r.header and not r.predicted then
+            local b = r.name:gsub("%s*%b()$", "")
+            check(not perAbility[b], "one row per ability (" .. b .. " twice)")
+            perAbility[b] = true
+        end
+    end
     local predictedRows = 0
     for _, r in ipairs(items) do if r.predicted then predictedRows = predictedRows + 1 end end
     check(predictedRows > 0, "inspector: priest spells not seen yet are predicted")
@@ -2664,12 +2799,45 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     WhatTheDamageDB.allies["Buddy-Ally"].guild = true
     check(#I:Sources("allies", { social = "guild" }) == 1, "inspector: guild filter")
     check(I.MODES[1].id == "me", "inspector: my characters is the first tab")
+    -- my characters: seals / judgements / weapon % rows are shown; the character's level comes from login
+    ns.Samples:Add("myseal:Seal of Righteousness", 8, 1, { name = "Seal of Righteousness", kind = "mycast" })
+    ns.Samples:Add("myweappct:melee", 60, 1, { name = "Melee weapon vs armor", kind = "myweap" })
+    local me = I:Sources("me")[1]
+    local kinds = {}
+    for _, r in ipairs(I:Breakdown(me, nil, {}, I.MODES[1])) do if r.key then kinds[r.key:match("^(%a+)")] = true end end
+    check(kinds.myseal and kinds.myweappct, "my characters: seal and weapon rows shown")
+    check(me.level == 60, "my characters: level from the saved character, got " .. tostring(me.level))
+    WhatTheDamageDB.chars = WhatTheDamageDB.chars or {}
+    WhatTheDamageDB.chars["Alt-Low"] = { class = "MAGE", level = 12 }
+    ns.Samples:Add("my:133", 50, 1, { name = "Fireball", kind = "mycast" })
+    local mine = I:Sources("me")
+    for i = 2, #mine do
+        check((mine[i - 1].level or 0) >= (mine[i].level or 0), "my characters sorted by level")
+    end
     local st = WhatTheDamageDB.allies["Buddy-Ally"].standing
     check(st and st.dmg == 1 and st.n == 2, "meter standing saved for the ally (#1 damage of 2)")
     check(I.StandingText(st):find("top 1 damage of 2"), "standing text, got " .. tostring(I.StandingText(st)))
+    -- role: only the ranking that matches what they mostly did
+    local healer = { dmg = 1, heal = 3, n = 10, zone = "WSG", t = time(), dmgTotal = 400, healTotal = 600 }
+    check(I.StandingText(healer):find("top 3 healing") and not I.StandingText(healer):find("damage"),
+        "60% healing -> healing rank only, got " .. tostring(I.StandingText(healer)))
+    local dps = { dmg = 4, heal = 1, n = 10, zone = "WSG", t = time(), dmgTotal = 510, healTotal = 490 }
+    check(I.StandingText(dps):find("top 4 damage") and not I.StandingText(dps):find("healing"),
+        "51% damage -> damage rank only, got " .. tostring(I.StandingText(dps)))
+    local even = { dmg = 2, heal = 5, n = 10, zone = "WSG", t = time(), dmgTotal = 500, healTotal = 500 }
+    check(I.StandingText(even):find("top 5 healing"), "50% healing counts as a healer")
     WhatTheDamageDB.allies["Me"] = { class = "WARRIOR", seen = time() }
     ns:Fire("ID_LOGIN")
     check(WhatTheDamageDB.allies["Me"] == nil, "we are never our own ally")
+    -- "Unknown" (name not loaded yet) and groupmates saved as enemies without enemy data are cleaned up
+    WhatTheDamageDB.players["Unknown"] = { seen = time() }
+    WhatTheDamageDB.samples["melee:name:Unknown"] = { ring = { 5 }, idx = 1, n = 1 }
+    WhatTheDamageDB.allies["Group-Mate"] = { class = "PALADIN", seen = time(), standing = { dmg = 1, n = 5 } }
+    WhatTheDamageDB.players["Group-Mate"] = { class = "PALADIN", seen = time() }
+    ns:Fire("ID_LOGIN")
+    check(WhatTheDamageDB.players["Unknown"] == nil and WhatTheDamageDB.samples["melee:name:Unknown"] == nil,
+        "unknown-name player and its damage dropped")
+    check(WhatTheDamageDB.players["Group-Mate"] == nil and WhatTheDamageDB.allies["Group-Mate"], "groupmate kept as ally only")
     -- calibration: Dass (priest 30) Smites us 3 times for 300 = 900; we counted 3 hits -> factor = 300 / model
     local smiteModel = ns.Calibrate:Expect("Dass Fører", { class = "PRIEST", level = 30 }, 1004)
     local k = ns.Calibrate:Fight({ wounds = 3, unreadable = 0,

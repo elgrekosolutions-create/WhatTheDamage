@@ -100,3 +100,13 @@ for _, m in ipairs(I.MODES) do
     end
 end
 for _, e in ipairs(M.errors) do print("LUA ERROR: " .. e) end
+
+-- 4th argument: one person or mob by name -> their full ability list (all sections, totals included)
+if arg[4] then
+    local I2 = ns.Inspector
+    I2:Open(arg[4])
+    print(("\n## %s (%s)"):format(tostring(I2.selected), I2.mode))
+    for _, r in ipairs(I2:Breakdown(I2.cur, nil, { totals = true })) do
+        print(r.header and ("  == " .. r.name) or ("     %-44s %8s  %s"):format(r.name, fmt(r.mean), r.key))
+    end
+end

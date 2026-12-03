@@ -42,6 +42,8 @@ luac.out
 
 # Release zips are tracked (see releases/README.md)
 !releases/**/*.zip
+# Snapshot of the latest deploy (release.bat snapshot), rebuilt every deploy
+releases/next/
 
 # Personal dev data (logs, SavedVariables backups)
 logs/

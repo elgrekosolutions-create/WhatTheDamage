@@ -206,10 +206,84 @@ end
 
 --- Unmodified prediction of one cast by `src` ({ name, class, level }), before our defenses.
 --- Returns total, directShare, usedPlayerData; nil when unknown (not a ranked ability / heal / no tooltip).
+-- How our own casts of a spell (by name) compared with its tooltip: the myratio:/myratiow: samples of any rank,
+-- weighted by count. Tooltips leave out attack power / crits (our hunter's Arcane Shot did 1.4-3x its "85",
+-- Auto Shot ~1.1-1.5x the sheet). Cached for 30 s (a full sample scan).
+local ratioCache, ratioT = nil, -math.huge
+function EP:OwnTooltipRatio(spellID)
+    if GetTime() - ratioT > 30 then
+        ratioCache, ratioT = {}, GetTime()
+        local acc = {}
+        for k, e in pairs(ns.store.samples or {}) do
+            if type(e) == "table" and e.name and (k:find("^myratio:") or k:find("^myratiow:")) then
+                local m, n = ns.Samples:Mean(k, ns.db.sampleWindow)
+                if m and n and n > 0 then
+                    local a = acc[e.name] or { sum = 0, n = 0 }
+                    a.sum, a.n = a.sum + m * n, a.n + n
+                    acc[e.name] = a
+                end
+            end
+        end
+        for name, a in pairs(acc) do
+            if a.n >= 3 then ratioCache[name] = math.max(0.5, math.min(3, a.sum / a.n / 100)) end
+        end
+    end
+    local name = C_Spell.GetSpellName and C_Spell.GetSpellName(spellID)
+    return name and ratioCache[name] or nil
+end
+
+--- No rank data (the generated table has no hunter shots: Arcane Shot, Serpent Sting...): the tooltip's numbers,
+--- plus a weapon hit for weapon-based / auto shots. total, direct share, or nil.
+local function rawFromTooltip(self, spellID, name, class, level)
+    local P = ns.Priors
+    if spellID == 6603 or P.RANGED_AUTO[spellID] then
+        local hit = self:WeaponHit(name, class, level, spellID ~= 6603)
+        return (hit and hit > 0) and hit or nil, 1
+    end
+    local d = P.ParseDescription(spellID)
+    if not d or d.heal then return nil end
+    local direct, over = d.direct or 0, d.dot or 0
+    if d.weaponBased then
+        local hit = self:WeaponHit(name, class, level, d.ranged)
+        direct = direct + (hit or 0) * (d.weaponMult or 1)
+    end
+    local total = direct + over
+    if total <= 0 then return nil end
+    -- our own casts vs the tooltip, for plain direct hits only (autos: our ratio has mob armor in it;
+    -- DoTs: ours are often cut short, so their ratio runs low)
+    local ratio = (over == 0 and not d.weaponBased) and self:OwnTooltipRatio(spellID) or 1
+    return total * ratio, direct / total
+end
+
+--- Shortest time between two casts of a spell: its cooldown, its cast time, the 1.5 s global cooldown
+--- (ranged autos: 2 s, a fast gun). From the client's spell data, else the tooltip ("6 sec cooldown").
+function EP.CastInterval(spellID)
+    if ns.Priors.RANGED_AUTO[spellID] then return 2 end
+    if spellID == 6603 then return 1.5 end
+    local cd, cast = 0, 0
+    if GetSpellBaseCooldown then
+        local ok, ms = pcall(GetSpellBaseCooldown, spellID)
+        if ok and type(ms) == "number" then cd = ms / 1000 end
+    end
+    local info = C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
+    if info and type(info.castTime) == "number" then cast = info.castTime / 1000 end
+    local text = ns.Priors:DescriptionText(spellID) or ""
+    if cd == 0 then
+        local sec, min = text:match("(%d+%.?%d*) sec cooldown"), text:match("(%d+%.?%d*) min cooldown")
+        cd = tonumber(sec) or (tonumber(min) and tonumber(min) * 60) or 0
+    end
+    if cast == 0 then cast = tonumber(text:match("(%d+%.?%d*) sec cast")) or 0 end
+    return math.max(1.5, cd, cast)
+end
+
 function EP:Raw(spellID, src)
     local r = self:Rank(spellID)
-    if not r or r.kind == "h" then return nil end
     local name, class, level = src and src.name, src and src.class, src and src.level
+    if not r then
+        local total, share = rawFromTooltip(self, spellID, name, class, level)
+        return total, share, false
+    end
+    if r.kind == "h" then return nil end
     if r.kind == "w" or r.kind == "f" then
         local t = self:WeaponAbility(spellID, { name = name, class = class, level = level })
         if not t then return nil end
@@ -290,6 +364,9 @@ end
 function EP:AllyEstimate(spellID, name)
     local a = ns.Units:Ally(name)
     local src = { name = name, class = a and a.class or self:ClassOf(spellID), level = a and a.level }
+    -- auto-attacks: one weapon hit (Auto Shot / Shoot / Throw = ranged, Attack = melee)
+    if ns.Priors.RANGED_AUTO[spellID] then return (self:WeaponHit(name, src.class, src.level, true)) end
+    if spellID == 6603 then return (self:WeaponHit(nil, src.class, src.level)) end
     local r = self:Rank(spellID)
     if r and r.kind == "h" then return self:HealEstimate(spellID, src) end
     return (self:Raw(spellID, src))

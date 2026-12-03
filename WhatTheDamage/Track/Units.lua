@@ -93,15 +93,31 @@ local function playerEntry(which, key)
     return p
 end
 
+--- Placeholder name the client gives a unit whose name isn't loaded yet (UNKNOWNOBJECT, "Unknown").
+function Units.IsUnknownName(name)
+    return name ~= nil and (name == "Unknown" or name == (UNKNOWNOBJECT or "Unknown") or name == UNKNOWN)
+end
+
+local function inGroup(unit)
+    local S = ns.Secret
+    return S.Bool(UnitInParty and UnitInParty(unit)) or S.Bool(UnitInRaid and UnitInRaid(unit) ~= nil) or false
+end
+
 local function rememberPlayer(unit)
     local S = ns.Secret
     if not UnitExists(unit) or not S.Bool(UnitIsPlayer(unit)) or S.Bool(UnitIsUnit(unit, "player")) then return end
     local hostile = S.Bool(UnitCanAttack("player", unit))
     if hostile == nil then return end
+    -- a groupmate is an ally even while attackable (log 12-03: party member saved as an enemy player)
+    if hostile and inGroup(unit) then hostile = false end
     local name, realm = UnitName(unit)
     name, realm = S.Str(name), S.Str(realm)
-    if not name then return end
+    if not name or Units.IsUnknownName(name) then return end
     local key = (realm and realm ~= "") and (name .. "-" .. realm) or name
+    -- in our group now: not an enemy player (an old entry without learned data goes)
+    if not hostile and inGroup(unit) and ns.store.players and ns.store.players[key] and not Units.HasPlayerData(key) then
+        ns.store.players[key] = nil
+    end
     -- us (UnitIsUnit is secret in battlegrounds, so it didn't catch it): never our own ally
     if key == ns.Util.FullName("player") or (name == S.Str(UnitName("player")) and not realm) then return end
     local which = hostile and "players" or "allies"
@@ -229,6 +245,27 @@ end
 ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID) enemySpec(unit, spellID) end)
 
 ns:On("PLAYER_TARGET_CHANGED", function() rememberPlayer("target") end)
+-- our characters: class and level (the My characters tab), saved at login and on level-up
+local function rememberMe()
+    local me = ns.Util.FullName("player")
+    if not me then return end
+    local chars = ns.store.chars or {}
+    ns.store.chars = chars
+    local _, class = UnitClass("player")
+    local c = chars[me] or {}
+    c.class = ns.Secret.Str(class) or c.class
+    c.level = ns.Secret.Num(UnitLevel("player")) or c.level
+    c.seen = time()
+    -- current spec + how many spec slots (dual spec): with one, data from an older spec is just older data
+    c.spec = ns.Spec and ns.Spec:Token() or c.spec
+    local groups = GetNumSpecGroups and ns.Secret.Num(GetNumSpecGroups())
+    c.specGroups = groups or c.specGroups or 1
+    chars[me] = c
+end
+ns:On("ID_LOGIN", rememberMe)
+ns:On("ID_SPEC_CHANGED", rememberMe)
+ns:On("PLAYER_LEVEL_UP", function() C_Timer.After(1, rememberMe) end)
+
 -- we were saved as our own ally in battlegrounds (secret UnitIsUnit): drop that entry
 ns:On("ID_LOGIN", function()
     -- (and our own characters saved as enemies: self-damage before the meter skipped it)
@@ -249,7 +286,42 @@ ns:On("ID_LOGIN", function()
         if who and names[who] then ns.store.samples[key] = nil; dropped = dropped + 1 end
     end
     if dropped > 0 then ns.Log:Info("learn", "dropped " .. dropped .. " entries with our own character as the damage source") end
+    -- names the client hadn't loaded ("Unknown") saved as people or damage sources (log 12-03)
+    local unknown = 0
+    for _, which in ipairs({ "allies", "players" }) do
+        local list = ns.store[which] or {}
+        for k in pairs(list) do if Units.IsUnknownName(k) then list[k] = nil; unknown = unknown + 1 end end
+    end
+    for key in pairs(ns.store.samples or {}) do
+        local who = key:match("^rate:name:(.+):%d+$") or key:match("^melee:name:(.+)$") or key:match("^cast:name:(.+)$")
+        if who and Units.IsUnknownName(who) then ns.store.samples[key] = nil; unknown = unknown + 1 end
+    end
+    -- groupmates (they have a meter standing) also saved as enemy players without any enemy data: allies only
+    local withData = Units.PlayerDataNames()
+    for k, a in pairs(ns.store.allies or {}) do
+        if a.standing and ns.store.players and ns.store.players[k] and not Units.HasPlayerData(k, withData) then
+            ns.store.players[k] = nil; unknown = unknown + 1
+        end
+    end
+    if unknown > 0 then ns.Log:Info("learn", "dropped " .. unknown .. " unknown-name / groupmate-as-enemy entries") end
 end)
+
+--- Set of names with enemy data learned (one pass over the samples).
+function Units.PlayerDataNames()
+    local set = {}
+    for k in pairs(ns.store.samples or {}) do
+        local who = k:match("^plr:(.-)[:@]") or k:match("^plrfight:(.-)[:@]") or k:match("^rate:name:(.+):%d+$")
+            or k:match("^melee:name:(.+)$") or k:match("^pow:plr:(.-)$") or k:match("^sp:plr:(.-)$")
+        if who then set[(who:gsub("@.*$", ""))] = true end
+    end
+    return set
+end
+
+--- Any enemy data learned for player `key` ("Name-Surname")? `set` = Units.PlayerDataNames() when checking many.
+function Units.HasPlayerData(key, set)
+    set = set or Units.PlayerDataNames()
+    return set[key] == true or set[(key:gsub("%-", " ", 1))] == true
+end
 -- allies: whole group on roster changes (battleground raids too), out of combat only (names may be secret)
 local function rememberGroup()
     if InCombatLockdown() then return end

@@ -112,7 +112,8 @@ local function estimate(rec, unit)
         if ns.Priors:IsWeaponBased(id) then
             -- bonus (0 for autos) + our weapon hit (learned, else the character sheet)
             local mobLevel = unit ~= "player" and ns.Mitigation:VictimKind(unit) == "npc" and ns.Secret.Num(UnitLevel(unit)) or nil
-            local w, wconf = ns.Priors:OwnWeaponHit(ns.Priors:IsRangedWeapon(id), mobLevel)
+            local w, wconf = ns.Priors:OwnWeaponHit(ns.Priors:IsRangedWeapon(id), mobLevel, nil,
+                ns.Priors:WeaponSchool(id) ~= "Physical")
             local bonus = ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0)
             if w then
                 local amt = bonus + w * ns.Priors:WeaponMult(id)

@@ -882,6 +882,20 @@ function Casts:OwnCount(spellID)
     return n
 end
 
+--- The spell ID we CAST for a meter entry the meter lists under another ID with the same name (Consecration:
+--- cast 26573, meter 1280345, log 12-03), and how many of it landed this fight; nil when none.
+function Casts:OwnCastIdByName(name)
+    if not name then return nil end
+    local best, n = nil, 0
+    for _, c in ipairs(ownLanded) do
+        if c.name == name then
+            if best and best ~= c.id then return nil end -- several ranks: can't tell which the total is
+            best, n = c.id, n + 1
+        end
+    end
+    return best, n
+end
+
 --- Melee weapon strikes we landed this fight (Holy Strike, Raptor Strike...): seals proc on them too.
 function Casts:OwnMeleeStrikes()
     local n = 0

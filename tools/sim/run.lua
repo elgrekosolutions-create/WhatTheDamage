@@ -744,12 +744,12 @@ end
 
 scenarios["cast segment is pinned only while in flight"] = function()
     local M, ns = setup({ secret = true })
-    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.descriptions[686] = "Causes 89 to 105 Arcane damage to the target."
     M.setTarget("nameplate1")
     local function seg()
-        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Starfire" then return s end end
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Shadow Bolt" then return s end end
     end
-    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1")
+    M.startCast("player", 686, "Shadow Bolt", 3.0, "nameplate1")
     M.advance(2.9)
     check(seg() and not seg().lock, "still casting (even at the very end): follows HP")
     M.advance(0.1); M.finishCast("player"); M.advance(0.1)
@@ -1062,7 +1062,7 @@ end
 
 scenarios["finished cast stays during projectile flight (no flicker)"] = function()
     local M, ns = setup({ secret = true })
-    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.descriptions[686] = "Causes 89 to 105 Arcane damage to the target."
     M.setTarget("nameplate1")
     local function count()
         local n = 0
@@ -1070,7 +1070,7 @@ scenarios["finished cast stays during projectile flight (no flicker)"] = functio
         return n
     end
     -- projectile: still shown until the target's health changes, then gone that frame
-    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    M.startCast("player", 686, "Shadow Bolt", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
     M.advance(0.3)
     check(count() == 1, "shown while in flight (no hit yet)")
     M.fire("UNIT_HEALTH", "target")
@@ -1078,7 +1078,7 @@ scenarios["finished cast stays during projectile flight (no flicker)"] = functio
     M.advance(0.45)
     check(count() == 0, "removed once hitLinger (0.4s) has passed")
     -- no hit observed: safety cap
-    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    M.startCast("player", 686, "Shadow Bolt", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
     M.advance(1.7) -- cap is 1.5s
     check(count() == 0, "gone after the cap")
     -- instant-hit spell: after 3 learned instant hits, no in-flight phase at all
@@ -1205,7 +1205,7 @@ end
 scenarios["miss/resist removes the cast and the DoT on that frame"] = function()
     local M, ns = setup({ secret = true })
     M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
-    M.descriptions[2912] = "Causes 89 to 105 Arcane damage to the target."
+    M.descriptions[686] = "Causes 89 to 105 Arcane damage to the target."
     M.setTarget("nameplate1")
     local function kinds()
         local t = {}
@@ -1218,7 +1218,7 @@ scenarios["miss/resist removes the cast and the DoT on that frame"] = function()
     check(kinds()["dot:mine"], "dot started")
     M.fire("UNIT_COMBAT", "target", "RESIST", "", 0)
     check(not kinds()["dot:mine"], "fully resisted Moonfire: dot removed")
-    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    M.startCast("player", 686, "Shadow Bolt", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
     check(kinds()["outgoing"], "starfire in flight")
     M.fire("UNIT_COMBAT", "target", "MISS", "", 0)
     check(not kinds()["outgoing"], "missed Starfire removed on that frame")
@@ -3020,6 +3020,27 @@ scenarios["self-cast heal with a hostile target and no readable destination: not
     for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Regrowth" then onTarget = true end end
     check(not onTarget, "heal not drawn on the hostile target")
     finish("selfcast heal", M)
+end
+
+scenarios["client spell speeds: Moonfire hits on cast, Wrath always flies (log 12-06)"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8929] = "Burns the enemy for 150 to 170 Arcane damage and then an additional 390 Arcane damage over 12 sec."
+    M.descriptions[9912] = "Causes 236 to 266 Nature damage to the target."
+    -- what the bad data looked like: Moonfire learned a 0.7 s "flight", Wrath ~0 (someone else's hits)
+    WhatTheDamageDB.travel[8929] = { n = 20, avg = 0.7 }
+    WhatTheDamageDB.travel[9912] = { n = 5, avg = 0.01 }
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local function flying(label)
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" and s.label == label then return true end end
+        return false
+    end
+    M.units.player.target = "nameplate1"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8929)
+    check(not flying("Moonfire"), "Moonfire: no in-flight direct-hit segment after the cast")
+    M.startCast("player", 9912, "Wrath", 2.0, "nameplate1"); M.advance(2); M.finishCast("player")
+    check(flying("Wrath"), "Wrath: still in flight after the cast (a real projectile)")
+    finish("spell speeds", M)
 end
 
 local names = {}

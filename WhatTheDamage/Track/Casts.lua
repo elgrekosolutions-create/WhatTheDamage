@@ -320,6 +320,14 @@ local function finish(unit, landed, eventSpellID)
     local learned = rec.spellID and ns.store and ns.store.travel[rec.spellID]
     local nextSwing = unit == "player" and rec.spellID and ns.Swing:IsNextSwing(rec.spellID)
     local instant = learned and learned.n >= 3 and learned.avg < 0.08 and not nextSwing
+    -- the client's own data (Data/SpellSpeed.lua): no projectile = hits on cast, whatever was learned (the hit's
+    -- health change often never reaches us, and a later one taught Moonfire a fake 0.5-1.5 s flight, log 12-06);
+    -- a real projectile is never "instant" (a learned ~0 flight was someone else's hit)
+    local SS = ns.SpellSpeed
+    if rec.spellID and SS then
+        if SS.instant[rec.spellID] and not nextSwing then instant = true
+        elseif SS.speed[rec.spellID] then instant = false end
+    end
     -- our own non-damage casts (Blink, Food) never "hit" anything: don't wait for one (log23)
     local waits = true
     if unit == "player" then
@@ -513,6 +521,9 @@ function Casts:TravelOf(spellID, band)
     local t = ns.store.travel[spellID]
     if t and t.n >= 3 and t.avg < 0.08 then return math.max(0, t.avg + bias) end -- instant hit
     local dist = band and ns.Range:Mid(band)
+    -- not enough flights learned here: the client's projectile speed (Data/SpellSpeed.lua) at that distance
+    local known = ns.SpellSpeed and ns.SpellSpeed.speed[spellID]
+    if dist and known and not (t and t.n >= 3) then return math.max(0, dist / known + bias) end
     if dist then
         local v, c = Casts:SpeedOf(spellID)
         if v and v > 0 then return math.max(0, c + dist / v + bias) end

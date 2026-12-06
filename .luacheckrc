@@ -31,3 +31,4 @@ files["tools/sim/**"] = { allow_defined_top = true, globals = { "_G" }, ignore =
 -- generated data file
 files["WhatTheDamage/Data/Seed.lua"] = { max_line_length = false }
 files["WhatTheDamage/Data/SpellRanks.lua"] = { max_line_length = false }
+files["WhatTheDamage/Data/SpellSpeed.lua"] = { max_line_length = false }

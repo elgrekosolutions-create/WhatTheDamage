@@ -19,6 +19,7 @@ Rebuild the derived files with `node tools/reference/build-forever.js`.
 | `raw/sshillyer-*.json` | [sshillyer/forever-spellbook](https://github.com/sshillyer/forever-spellbook): Wowhead Forever talent calculator and tooltips, pulled 2026-10-23 and 2026-11-03 | **none stated**: local reference only, don't redistribute or ship | main source: talents (per-rank text, node IDs), abilities, tooltips |
 | `raw/theforeverguides-talents.json` | [theforeverguides/wow-forever-data](https://github.com/theforeverguides/wow-forever-data): client build 1.60.1.70707 | MIT | tree layout and total points |
 | `raw/CKozanecki-forever-spells*.json` | [CKozanecki/FriendlyForever](https://github.com/CKozanecki/FriendlyForever): datamined from client build 1.60.1.70685 | MIT | only about 145 buff spells, but full client tables (SpellEffect, SpellMisc with missile `Speed`, SpellPower) |
+| `raw/wago-SpellMisc-<build>.csv` | [wago.tools](https://wago.tools/db2/SpellMisc?product=wowf) DB2 export, product `wowf` (WoW Forever), build 1.60.1.71309, pulled 2026-12-06 | Blizzard client data | projectile `Speed` of every spell: `tools/spec/spellspeed.lua` builds `Data/SpellSpeed.lua` |
 | (already used) | [FallenShard/PrettyTooltip](https://github.com/FallenShard/PrettyTooltip) `Data/SpellParts.lua` | MIT | rank coefficients, imported into `Data/SpellRanks.lua` |
 
 Other community sources not downloaded:

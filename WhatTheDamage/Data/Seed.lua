@@ -2,7 +2,7 @@
 -- Starter data for new users: added to WhatTheDamageDB only for keys the user has not learned yet.
 local _, ns = ...
 ns.Seed = {
-    version = 1796517487,
+    version = 1796518921,
     samples = {
         ["cast:name:Ados"] = { ring = { 200 }, name = "Enemy cast", src = "Ados", kind = "enemycast" },
         ["cast:name:Balgaras the Foul"] = { ring = { 175 }, name = "Enemy cast", src = "Balgaras the Foul", kind = "enemycast" },
@@ -228,7 +228,8 @@ ns.Seed = {
         ["melee:name:Grawmug"] = { ring = { 42 }, name = "Melee", src = "Grawmug", kind = "melee", classification = "normal", zone = "Loch Modan", plevel = 13, armor = 164, form = 0 },
         ["melee:name:Gray Bear"] = { ring = { 28, 33 }, name = "Melee", src = "Gray Bear", kind = "melee", classification = "normal", zone = "Hillsbrad Foothills", level = 22, plevel = 22, armor = 692, form = 643 },
         ["melee:name:Gray Forest Wolf"] = { ring = { 4, 5 }, name = "Melee", src = "Gray Forest Wolf", kind = "melee", classification = "normal", zone = "Elwynn Forest", level = 7, plevel = 20, armor = 942, form = 643 },
-        ["melee:name:Great Goretusk"] = { ring = { 24, 21, 24, 24 }, name = "Melee", src = "Great Goretusk", kind = "melee", classification = "normal", zone = "Redridge Mountains", level = 17, plevel = 21, armor = 782, form = 643 },
+        ["melee:name:Great Goretusk"] = { ring = { 24, 21, 24, 24, 30 }, name = "Melee", src = "Great Goretusk", kind = "melee", classification = "normal", zone = "Westfall", level = 16, plevel = 44, armor = 806, form = 0 },
+        ["melee:name:Greater Fleshripper"] = { ring = { 23, 33 }, name = "Melee", src = "Greater Fleshripper", kind = "melee", classification = "normal", zone = "Westfall", level = 16, plevel = 44, armor = 1133, form = 0 },
         ["melee:name:Greater Tarantula"] = { ring = { 68 }, name = "Melee", src = "Greater Tarantula", kind = "melee", classification = "normal", zone = "Redridge Mountains", level = 20, plevel = 21, armor = 908, form = 643 },
         ["melee:name:Grell"] = { ring = { 3, 3, 3, 3 }, name = "Melee", src = "Grell", kind = "melee", classification = "normal", zone = "Teldrassil", level = 2, plevel = 3, armor = 115, form = 0 },
         ["melee:name:Grellkin"] = { ring = { 3, 8, 7, 2 }, name = "Melee", src = "Grellkin", kind = "melee", classification = "normal", zone = "Teldrassil", level = 3, plevel = 6, armor = 219, form = 0 },
@@ -516,7 +517,7 @@ ns.Seed = {
         ["melee:zone:Uldaman:elite"] = { ring = { 254, 86, 32, 7, 95, 69, 124, 70, 74, 272 }, name = "Melee", src = "Vault Warder", kind = "melee", classification = "elite", zone = "Uldaman", level = 37, plevel = 44, armor = 1431, form = 0 },
         ["melee:zone:Uldaman:normal"] = { ring = { 11, 57, 15, 5, 13, 25, 39, 10, 23 }, name = "Melee", src = "Earthen Guardian", kind = "melee", classification = "normal", zone = "Uldaman", plevel = 44, armor = 1417, form = 0 },
         ["melee:zone:Warsong Gulch:normal"] = { ring = { 51, 51, 51, 33, 51, 33, 234, 99, 80, 98 }, name = "Melee", kind = "melee", classification = "normal", zone = "Warsong Gulch", plevel = 39, armor = 695, form = 0 },
-        ["melee:zone:Westfall:normal"] = { ring = { 18, 17, 20, 18, 20, 14, 14, 21, 19, 18 }, name = "Melee", src = "Defias Highwayman", kind = "melee", classification = "normal", zone = "Westfall", level = 18, plevel = 21, armor = 909, form = 643 },
+        ["melee:zone:Westfall:normal"] = { ring = { 18, 20, 14, 14, 21, 19, 18, 19, 17, 13 }, name = "Melee", src = "Greater Fleshripper", kind = "melee", classification = "normal", zone = "Westfall", level = 16, plevel = 44, armor = 943, form = 0 },
         ["melee:zone:Westfall:rare"] = { ring = { 16 }, name = "Melee", src = "Master Digger", kind = "melee", classification = "rare", zone = "Westfall", level = 15, plevel = 15, armor = 732, form = 10290 },
         ["melee:zone:Wetlands:elite"] = { ring = { 32, 11, 39, 65, 19, 19, 66, 60, 24, 21 }, name = "Melee", src = "Dragonmaw Reclaimer", kind = "melee", classification = "elite", zone = "Wetlands", level = 30, plevel = 29, armor = 1343, form = 643 },
         ["melee:zone:Wetlands:normal"] = { ring = { 32, 35, 40, 43, 42, 35, 35, 35, 44, 42 }, name = "Melee", src = "Dragonmaw Raider", kind = "melee", classification = "normal", zone = "Wetlands", level = 27, plevel = 29, armor = 1141, form = 643 },
@@ -800,7 +801,7 @@ ns.Seed = {
     },
     meleeCurve = {
         ["elite"] = { perLevel = 2.667, n = 57, mobs = 25 },
-        ["normal"] = { perLevel = 1.793, n = 810, mobs = 211 },
+        ["normal"] = { perLevel = 1.793, n = 813, mobs = 212 },
     },
     npcSpells = {
     },
@@ -1142,7 +1143,7 @@ ns.Seed = {
         [21651] = { n = 3, avg = 1.319 },
         [22842] = { n = 4, avg = 0.824 },
         [24974] = { n = 10, avg = 0.988 },
-        [24975] = { n = 10, avg = 0.879 },
+        [24975] = { n = 10, avg = 0.901 },
         [2764] = { n = 10, avg = 0.958 },
         [2782] = { n = 10, avg = 0.525 },
         [2893] = { n = 10, avg = 0.536 },
@@ -1199,7 +1200,7 @@ ns.Seed = {
         [8914] = { n = 2, avg = 0.856 },
         [8921] = { n = 4, avg = 1.305 },
         [8928] = { n = 3, avg = 0.000 },
-        [8929] = { n = 10, avg = 0.674 },
+        [8929] = { n = 10, avg = 0.718 },
         [8941] = { n = 7, avg = 0.077 },
         [8950] = { n = 3, avg = 0.000 },
         [8951] = { n = 10, avg = 0.535 },

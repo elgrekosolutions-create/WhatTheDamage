@@ -6,7 +6,7 @@ ns.Config = Config
 
 -- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
 -- (otherwise e.g. v6 would turn devMode on for every new user).
-local SCHEMA = 12
+local SCHEMA = 13
 
 local function migrate(db)
     db.schema = db.schema or 1
@@ -90,6 +90,21 @@ local function migrate(db)
         -- login, so DamageMeter drops them on ID_LOGIN.
         db.cleanReactive = true
         db.schema = 12
+    end
+    if db.schema < 13 then
+        -- v13: our own characters were calibrated as enemy players (meter listed our reflected spells as a
+        -- non-mob source, log 12-06 pow:plr:Athrana Starcaller). Provably wrong: drop pow:plr:<own char>.
+        for name in pairs(db.chars or {}) do
+            local spaced = name:gsub("-", " ", 1)
+            for k in pairs(db.samples or {}) do
+                local who = k:match("^pow:plr:(.+)$")
+                if who then
+                    who = who:gsub("@.*$", "")
+                    if who == name or who == spaced then db.samples[k] = nil end
+                end
+            end
+        end
+        db.schema = 13
     end
 end
 

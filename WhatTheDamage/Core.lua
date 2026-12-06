@@ -166,3 +166,14 @@ function ns.Util.NpcIdFromGUID(guid)
         return tonumber(npcID)
     end
 end
+
+-- Combat can drop for a moment mid-pull (a mob resets, everyone briefly out of range) and come back while the
+-- meter keeps one session (log 12-06: three PLAYER_REGEN_DISABLED in 40s, meter 55s vs our 15.6s fight).
+-- A re-entry within RESUME_WINDOW of the last combat end continues that fight: per-fight counters
+-- (own casts, hits on us, fight start) are kept. Registered here so it runs before every module's handler.
+ns.Util.RESUME_WINDOW = 5 -- = DamageMeter READ_DELAY: the previous fight's read hasn't happened yet
+local lastCombatEnd
+ns:On("PLAYER_REGEN_ENABLED", function() lastCombatEnd = GetTime() end)
+ns:On("PLAYER_REGEN_DISABLED", function()
+    ns.Util.combatResumed = lastCombatEnd ~= nil and (GetTime() - lastCombatEnd) < ns.Util.RESUME_WINDOW
+end)

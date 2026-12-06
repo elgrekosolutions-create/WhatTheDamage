@@ -43,6 +43,9 @@ ns.Defaults = {
         armorModel = true,            -- rescale melee by armor (Classic formula, unconfirmed for Forever)
         showMyCasts = true,           -- my casts on my target
         showMyDots = true,            -- my DoTs (remaining ticks)
+        showAllyHits = false,         -- groupmates' next hit on the mob they target (Providers/Players; off by default, user 12-04)
+        showEnemyPlayerHits = true,   -- enemy players' next hit on me / the groupmate they target: only my target/focus...
+        enemyHitsAll = false,         -- ...unless this is on: every enemy player with a nameplate
         showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
         exceptions = {},              -- [exception id] = "on" | "off" (default auto: detected per character, Model/Exceptions.lua)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs

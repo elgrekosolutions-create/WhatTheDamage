@@ -93,7 +93,13 @@ function Cal:Fight(fctx)
                 if not players[en.name] then players[en.name] = true; nPlayers = nPlayers + 1 end
             end
         else
-            local per = knownPerHit(en.name, en.id)
+            local per
+            if en.self then
+                -- reflected spell of ours: one hit = what one cast of it does (our own learned per cast)
+                per = ns.Samples:Mean(ns.Samples:ReadKey("my:" .. en.id), ns.db.sampleWindow)
+            else
+                per = knownPerHit(en.name, en.id)
+            end
             if not per or per <= 0 then return skip("unknown source " .. en.name .. " " .. en.id) end
             fixedHits = fixedHits + en.amount / per
         end

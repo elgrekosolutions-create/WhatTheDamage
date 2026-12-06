@@ -3,3 +3,144 @@
   your DoTs disappeared from the mob you switched away from. Casts and DoTs now stay on the mob they were cast on
   (shown on its nameplate) and come back to the target bar when you target it again.
 
+## 1.1.0
+- Casts now show on the unit you actually cast them on: mouseover, focus and self-cast spells, and heals or
+  damage where you switched target mid-cast (for example Regrowth), no longer show on your current target.
+- Damage you cast at a mob that isn't your target (mouseover, focus) shows on that mob's nameplate. DoTs put on
+  it this way are tracked on that mob.
+- Fixed: in raids, heal predictions could appear in the wrong cells. Bars from the raid layout you aren't using
+  no longer draw.
+- The net HP number is no longer drawn on party and raid frames, where it covered names.
+
+## 1.0.1
+- Fixed: weapon-based abilities (Aimed Shot, Heroic Strike and similar) predicted only the tooltip bonus. They
+  now predict your weapon hit plus the bonus, and learn from real hits much faster.
+- The log keeps more useful information by default (what was learned after each fight, your casts, your spec),
+  so problems can be reported and fixed.
+
+## 1.0.0
+- Options reorganized: the main page now only has what players need (where to show, what to predict, display,
+  colors, sharing). Bar alignment fixes, hit timing, saved data and log settings moved to the Developer page.
+- Live preview: while the options are open, your health bar and your target's show example predictions that
+  change as you adjust the settings.
+- Options open in their own window that you can drag aside (right-click the minimap icon or /wtd options), with
+  General and Developer as tabs. The game's AddOns page has a button to open it.
+- New settings under "What to predict": My casts and My DoTs can each be turned off.
+- Missed and resisted spells are now always removed from the bar (the toggle is gone).
+- Sharing redone: tick where to send (party/raid, guild, a player, channels) and press one Send button. Player
+  names are suggested as you type, and channels are picked from the custom channels you have joined.
+- The learned data window opens from the minimap icon (the options button for it is gone).
+- Starter data refreshed.
+
+## 0.20.0
+- The learned data window has a new Spec column showing which spec each value was learned in, by talent tree name
+  (for example "Fire"). Hybrid builds show both trees ("Hybrid Balance / Restoration") and are kept separate from
+  pure builds. Values learned before the spec was known show "Not detected".
+- Your spec is now read from your talent points on WoW Forever, so hybrids are recognized.
+- Enemy players: when one casts a spell that only one talent tree has, their spec is remembered and what they do
+  to you is learned separately for that spec. Their older values are kept and used until the new spec has its own.
+- The square button is gone: use the minimap icon, the addon compartment menu or /wtd.
+- Fixed an error message logged at every login.
+
+## 0.19.1
+- Data sharing is safer against bad actors: whispered data is accepted only from friends, guild members, your
+  group and your share partner (new option to also accept it from strangers, off by default). Oversized messages
+  are refused, senders that send too much are ignored until you reload, and received data is processed a little
+  at a time so it can't freeze the game.
+
+## 0.19.0
+- Your own spells are now learned separately for each spec (talent tree). Switching from a healing to a damage
+  spec no longer mixes their numbers. Values learned before this version are still used until the current spec
+  has its own. The spec is detected from your talents and spells, and only changes outside combat.
+- Groundwork for talent and proc effects (such as Ignite and Bloom). Not active yet.
+
+## 0.18.1
+- Fixed: after switching characters, predictions on the player bar could sit a few pixels off (too high and to
+  the left). The addon now learns where the game really draws the bar and corrects it after a switch. Reload
+  once on any character so it can learn this.
+- The learned data window now lists the most recently seen entries first.
+
+## 0.18.0
+- Projectile timing now accounts for distance: each spell learns a flight time per range band, plus a startup
+  time and a speed, so a range it hasn't been cast at yet still gets a sensible estimate. Odd one-off timings
+  (a late health update, a lag spike) are ignored.
+- Arcane Missiles: a missed health update no longer shifts every later missile by one.
+- Arcane Missiles no longer runs one missile ahead of the health bar after another spell lands mid-channel, and
+  pinned segments follow the health bar after Arcane Wrath (or any other cast) lands during a channel.
+- Area spells (Flamestrike, Arcane Explosion, Blizzard, Cone of Cold) no longer predict several targets' damage
+  on one target. They use the tooltip until the game gives a per-target number.
+- Segments now stay fully visible in flight (only slightly dimmed) and fade out completely after the hit, so
+  the health bar has dropped before they disappear. Your old fade settings are moved to the new defaults unless
+  you changed them.
+- New setting: Hide segments narrower than N pixels (default 3), so tiny hits on raid bosses don't clutter the bar.
+- The log window is read-only (you can still select and copy).
+
+## 0.17.0
+- Saved data stays small over years: data not seen for a year (setting: Saved data, 0 = forever), shared copies
+  older than 180 days and long-unseen enemy players are dropped at login, in small steps. The store is capped.
+- Sharing no longer freezes the game: data goes out in parts, one prepared per frame.
+- Learned data window: 200 rows per page, faster search.
+- Log detail setting: errors and warnings by default, shorter saved log.
+
+## 0.16.0
+- Channeled spells like Arcane Missiles show the whole channel, not just one hit. The bar steps down one hit
+  at a time. A proc that halves the channel time still shows every hit, just twice as fast, and pushback drops
+  the hits that no longer fit.
+- Projectile timing: how long your spells take to fly to the target is learned per distance band, using the
+  ranges of your own spells. A finished cast stays on the bar until its hit lands, for at most 1.5 seconds.
+- Spells in flight are pinned where the health bar was when they left, so other damage doesn't slide them, and
+  they fade out as they fly. Each Arcane Missile in the air gets its own pinned segment.
+- Your own spells learn how far off their tooltip they are, so predictions follow buffs, stacks and mana
+  bonuses (for example Arcane Wrath, which hits harder than its tooltip says).
+- Each spell can get its own color: a shade of your class color, its own color, your class color, or a flat
+  color.
+- New settings under Options > General: Hit timing (how long a segment stays after the hit, a flight-time
+  offset, how far in-flight segments fade, and how long to wait for a hit) and Bar alignment (move the player or
+  target overlay by a few pixels if it doesn't line up).
+- The data window shows full character names including the surname.
+- Fixed: pressing a key while casting or channeling no longer cancels the prediction.
+- Fixed: aura errors in combat ("table expected, got secret").
+
+## 0.15.1
+- Share learned data with a player, your party or raid, your guild, or a custom channel
+  (`/wtd share group | guild | whisper <name> | channel <name>`, or the options page). Data you learned
+  yourself always counts most. Other players' data fills in where you have little, counts for less as it gets
+  older, and fades out as your own data grows. Your own spell data isn't sent. Sharing only runs out of combat,
+  and you choose which channels to accept data from (custom channels are off by default).
+
+## 0.15.0
+- New data window (click the minimap icon or `/wtd`): browse everything learned, including your spells and heals,
+  enemy players, classes, mobs, melee, DoTs and zones. It has class and player filters and search, and shows
+  instant and over-time parts separately. Min, max and average come from the recent samples only.
+- Round minimap button (drag to move). Right-click opens the options, Shift-click opens the log. There is also a
+  data broker launcher.
+- New options page (Ace3), with General and Developer sections.
+- Enemy players are remembered by name, and their spells are counted per cast instead of per fight.
+- Enemy player damage is estimated from a spell rank and coefficient database for every class (generated from the
+  Forever client data), plus a spell power guess by level. The guess is corrected with real combat data per player
+  and per class and level.
+- Overkill no longer lowers learned damage. Overhealed HoT casts no longer lower learned heals: HoTs and DoTs are
+  learned per tick and then multiplied by the number of ticks.
+- The log window has a solid background and always draws above the data window.
+
+## 0.14.0
+- Ships starter data (enemy casts, melee, DoTs, spell travel times), so predictions work from the first fight
+  instead of starting from rough guesses. Your own learned data always takes priority and is never overwritten.
+- Melee predictions account for your armor, so data learned on a cloth wearer fits a plate wearer and vice versa.
+- Knows damage types: physical attacks and shots (hunters, warriors, rogues) use your armor, spells use your resistance
+  to their school. Bear and other forms use that form's armor.
+- Melee hit size is counted from hits that actually landed, so dodges and parries no longer shrink it.
+- Pets: your pet and party/raid pets show incoming enemy casts and melee aimed at them (option: Pets).
+- Cast-time DoTs (Immolate, Corruption, ...) are shown on the target while you cast them.
+- Your DoTs stay on each mob when you switch targets: switching back shows them again, and other mobs' nameplates
+  show the DoTs you left on them.
+- Fixed: damage-over-time segments no longer swap places or flicker when several DoTs are up.
+- New icon.
+- Remembers which spells each enemy casts, so their casts are predicted even when the game hides the spell.
+
+## 0.13.0
+- First public release, as **WhatTheDamage?** (formerly IncomingDamage). Slash command: `/wtd`.
+- Predicts incoming damage (enemy casts, DoTs, melee) as an overlay on the player, target, nameplate and
+  party/raid health bars, learned from the post-combat damage meter.
+- Shows your own DoTs and HoTs on bars.
+

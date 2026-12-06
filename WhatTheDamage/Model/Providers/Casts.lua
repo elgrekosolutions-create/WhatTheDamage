@@ -25,6 +25,10 @@ local function hits(rec, unit)
         return harmfulOrUnknown(rec)
     end
     if ns.Units:IsPet(unit) then return ns.Casts:TargetsUnit(rec, unit) end
+    -- party/raid frames: enemy casts aimed at that groupmate
+    if unit:find("^party%d$") or unit:find("^raid%d+$") then
+        return ns.db.showEnemyPlayerHits and ns.Casts:TargetsUnit(rec, unit) or false
+    end
     if unit == "target" then
         if not (rec.friendly and rec.targetsTarget == true) then return false end
         -- heals/buffs cast while a hostile is targeted are not damage

@@ -218,6 +218,12 @@ end
 
 --- Name part of an enemy player's learned keys: "Name@<spec>" once their spec is known, so data
 --- learned in a new spec is kept apart from the old one. Reads fall back to the plain name.
+--- Spec token of any person (enemy player or ally), or nil.
+function Units:SpecOf(name)
+    local p = name and (self:Player(name) or self:Ally(name))
+    return p and p.spec
+end
+
 function Units:PlayerKey(name)
     local s = name and self:PlayerSpec(name)
     return s and (name .. "@" .. s) or name
@@ -229,11 +235,15 @@ local function enemySpec(unit, spellID)
     if not unit or unit == "player" or not ns.store or not ns.Spec then return end
     local S = ns.Secret
     local id = S.Num(spellID)
-    if not id or not S.Bool(UnitIsPlayer(unit)) or not S.Bool(UnitCanAttack("player", unit)) then return end
+    if not id or not S.Bool(UnitIsPlayer(unit)) then return end
+    local hostile = S.Bool(UnitCanAttack("player", unit))
+    if hostile == nil then return end
     local name, realm = UnitName(unit)
     name, realm = S.Str(name), S.Str(realm)
     if not name then return end
-    local p = Units:Player((realm and realm ~= "") and (name .. "-" .. realm) or name)
+    -- groupmates / friendly players too (allies store): their spec picks their default talents (PlayerModel)
+    local full = (realm and realm ~= "") and (name .. "-" .. realm) or name
+    local p = hostile and Units:Player(full) or (not hostile and Units:Ally(full))
     if not p or not p.class then return end
     local sname = C_Spell and C_Spell.GetSpellName and S.Str(C_Spell.GetSpellName(id))
     local tok = sname and ns.Spec:TokenForSpell(p.class, sname)

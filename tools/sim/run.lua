@@ -136,6 +136,107 @@ scenarios["ui builds and commands run"] = function()
     finish("ui", M)
 end
 
+scenarios["player model: default talents per spell, spell power from fight time budget, model page"] = function()
+    local M, ns = setup()
+    M.descriptions[120] = "Targets in a cone in front of the caster take 96 to 105 Frost damage and are slowed by 50% for 8 sec."
+    M.descriptions[116] = "Launches a bolt of frost at the enemy, causing 18 to 20 Frost damage and slowing movement speed by 40% for 5 sec."
+    WhatTheDamageDB.allies["Frosty-Mage"] = { class = "MAGE", level = 40, seen = time() }
+    local PM, EP = ns.PlayerModel, ns.EnemyPower
+    local src = { name = "Frosty-Mage", class = "MAGE", level = 40 }
+    local md0 = PM:TalentMult(120, src)
+    check(md0 == 1, "no spec -> no talents assumed")
+    WhatTheDamageDB.allies["Frosty-Mage"].spec = "r3"
+    local md, _, applied = PM:TalentMult(120, src)
+    local names = {}
+    for _, a in ipairs(applied or {}) do names[#names + 1] = a.talent end
+    check(md > 1.3 and table.concat(names, ","):find("Improved Cone of Cold"),
+        "frost spec: Cone of Cold gets Improved Cone of Cold, got " .. string.format("%.2f ", md) .. table.concat(names, ","))
+    local mf = PM:TalentMult(116, src)
+    check(mf > 1 and mf < 1.2, "Frostbolt: only the Frost-wide talents, got " .. string.format("%.2f", mf))
+    check(PM:HasProfile(src), "spec known -> talent profile (no class-wide modifier on top)")
+    -- old signature token ("nFrost") maps to the same tree
+    WhatTheDamageDB.allies["Frosty-Mage"].spec = "nFrost"
+    check(PM:TalentMult(120, src) > 1.3, "signature token nFrost -> Frost tree talents")
+    WhatTheDamageDB.allies["Frosty-Mage"].spec = "r3"
+    -- time budget: 30 s fight, a mage casting 73% of it at the 1.5 s GCD, at 100 spell power
+    local per = EP:Raw(116, { name = "Frosty-Mage", class = "MAGE", level = 40, sp = 100 })
+    local casts = 30 * PM.BUSY_CLASS.MAGE / EP.CastTime(116)
+    local sp, why = PM:SolveBudget({ [116] = per * casts }, src, 30)
+    check(sp and math.abs(sp - 100) < 3, "budget solves spell power 100, got " .. tostring(sp) .. " " .. tostring(why))
+    local idle = PM:SolveBudget({ [116] = per * 3 }, src, 30)
+    check(idle == nil, "a mostly idle fight gives no spell power")
+    PM:NoteFight("Frosty-Mage", 116, per * casts, 30)
+    M.advance(1)
+    local e = WhatTheDamageDB.samples["sp:ally:Frosty-Mage"]
+    check(e and e.n == 1 and math.abs(e.ring[1] - 101) <= 3, "noted fight learned as the ally's spell power")
+    check(math.abs(EP:SpellPower("Frosty-Mage", "MAGE", 40) - 100) < 40, "learned spell power used for their spells")
+    -- gear from an inspect is the starting point
+    WhatTheDamageDB.allies["Frosty-Mage"].gear = { sp = 222, heal = 222, ap = 0, items = 15, ilvl = 40, t = time() }
+    WhatTheDamageDB.samples["sp:ally:Frosty-Mage"] = nil
+    check(EP:SpellPower("Frosty-Mage", "MAGE", 40) == 222, "inspected gear spell power replaces the class guess")
+    local text = ns.Inspector.ModelText({ name = "Frosty Mage", savedName = "Frosty-Mage", class = "MAGE", level = 40 },
+        { id = "allies" })
+    check(text:find("Improved Cone of Cold 3/3") and text:find("inspected") and text:find("Spell power 222"),
+        "player model page lists talents, gear and power")
+    check(text:find("Crit %d+%%") and not text:find("Attack power"), "mage: crit, no attack power")
+    WhatTheDamageDB.allies["Hunty-Hunt"] = { class = "HUNTER", level = 40, seen = time() }
+    local ht = ns.Inspector.ModelText({ name = "Hunty Hunt", savedName = "Hunty-Hunt", class = "HUNTER", level = 40 }, { id = "allies" })
+    check(not ht:find("Spell power") and ht:find("Attack power") and ht:find("Ranged weapon hit"), "hunter: attack power, no spell power")
+    WhatTheDamageDB.allies["Pala-Din"] = { class = "PALADIN", level = 40, seen = time() }
+    local pt = ns.Inspector.ModelText({ name = "Pala Din", savedName = "Pala-Din", class = "PALADIN", level = 40 }, { id = "allies" })
+    check(pt:find("Spell power") and pt:find("Attack power") and pt:find("melee, %d+%% spell"), "paladin: both spell and attack power")
+    finish("playermodel", M)
+end
+
+scenarios["players: ally next hit on their mob, enemy player next hit on the groupmate they target"] = function()
+    local M, ns = setup({ secret = true })
+    M.grouped, M.groupSize = true, 2
+    M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 4000, max = 4000,
+        isPlayer = true, class = "MAGE" })
+    M.descriptions[133] = "Hurls a fiery ball that causes 100 to 120 Fire damage."
+    for _ = 1, 3 do
+        ns.Samples:Add("allycast:Ally:133", 250, 1, { kind = "ally" })
+        ns.Samples:Add("allyfight:Ally:133", 1000, 1, { kind = "ally" })
+    end
+    M.units.party1.target = "nameplate1"
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local off = true
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label and s.label:find("^Ally:") then off = false end end
+    check(off and not ns.db.showAllyHits, "groupmates' next hit is off by default")
+    ns.db.showAllyHits = true
+    local found
+    for _, s in ipairs(ns.Estimator:Predict("target")) do
+        if s.label and s.label:find("^Ally:") then found = s end
+    end
+    check(found and math.abs(found.amount - 250) <= 1, "ally's next hit (per cast 250) on the mob they target, got "
+        .. tostring(found and found.amount))
+    M.units.party1.target = nil
+    ns.PlayerHits.cache = nil
+    local none = true
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label and s.label:find("^Ally:") then none = false end end
+    check(none, "ally targeting nothing -> no segment")
+    M.unit("nameplate2", { name = "Pvp Rogue", guid = "Player-1-0050", level = 60, isPlayer = true, class = "ROGUE",
+        hostile = true, health = 3000, max = 3000 })
+    for _ = 1, 3 do ns.Samples:Add("plr:Pvp Rogue:1752", 80, 1, { kind = "player", player = true }) end
+    M.units.nameplate2.target = "party1"
+    local onAlly
+    for _, s in ipairs(ns.Estimator:Predict("party1")) do if s.label and s.label:find("^Pvp:") then onAlly = s end end
+    check(not onAlly, "enemy player that isn't my target/focus: nothing by default")
+    M.setTarget("nameplate2")
+    onAlly = nil
+    for _, s in ipairs(ns.Estimator:Predict("party1")) do
+        if s.label and s.label:find("^Pvp:") then onAlly = s end
+    end
+    check(onAlly and onAlly.amount > 0, "enemy player's next hit drawn on the groupmate they target")
+    M.units.nameplate2.target = "player"
+    onAlly = nil
+    for _, s in ipairs(ns.Estimator:Predict("party1")) do if s.label and s.label:find("^Pvp:") then onAlly = s end end
+    check(not onAlly, "enemy player targeting me -> not on the groupmate")
+    M.setCombat(false); M.advance(6)
+    finish("players", M)
+end
+
 scenarios["target: my + ally casts and dots (secret HP)"] = function()
     local M, ns = setup({ secret = true, blizzardFrame = true })
     M.unit("party1", { name = "Ally", guid = "Player-1-0002", level = 60, health = 4000, max = 4000,
@@ -200,7 +301,10 @@ scenarios["auras blocked in instance combat show nothing, no errors"] = function
     M.aurasBlocked = true
     M.setCombat(true)
     M.advance(1)
-    check(#ns.Estimator:Predict("player") == 0, "no stale dot when auras unreadable")
+    -- a debuff read before the refusal keeps counting down (curse vanished a few seconds in, 12-03)
+    check(#ns.Estimator:Predict("player") == 1, "known dot kept while auras unreadable")
+    M.advance(15)
+    check(#ns.Estimator:Predict("player") == 0, "kept dot gone once expired")
     M.aurasBlocked = false
     M.setCombat(false); M.advance(6)
     finish("aurasBlocked", M)
@@ -308,6 +412,10 @@ scenarios["tooltip parsing: direct / dot / mixed"] = function()
     check(sf and sf.direct == 97 and not sf.dot, "starfire direct 97")
     check(is and not is.direct and is.dot == 108 and is.over == 12, "insect swarm dot 108/12")
     check(mf and mf.direct == 28 and mf.dot == 52 and mf.over == 12, "moonfire 28 + 52/12")
+    M.descriptions[26573] = "Consecrates the land beneath the Paladin, doing 16 Holy damage over 8 sec to enemies who enter the area. The first 4 enemies who enter the area will take an additional 32 damage over 8 sec."
+    local co = P(26573)
+    check(co and co.dot == 48 and co.over == 8 and not co.direct, "consecration 16 + 32 extra = 48/8")
+    check(ns.Priors:IsArea(26573), "consecration is an area spell")
     finish("parse", M)
 end
 
@@ -1669,6 +1777,7 @@ scenarios["armor model: Classic DR, rescales shared samples, fitted curve prior"
     check(Mit:ArmorAdjust(0, 60) == 1, "toggle off -> no rescale")
     WhatTheDamageDB.profile.armorModel = true
     -- fitted curve replaces the constant prior once it has enough samples
+    ns.Seed.meleeCurve = nil -- the shipped seed may carry a fitted curve: baseline without one
     local before = ns.Priors:Estimate("melee", 60, "elite")
     ns.Seed.meleeCurve = { elite = { perLevel = 10, n = 3 } }
     check(ns.Priors:Estimate("melee", 60, "elite") == before, "curve ignored below 5 samples")
@@ -2778,7 +2887,8 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     check(items[1] and items[1].header, "inspector: list starts with a section header")
     local hasRate = false
     for _, r in ipairs(items) do if r.key and r.key:find("^rate:") then hasRate = true end end
-    check(hasRate and totals > 0, "inspector: nothing per hit -> per fight / per second rows shown anyway")
+    -- goal = per cast (user 12-03): a /s row with no model to convert it is not shown for people
+    check(not hasRate and totals > 0, "inspector: unconvertible per second rows hidden for people")
     local withTotals = I:Breakdown(dass, nil, { totals = true }, I.MODES[2])
     check(#withTotals == #items, "inspector: same rows when totals are asked for")
     local perAbility = {}
@@ -2810,6 +2920,11 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     WhatTheDamageDB.chars = WhatTheDamageDB.chars or {}
     WhatTheDamageDB.chars["Alt-Low"] = { class = "MAGE", level = 12 }
     ns.Samples:Add("my:133", 50, 1, { name = "Fireball", kind = "mycast" })
+    WhatTheDamageDB.myStanding = { dmg = 5, heal = 1, n = 5, zone = "SFK", t = time(), dmgTotal = 394, healTotal = 2057 }
+    for _, src in ipairs(I:Sources("me")) do
+        check(not tostring(I:Header(I.MODES[1], src)):find("top 1 healing"),
+            "another character's standing is not shown on " .. src.name)
+    end
     local mine = I:Sources("me")
     for i = 2, #mine do
         check((mine[i - 1].level or 0) >= (mine[i].level or 0), "my characters sorted by level")
@@ -2876,6 +2991,35 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     I:Open("buddy")
     check(I.mode == "allies", "inspector: open on an ally switches tab")
     finish("battleground players", M)
+end
+
+scenarios["combat drops for a moment mid-pull: casts before it still count (log 12-06)"] = function()
+    local M, ns = setup({ secret = true })
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    for _ = 1, 3 do M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player") end
+    M.setCombat(false); M.advance(1) -- out of combat for a second (mob reset), before the meter read
+    M.setCombat(true)
+    M.startCast("player", 2912, "Starfire", 3.0, "nameplate1"); M.advance(3); M.finishCast("player")
+    check(ns.Casts:OwnCount(2912) == 4, "all 4 casts of the pull counted, got " .. ns.Casts:OwnCount(2912))
+    M.meterDone = { { spellID = 2912, totalAmount = 800 } }
+    M.setCombat(false); M.advance(6)
+    local e = WhatTheDamageDB.samples["my:2912"]
+    check(e and e.ring[1] == 200, "800 / 4 = 200 per cast, got " .. tostring(e and e.ring[1]))
+    finish("combat resume", M)
+end
+
+scenarios["self-cast heal with a hostile target and no readable destination: not on the enemy (user 12-06)"] = function()
+    local M, ns = setup({ secret = true })
+    M.helpfulSpells[8936] = true
+    M.descriptions[8936] = "Heals a friendly target for 500 to 600 and another 800 over 21 sec."
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    M.startCast("player", 8936, "Regrowth", 2.0, "nameplate1") -- alt self-cast: SENT gave no readable name
+    local onTarget = false
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Regrowth" then onTarget = true end end
+    check(not onTarget, "heal not drawn on the hostile target")
+    finish("selfcast heal", M)
 end
 
 local names = {}

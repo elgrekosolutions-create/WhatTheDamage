@@ -12,7 +12,8 @@ files["WhatTheDamage/**"] = {
     read_globals = {
         "CreateFrame", "UIParent", "LibStub", "Minimap", "GetSpellBonusDamage", "GetCursorPosition", "IsShiftKeyDown", "CreateScrollBoxListLinearView", "ScrollUtil", "CreateDataProvider",
         "ScrollBoxConstants", "RAID_CLASS_COLORS", "LOCALIZED_CLASS_NAMES_MALE", "GetSpellInfo", "GameTooltip", "GameTooltip_Hide", "ColorPickerFrame", "UISpecialFrames",
-        "Settings", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
+        "Settings", "C_TooltipInfo", "GetItemStats", "GetInventoryItemLink", "CanInspect", "NotifyInspect",
+        "CheckInteractDistance", "ClearInspectPlayer", "C_Timer", "C_AddOns", "C_Spell", "C_UnitAuras", "C_DamageMeter", "Enum",
         "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
         "UnitHealth", "UnitHealthMax", "UnitName", "UnitFullName", "GetNormalizedRealmName", "UnitGUID", "UnitLevel", "UnitPowerType", "GetInventoryItemID", "UnitClassification", "UnitIsPlayer",
         "UnitClass", "GetNumGuildMembers", "GetGuildRosterInfo", "C_FriendList", "UnitInParty", "UnitInRaid", "UNKNOWNOBJECT", "UNKNOWN", "GetNumSpecGroups", "GetSpellBaseCooldown", "C_Traits", "C_ClassTalents", "UnitStat", "GetSpellCritChance", "IsPlayerSpell", "GetSpecialization", "GetSpecializationInfo", "C_SpecializationInfo", "GetNumTalentTabs", "GetTalentTabInfo", "UnitCanAttack", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",

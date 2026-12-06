@@ -12,7 +12,7 @@ ns.Prune = Prune
 Prune.MAX_KEYS = 5000
 Prune.MAX_NPCS = 4000
 Prune.PEER_MAX_AGE = 180 * 86400
-local SLICE = 400 -- keys per job (the queue runs a few jobs per frame)
+local SLICE = 250 -- keys per job (the queue runs a few jobs per frame)
 local DAY = 86400
 
 local function keys(t)
@@ -91,8 +91,18 @@ function Prune:Run(done)
         end
     end
 
-    local function finish()
-        stats.capped = cap(samples, Prune.MAX_KEYS, function(k) return now - lastSeen(samples[k]) end)
+    -- each step its own queued job (together they took a whole frame, stress test)
+    local function finish3()
+        local npcSeen = store.npcSeen
+        stats.npcs = stats.npcs + cap(store.npcSpells, Prune.MAX_NPCS, function(k) return now - (npcSeen[k] or now) end)
+        for name in pairs(npcSeen) do if not store.npcSpells[name] then npcSeen[name] = nil end end
+        ns.Samples:ClearCache()
+        store.lastPrune = now
+        ns.Log:Info("prune", "dropped keys=" .. stats.keys, "capped=" .. stats.capped, "peerCopies=" .. stats.peers,
+            "players=" .. stats.players, "npcs=" .. stats.npcs)
+        if done then done(stats) end
+    end
+    local function finish2()
         -- enemy players / NPC spell lists: same age rule
         for _, which in ipairs({ "players", "allies" }) do
             local list = store[which] or {}
@@ -109,13 +119,11 @@ function Prune:Run(done)
                 stats.npcs = stats.npcs + 1
             end
         end
-        stats.npcs = stats.npcs + cap(store.npcSpells, Prune.MAX_NPCS, function(k) return now - (npcSeen[k] or now) end)
-        for name in pairs(npcSeen) do if not store.npcSpells[name] then npcSeen[name] = nil end end
-        ns.Samples:ClearCache()
-        store.lastPrune = now
-        ns.Log:Info("prune", "dropped keys=" .. stats.keys, "capped=" .. stats.capped, "peerCopies=" .. stats.peers,
-            "players=" .. stats.players, "npcs=" .. stats.npcs)
-        if done then done(stats) end
+        ns.Util.Queue(finish3)
+    end
+    local function finish()
+        stats.capped = cap(samples, Prune.MAX_KEYS, function(k) return now - lastSeen(samples[k]) end)
+        ns.Util.Queue(finish2)
     end
 
     sliced(keys(samples), sample, finish)

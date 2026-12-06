@@ -698,6 +698,24 @@ ns:On("ID_CONFIG_CHANGED", function(path)
 end)
 
 ns:On("PLAYER_REGEN_ENABLED", resyncAll)
+-- pet bars drawn in the wrong place (user 12-06): re-log their rect + frame chain each fight (devMode)
+ns:On("PLAYER_REGEN_DISABLED", function()
+    if not ns.db.devMode then return end
+    for key, o in pairs(attached) do
+        if o.petFrame then
+            o.lastRect = nil
+            ns.Log:Info("overlay", "pet bar", key, "unit=" .. tostring(o.unit), "frame=" .. tostring(o.frameRef
+                and o.frameRef.GetName and o.frameRef:GetName()), "visible=" .. tostring(o.frameRef and o.frameRef:IsVisible()))
+        end
+    end
+end)
+-- target HP changed by something that isn't one of our hits: pinned segments re-anchor to the new HP
+ns:On("ID_FOREIGN_HEALTH", function(unit)
+    for _, o in pairs(attached) do
+        if o.locked and o.unit == unit then o.locked = false end
+    end
+    Overlay.lockSince[unit] = nil
+end)
 ns:On("GROUP_ROSTER_UPDATE", function()
     -- new compact frames may have been created; attaching only creates OUR frames (safe in combat),
     -- their position is copied out of combat by resyncAll

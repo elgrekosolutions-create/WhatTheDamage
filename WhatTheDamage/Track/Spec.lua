@@ -218,6 +218,10 @@ function Spec:TokenForSpell(cls, spellName)
             if s[i]:lower() == lname then return "n" .. s[1]:gsub("%W", "") end
         end
     end
+    -- any other talent of the class (Forever talent trees, Data/SpellTrees TalentSpells): its tree, "r<n>"
+    -- (the signature list first: players already split by "n<Spec>" keep their data)
+    local tree = ns.TalentSpells and ns.TalentSpells[cls or ""] and ns.TalentSpells[cls][spellName]
+    if tree then return "r" .. tree end
 end
 
 --- Readable name of a spec token for the explorer: a talent tree ("Fire"), "Hybrid Fire / Frost",

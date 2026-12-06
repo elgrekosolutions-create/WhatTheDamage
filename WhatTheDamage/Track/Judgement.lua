@@ -103,7 +103,10 @@ function J.SealOfMeterName(name)
     return x and ("Seal of " .. x) or nil
 end
 
-ns:On("PLAYER_REGEN_DISABLED", function() wipe(judgeCasts); crusaderHits = 0 end)
+ns:On("PLAYER_REGEN_DISABLED", function()
+    if ns.Util.combatResumed then return end -- same fight continues
+    wipe(judgeCasts); crusaderHits = 0
+end)
 ns:On("PLAYER_DEAD", function() crusader.untilT = 0 end)
 
 ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)

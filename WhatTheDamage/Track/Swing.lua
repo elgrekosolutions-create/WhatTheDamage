@@ -131,7 +131,10 @@ end
 ns:On("PLAYER_DEAD", function() setSeal(nil, nil, 0) end)
 
 local fightSwings, levelSum, levelN, pvp = 0, 0, 0, false
-ns:On("PLAYER_REGEN_DISABLED", function() fightSwings, levelSum, levelN, pvp = 0, 0, 0, false end)
+ns:On("PLAYER_REGEN_DISABLED", function()
+    if ns.Util.combatResumed then return end -- same fight continues
+    fightSwings, levelSum, levelN, pvp = 0, 0, 0, false
+end)
 --- This fight's auto swings counted, the average mob level swung at, and whether a player was hit.
 function Swing:FightSwings()
     return fightSwings, levelN > 0 and math.floor(levelSum / levelN + 0.5) or nil, pvp

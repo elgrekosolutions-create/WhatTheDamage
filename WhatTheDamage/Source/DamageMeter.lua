@@ -358,7 +358,11 @@ local function learnDone(sp, fightDuration)
         ns.Samples:Add("myarea:" .. id, amount / casts, 1, { name = info and info.name, kind = "mycast" })
         ns.Log:Info("learn", "myarea:" .. id, info and info.name or "?", string.format(
             "area spell: per cast over all targets %.0f (total %d, casts %d), not used for one target", amount / casts, amount, casts))
-        return
+        -- per cast within 1.5x the tooltip = one target's worth (two targets would be ~2x): also the per target
+        -- value the bar uses (Consecration did ~64 on one target vs a 48 tooltip, user 12-03)
+        local tip = ns.Priors:ForOwnSpell(id)
+        if not (tip and tip > 0 and amount / casts <= tip * 1.5) then return end
+        ns.Log:Info("learn", "my:" .. id, info and info.name or "?", "area spell on one target (<= 1.5x tooltip)")
     end
     local perCast = amount / casts
     -- DoTs cut short (mob died, recast): scale up to the whole cast's damage, which is what the bar shows
@@ -551,12 +555,17 @@ local function readType(typeName, sessionType, learn, fightDuration, fctx)
         fctx.spellsBy = spellsBy
         -- this fight's damage per source + ability, for Calibrate (per-hit values from the hit count)
         local entries = {}
+        -- our own spell reflected back at us (meter lists US as the source, user 12-06): never an enemy player
+        -- to calibrate (pow:plr:<own character> was learned). Flagged `self`: Calibrate counts its hits from
+        -- our learned per cast, else the fight is skipped (unknown source)
+        local me = (ns.Util.FullName("player") or ""):gsub("-", " ", 1)
         for i, sp in ipairs(spells) do
             local sid, d = ns.Secret.Num(sp.spellID), sp.combatSpellDetails
             local who = type(d) == "table" and not ns.Secret.Is(d) and ns.Secret.Str(d.unitName)
             if thisFight(i) and sid and who and who ~= "" then
+                local self = who:gsub("-", " ", 1) == me or who == ns.Secret.Str(UnitName("player"))
                 entries[#entries + 1] = { name = who, id = sid, amount = amounts[i],
-                    player = ns.Secret.Bool(d.isMob) == false }
+                    player = not self and ns.Secret.Bool(d.isMob) == false, self = self or nil }
             end
         end
         fctx.entries = entries
@@ -636,7 +645,13 @@ function ns.DamageMeter.Standings(board, sessionType)
     for _, b in ipairs(board) do
         local st = { dmg = b.dmgRank, heal = b.healRank, n = #board, zone = zone, pvp = kind == "pvp" or nil,
             match = match, t = now, dmgTotal = b.dmg, healTotal = b.heal }
-        if b.name == me then ns.store.myStanding = st
+        if b.name == me then
+            ns.store.myStanding = st
+            -- per character too: the account-wide one showed on whichever character was logged in
+            local chars = ns.store.chars or {}
+            ns.store.chars = chars
+            chars[me] = chars[me] or {}
+            chars[me].standing = st
         else
             local p = ns.Units:Ally(b.name)
             if p then p.standing = st end
@@ -648,13 +663,16 @@ function ns.DamageMeter.Standings(board, sessionType)
 end
 
 --- Allied players (party/raid/battleground): what each of their spells did since the last read (deltas,
---- see meterDelta): "ally:" / "allyheal:" = per second of our fight, "allycast:" / "allyhealcast:" = per cast
+--- see meterDelta): "ally:" / "allyheal:" = per second of our fight (kept only for the meter view),
+--- "allyfight:" / "allyhealfight:" = the pull's total with its length (`e.secs`, Inspector -> per cast),
+--- "allycast:" / "allyhealcast:" = per cast
 --- when we counted their casts (party/raid UNIT_SPELLCAST_SUCCEEDED).
 local function learnAllies(sessionType, fightDuration)
     local S = ns.Secret
     local n = GetNumGroupMembers and GetNumGroupMembers() or 0
     if n == 0 or not fightDuration or fightDuration < 3 then ns.Units:ResetAllyCasts(); return end
-    local types = { { "DamageDone", "ally:", "allycast:" }, { "HealingDone", "allyheal:", "allyhealcast:" } }
+    local types = { { "DamageDone", "ally:", "allycast:", "allyfight:" },
+        { "HealingDone", "allyheal:", "allyhealcast:", "allyhealfight:" } }
     local prefix = IsInRaid() and "raid" or "party"
     local me = ns.Util.FullName("player")
     -- per second over the pull: a new group session (someone pulled before us) runs longer than our fight
@@ -699,6 +717,18 @@ local function learnAllies(sessionType, fightDuration)
                             local meta = { name = info and info.name, kind = "ally", srcName = full, level = who and who.level,
                                 pet = pet }
                             ns.Samples:Add(t[2] .. full .. ":" .. id, amount / rateSecs, 1, meta)
+                            -- the pull's total + its length: the Inspector turns it into per cast (casts that fit
+                            -- the fight's length and the ability's cooldown/GCD), like enemy players' plrfight:
+                            local fk = t[4] .. full .. ":" .. id
+                            local before = ns.store.samples[fk] and ns.store.samples[fk].idx
+                            ns.Samples:Add(fk, amount, 1, meta)
+                            local fe = ns.store.samples[fk]
+                            if fe and type(fe.ring) == "table" and #fe.ring > 0 and fe.idx ~= before then
+                                fe.secs = fe.secs or {}
+                                fe.secs[fe.idx] = math.floor(rateSecs * 10 + 0.5) / 10
+                            end
+                            -- their whole fight's damage -> spell power (casts must fit the fight: PlayerModel)
+                            if t[4] == "allyfight:" and not pet then ns.PlayerModel:NoteFight(full, id, amount, rateSecs) end
                             learned = learned + 1
                             local casts = ns.Units:AllyCasts(full, id)
                             if casts > 0 then
@@ -768,13 +798,14 @@ end
 
 local combatStart
 local readToken = 0 -- only the newest scheduled read runs (no double-learning one session)
+local lastStart -- start of the fight that just ended (a quick re-entry continues it)
 ns:On("PLAYER_REGEN_DISABLED", function()
-    combatStart = GetTime()
+    combatStart = (ns.Util.combatResumed and lastStart) or GetTime()
     readToken = readToken + 1 -- new pull: cancel a pending read of the previous session
 end)
 ns:On("PLAYER_REGEN_ENABLED", function()
     local fight = combatStart and (GetTime() - combatStart) or nil
-    combatStart = nil
+    lastStart, combatStart = combatStart, nil
     -- snapshot now: hits after combat ends belong to nothing
     local f = ns.Misses and ns.Misses.fight
     local hits = f and { wounds = f.wounds, avoided = f.avoided, unreadable = f.unreadable } or nil

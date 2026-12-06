@@ -17,6 +17,7 @@ local loggedFirst = false
 local Misses = { fight = { wounds = 0, avoided = 0, unreadable = 0 } }
 ns.Misses = Misses
 ns:On("PLAYER_REGEN_DISABLED", function()
+    if ns.Util.combatResumed then return end -- same fight continues
     local f = Misses.fight
     f.wounds, f.avoided, f.unreadable = 0, 0, 0
 end)

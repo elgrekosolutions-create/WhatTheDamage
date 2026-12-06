@@ -134,6 +134,8 @@ end)
 function OwnDots:Cancel(key)
     local d = dots[key]
     if not d then return end
+    -- ground effects (Consecration) can't miss as a whole: a miss next to the cast was another attack
+    if ns.Priors:IsArea(d.spellID) then return end
     -- a resisted REFRESH: the previous application is still ticking -> restore it
     local prev = d.prev
     if prev and prev.expires > GetTime() then

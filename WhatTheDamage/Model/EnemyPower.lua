@@ -42,7 +42,8 @@ local WEAPON_DPS_PER_LEVEL, WEAPON_SPEED = 0.75, 2.8
 local ALLY_SANE_LOW, ALLY_SANE_HIGH = 1 / 3, 3
 -- share of that a class's typical gear carries
 local ROLE = { MAGE = 1, WARLOCK = 1, PRIEST = 1, DRUID = 0.8, SHAMAN = 0.8, PALADIN = 0.5,
-    HUNTER = 0.1, WARRIOR = 0, ROGUE = 0, DEATHKNIGHT = 0 }
+    HUNTER = 0, WARRIOR = 0, ROGUE = 0, DEATHKNIGHT = 0 } -- hunters: attack power classes, no spell power (user 12-04)
+EP.ROLE_SP, EP.ROLE_AP = ROLE, AP_ROLE
 
 local function ranks() return ns.SpellRanks or { byId = {}, families = {} } end
 local function band(level) return math.floor((level or 60) / BAND) * BAND end
@@ -114,6 +115,9 @@ end
 --- Spell power of a caster. Returns value, source ("player" | "guess").
 function EP:SpellPower(name, class, level)
     local prior = self:PriorSP(level, class)
+    -- inspected gear (Track/Inspect): their real spell power from items is the starting point
+    local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
+    if gear and gear.sp then prior = gear.sp end
     -- an ally whose spell power we solved from our own count of their casts (DamageMeter learnAllies)
     if name and ns.Units:Ally(name) then
         local k = "sp:ally:" .. name
@@ -148,6 +152,9 @@ end
 function EP:WeaponParts(name, class, level, ranged)
     local lv = level or 60
     local t = { level = lv, dps = WEAPON_DPS_PER_LEVEL * lv, ap = self:PriorAP(lv, class), speed = WEAPON_SPEED }
+    local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
+    local gdps = gear and (ranged and gear.rdps or (not ranged and gear.mhdps))
+    if gdps and gdps > 0 then t.dps, t.fromGear = gdps, true end
     t.hit = (t.dps + t.ap / 14) * t.speed
     local e = not ranged and name and ns.store.samples["melee:name:" .. name]
     if e and e.n > 0 then
@@ -155,6 +162,20 @@ function EP:WeaponParts(name, class, level, ranged)
         t.hit, t.learned = t.learnedHit, true
     end
     return t
+end
+
+--- Attack power of a player: from their learned melee hit (weapon dps + AP/14 over the swing), else their
+--- inspected gear's attack power on top of half the level guess (stats), else the class + level guess.
+--- value, source ("learned" | "gear" | "estimate")
+function EP:AttackPower(name, class, level)
+    local prior = self:PriorAP(level or 60, class)
+    local t = self:WeaponParts(name, class, level)
+    if t.learned and t.learnedHit then
+        return math.max(0, (t.learnedHit / t.speed - t.dps) * 14), "learned"
+    end
+    local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
+    if gear and gear.ap and gear.ap > 0 then return gear.ap + prior * 0.5, "gear" end
+    return prior, "estimate"
 end
 
 function EP:WeaponHit(name, class, level, ranged)
@@ -208,11 +229,14 @@ end
 --- Returns total, directShare, usedPlayerData; nil when unknown (not a ranked ability / heal / no tooltip).
 -- How our own casts of a spell (by name) compared with its tooltip: the myratio:/myratiow: samples of any rank,
 -- weighted by count. Tooltips leave out attack power / crits (our hunter's Arcane Shot did 1.4-3x its "85",
--- Auto Shot ~1.1-1.5x the sheet). Cached for 30 s (a full sample scan).
-local ratioCache, ratioT = nil, -math.huge
+-- Auto Shot ~1.1-1.5x the sheet). A full sample scan: done once, redone only out of combat after a fight
+-- (a 30 s timer ran it mid-combat inside the bar redraw, log 12-06 spikes).
+local ratioCache, ratioDirty = nil, true
+-- after the meter read (5 s after combat) has learned the fight
+ns:On("PLAYER_REGEN_ENABLED", function() C_Timer.After(8, function() ratioDirty = true end) end)
 function EP:OwnTooltipRatio(spellID)
-    if GetTime() - ratioT > 30 then
-        ratioCache, ratioT = {}, GetTime()
+    if not ratioCache or (ratioDirty and not InCombatLockdown()) then
+        ratioCache, ratioDirty = {}, false
         local acc = {}
         for k, e in pairs(ns.store.samples or {}) do
             if type(e) == "table" and e.name and (k:find("^myratio:") or k:find("^myratiow:")) then
@@ -257,6 +281,20 @@ end
 
 --- Shortest time between two casts of a spell: its cooldown, its cast time, the 1.5 s global cooldown
 --- (ranged autos: 2 s, a fast gun). From the client's spell data, else the tooltip ("6 sec cooldown").
+--- Time one cast takes from the caster: its cast time (channels: their length), at least the 1.5 s GCD.
+--- Cooldowns are not time spent (PlayerModel time budget; tools/sim/backtest.lua measures the same).
+function EP.CastTime(spellID)
+    local cast = 0
+    local info = C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(spellID)
+    if info and type(info.castTime) == "number" then cast = info.castTime / 1000 end
+    local text = ns.Priors:DescriptionText(spellID) or ""
+    if cast == 0 then cast = tonumber(text:match("(%d+%.?%d*) sec cast")) or 0 end
+    if cast == 0 and text:find("Channeled") then
+        cast = tonumber(text:match("over (%d+%.?%d*) sec") or text:match("for (%d+%.?%d*) sec")) or 0
+    end
+    return math.max(1.5, cast)
+end
+
 function EP.CastInterval(spellID)
     if ns.Priors.RANGED_AUTO[spellID] then return 2 end
     if spellID == 6603 then return 1.5 end
@@ -281,18 +319,23 @@ function EP:Raw(spellID, src)
     local name, class, level = src and src.name, src and src.class, src and src.level
     if not r then
         local total, share = rawFromTooltip(self, spellID, name, class, level)
+        if total and ns.PlayerModel and name then total = total * ns.PlayerModel:TalentTotal(spellID, src, share) end
         return total, share, false
     end
     if r.kind == "h" then return nil end
+    -- talents of their spec (PlayerModel default build): per spell, direct and periodic apart
+    local md, mo = 1, 1
+    if ns.PlayerModel and name then md, mo = ns.PlayerModel:TalentMult(spellID, src) end
     if r.kind == "w" or r.kind == "f" then
         local t = self:WeaponAbility(spellID, { name = name, class = class, level = level })
         if not t then return nil end
-        return t.total, 1, t.learned or false
+        return t.total * md, 1, t.learned or false
     end
     local bd, bo = self:Base(spellID)
     if not bd then return nil end
     local sp, from = self:SpellPower(name, class, level)
-    local direct, over = bd + sp * r.direct, bo + sp * r.over
+    if src and src.sp then sp, from = src.sp, "override" end -- PlayerModel time budget tries values
+    local direct, over = (bd + sp * r.direct) * md, (bo + sp * r.over) * mo
     local total = direct + over
     if total <= 0 then return nil end
     return total, direct / total, from == "player"
@@ -302,7 +345,7 @@ end
 function EP:Estimate(spellID, src)
     local total, share, own = self:Raw(spellID, src)
     if not total then return nil end
-    if not own then
+    if not own and not (ns.PlayerModel and ns.PlayerModel:HasProfile(src)) then
         -- this player's learned factor (hits counted on us, Calibrate) beats the class-wide modifier
         local scale = src and src.name and ns.Calibrate and ns.Calibrate:Scale(src.name)
         total = total * (scale or self:DoneMod(src and src.class or self:ClassOf(spellID), src and src.level))
@@ -329,7 +372,9 @@ function EP:Learn(name, class, level, spellID, perCast, defense)
     if r.kind == "s" and name and coef >= 0.05 then
         local bd, bo = self:Base(spellID)
         if bd then
-            local sp = math.min(SP_MAX, math.max(0, (raw - bd - bo) / coef))
+            local tal = ns.PlayerModel and ns.PlayerModel:TalentTotal(spellID, { name = name, class = class, level = level },
+                (bd + bo) > 0 and bd / (bd + bo) or 1) or 1
+            local sp = math.min(SP_MAX, math.max(0, (raw / tal - bd - bo) / coef))
             ns.Samples:Add("sp:plr:" .. ns.Units:PlayerKey(name), sp + 1, 1,
                 { name = "Spell power", kind = "sp", srcName = name, level = level })
             ns.Log:Info("learn", "spellpower", name, tostring(class), "lvl=" .. tostring(level), "spell=" .. spellID,
@@ -352,7 +397,9 @@ function EP:LearnAlly(name, level, spellID, perCast)
     -- at most 3x the gear guess for their level (crits and talents stay well under that)
     local a = ns.Units:Ally(name)
     local cap = math.min(SP_MAX, 3 * self:PriorSP(level, a and a.class or self:ClassOf(spellID)) + 50)
-    local sp = math.min(cap, math.max(0, (perCast - bd - bo) / coef))
+    local tal = ns.PlayerModel and ns.PlayerModel:TalentTotal(spellID, { name = name, class = a and a.class, level = level },
+        (bd + bo) > 0 and bd / (bd + bo) or 1) or 1
+    local sp = math.min(cap, math.max(0, (perCast / tal - bd - bo) / coef))
     ns.Samples:Add("sp:ally:" .. name, sp + 1, 1, { name = "Spell power", kind = "sp", srcName = name, level = level })
     ns.Log:Info("learn", "ally spellpower", name, "lvl=" .. tostring(level), "spell=" .. spellID,
         "perCast=" .. math.floor(perCast + 0.5), "sp=" .. math.floor(sp + 0.5))
@@ -384,7 +431,11 @@ function EP:HealEstimate(spellID, src)
     if base <= 0 then return nil end
     local coef = (r.direct or 0) + (r.over or 0)
     local sp = self:SpellPower(src and src.name, src and src.class, src and src.level)
-    return base + sp * HEAL_MULT * coef
+    local hp = sp * HEAL_MULT
+    local gear = ns.PlayerModel and ns.PlayerModel:Gear(src and src.name)
+    if gear and gear.heal and gear.heal > 0 then hp = gear.heal end
+    local tal = (ns.PlayerModel and src and src.name) and ns.PlayerModel:TalentMult(spellID, src) or 1
+    return (base + hp * coef) * tal
 end
 
 --- Is a measured ally per cast believable? false when it is far from the model's estimate (a miscounted cast:

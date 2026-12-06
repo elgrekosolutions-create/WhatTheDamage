@@ -46,7 +46,7 @@ local function spellID(r) return tonumber(r.key:match(":(%d+)$") or r.key:match(
 --- "hit" (per hit / cast), "fight" (per whole fight) or "rate" (per second): only hits are damage numbers.
 local function measure(r)
     if r.name:find("%% of sheet") then return "pct" end
-    if r.name:find("%(per fight%)") then return "fight" end
+    if r.name:find("per fight%)") then return "fight" end
     if r.name:find("%(per sec%)") or r.name:find("%(dmg/s%)") or r.name:find("%(heal/s%)") then return "rate" end
     return "hit"
 end
@@ -442,8 +442,13 @@ function Inspector:Breakdown(s, spec, opts, mode)
             -- seen as a total only (per fight / per second): shown in its normal section, unless the
             -- calibrated per cast above already stands for it
             if not calibrated[id or -1] then
-                local row = Inspector.PerHitRow(main, id, mode, s) or main
-                if isHeal(main) then heal[#heal + 1] = row else dmg[#dmg + 1] = row end
+                local row = Inspector.PerHitRow(main, id, mode, s)
+                -- people: a /s or /fight number is no answer (goal = per cast). No model to convert it with
+                -- (seal procs, meter effect IDs): not shown; Raw data still has it
+                if not row and not mode.people then row = main end
+                if row then
+                    if isHeal(main) then heal[#heal + 1] = row else dmg[#dmg + 1] = row end
+                end
             end
         elseif isHeal(main) then heal[#heal + 1] = main
         else dmg[#dmg + 1] = main end
@@ -546,8 +551,12 @@ function Inspector:Header(mode, s)
     if s.saved and s.saved.friend then bits[#bits + 1] = "friend" end
     bits[#bits + 1] = "seen " .. (s.age == math.huge and "-" or (age(s.age) .. " ago"))
     local line2 = {}
-    local st = (s.saved and s.saved.standing) or (mode.id == "me" and s.name == canon(ns.Util.FullName("player"))
-        and ns.store.myStanding) or nil
+    local st = s.saved and s.saved.standing
+    if mode.id == "me" then
+        -- this character's own standing (saved per character since 1.7.1)
+        st = nil
+        for name, c in pairs(ns.store.chars or {}) do if canon(name) == s.name then st = c.standing end end
+    end
     local stText = Inspector.StandingText(st)
     if stText then line2[#line2 + 1] = "|cffffd100" .. stText .. "|r" end
     if mode.people and s.class then
@@ -918,6 +927,18 @@ function Inspector:Build()
     end)
     cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
     self.totals = cb
+    -- "Player model": what we believe about this player (spec, assumed talents, gear, power) and why
+    local mb = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    mb:SetSize(200, 22)
+    mb:SetPoint("TOPRIGHT", -16, -108)
+    mb:SetScript("OnClick", function() Inspector.showModel = not Inspector.showModel; Inspector:Refresh() end)
+    mb:SetScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Spec, talents, gear and spell power of this player.", 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    self.modelBtn = mb
 
     local colRow = CreateFrame("Frame", nil, f)
     colRow:SetPoint("TOPLEFT", right, -130)
@@ -931,6 +952,7 @@ function Inspector:Build()
         t:SetPoint("RIGHT", x, 0); t:SetWidth(c.w); t:SetJustifyH("RIGHT")
         x = x - c.w - 4
     end
+    self.colRow = colRow
     self.spellBox = list(f, 20, function(row, r) Inspector:InitSpell(row, r) end)
     self.spellBox:SetPoint("TOPLEFT", right, -148)
     self.spellBox:SetPoint("BOTTOMRIGHT", -30, 92)
@@ -938,6 +960,19 @@ function Inspector:Build()
     self.detail:SetPoint("TOPLEFT", self.spellBox, "BOTTOMLEFT", 2, -8)
     self.detail:SetPoint("BOTTOMRIGHT", -24, 10)
     self.detail:SetJustifyH("LEFT"); self.detail:SetJustifyV("TOP")
+    -- player model page (replaces the ability list while shown)
+    local ms = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+    ms:SetPoint("TOPLEFT", right, -132)
+    ms:SetPoint("BOTTOMRIGHT", -30, 14)
+    local mc = CreateFrame("Frame", nil, ms)
+    mc:SetSize(400, 10)
+    ms:SetScrollChild(mc)
+    local mt = mc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    mt:SetPoint("TOPLEFT", 4, -2)
+    mt:SetJustifyH("LEFT"); mt:SetJustifyV("TOP"); mt:SetSpacing(3)
+    ms:SetScript("OnSizeChanged", function(_, w) mc:SetWidth(w); mt:SetWidth(w - 12) end)
+    ms:Hide()
+    self.modelScroll, self.modelChild, self.modelText = ms, mc, mt
 
     -- Alt switches the hovered ability's tooltip between short and detailed
     f:RegisterEvent("MODIFIER_STATE_CHANGED")
@@ -1112,6 +1147,16 @@ function Inspector:ToggleSection(title)
     self:Refresh()
 end
 
+--- The player model page's text for source `s` (Model/PlayerModel:Describe, coloured).
+function Inspector.ModelText(s, mode)
+    local name = s.savedName or s.name
+    local out = {}
+    for _, l in ipairs(ns.PlayerModel:Describe(name, s.class, s.level, mode.id == "allies" and "ally" or "enemy")) do
+        out[#out + 1] = string.format("|cff%02x%02x%02x%s|r", l[2] * 255, l[3] * 255, l[4] * 255, l[1])
+    end
+    return table.concat(out, "\n")
+end
+
 function Inspector:Refresh()
     local f = self.frame
     if not f or not f:IsShown() then return end
@@ -1154,6 +1199,18 @@ function Inspector:Refresh()
     self.totals:SetShown(false) -- (totals rows are in the normal sections now)
     self.totals:SetChecked(self.showTotals == true)
     self.spellBox:SetDataProvider(CreateDataProvider(items))
+    -- player model page: people only
+    local canModel = mode.people and cur ~= nil and cur.class ~= nil
+    self.modelBtn:SetShown(canModel)
+    self.modelBtn:SetText(self.showModel and "Back to abilities" or "Player model (spec, gear)")
+    local showModel = canModel and self.showModel
+    self.modelScroll:SetShown(showModel and true or false)
+    self.spellBox:SetShown(not showModel); self.colRow:SetShown(not showModel); self.detail:SetShown(not showModel)
+    if showModel then
+        local lines = Inspector.ModelText(cur, mode)
+        self.modelText:SetText(lines)
+        self.modelChild:SetHeight(self.modelText:GetStringHeight() + 10)
+    end
     if not self.spell then
         self.detail:SetText(#items > 0 and ("|cff888888Hover an ability to see how it's made up (hold Alt for details); "
             .. "click it to pin its recent values here. |cff66ff66Green|r = what the bars predict when it differs from "

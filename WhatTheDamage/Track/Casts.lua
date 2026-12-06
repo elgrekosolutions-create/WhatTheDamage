@@ -43,6 +43,10 @@ local function relation(unit, friendly, rec)
             return false, (rec.destTok == "target" and not rec.targetChanged) and true or false
         end
         local hostile = S.Bool(UnitCanAttack("player", "target"))
+        -- a heal/buff never lands on a hostile target: with alt self-cast or auto self-cast and a mob
+        -- targeted, SENT's name can be unreadable (log 12-06: Regrowth drawn on the enemy plate)
+        local harmful = rec and rec.spellID and C_Spell.IsSpellHarmful and S.Bool(C_Spell.IsSpellHarmful(rec.spellID))
+        if harmful == false then return false, (UnitExists("target") and hostile == false) and true or false end
         return false, (UnitExists("target") and hostile) and true or false
     end
     local toMe = S.Bool(UnitIsUnit(unit .. "target", "player"))
@@ -89,6 +93,9 @@ local function ownDest(rec)
     end
     if rec.destKnown then
         rec.targetGUID = rec.destGUID
+        rec.targetsPlayer, rec.targetsTarget = relation("player", true, rec)
+    else
+        -- unknown destination: the fallback now knows the spell (newRec ran before spellID was set)
         rec.targetsPlayer, rec.targetsTarget = relation("player", true, rec)
     end
 end
@@ -707,6 +714,9 @@ local function onHealth(unit)
             ns.Log:Info("travel", "health change credited to our", best.name or "?", "not a missile")
         end
     end
+    -- someone else's damage (allies, DoTs, regen): pinned segments must re-snapshot HP, or the chain
+    -- (and a hardcast segment queued behind it) lags at the old HP edge (user 12-06)
+    if unit == "target" and not bestKind then ns:Fire("ID_FOREIGN_HEALTH", unit) end
     if #inflight == 0 then return end
     for i = #inflight, 1, -1 do
         local rec = inflight[i]
@@ -815,6 +825,7 @@ local function keepRecent(list)
 end
 
 ns:On("PLAYER_REGEN_DISABLED", function()
+    if ns.Util.combatResumed then return end -- same fight continues: keep its casts
     ownLanded = keepRecent(ownLanded)
     enemyLanded = keepRecent(enemyLanded)
 end)

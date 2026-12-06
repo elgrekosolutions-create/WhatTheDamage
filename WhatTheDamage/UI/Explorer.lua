@@ -72,7 +72,8 @@ end
 describeBase = function(key, e)
     local p = { strsplit(":", key) }
     local kind = p[1]
-    local ALLY_SUFFIX = { ally = " (dmg/s)", allyheal = " (heal/s)", allycast = "", allyhealcast = " (heal)" }
+    local ALLY_SUFFIX = { ally = " (dmg/s)", allyheal = " (heal/s)", allycast = "", allyhealcast = " (heal)",
+        allyfight = " (per fight)", allyhealfight = " (heal per fight)" }
     if ALLY_SUFFIX[kind] then
         local id = p[#p]
         local who = key:match("^%a+:(.+):%d+$")
@@ -153,7 +154,8 @@ local function inCat(key, cat)
     local isPlayer = who ~= nil and ns.Units:Player(who) ~= nil
     if cat.player then return isPlayer end
     -- mob categories: an enemy player's melee/casts belong under Enemy players only
-    if isPlayer and cat.mob then return false end
+    -- (allies too: a duel / world PvP fight against someone later grouped with, log 12-06 Moqoro)
+    if cat.mob and who and (isPlayer or ns.Units:Ally(who)) then return false end
     for _, pat in ipairs(cat.match) do
         if key:find(pat) then return true end
     end
@@ -245,7 +247,7 @@ function Explorer:Rows(catId, search, classFilter, sourceFilter)
                 rows[#rows + 1] = {
                     learned = learned, floor = floor,
                     used = predicts or ((floor and mean and floor > mean) and floor
-                        or ((key:find("^ally:") or key:find("^allyheal:")) and -1 or mean or 0)),
+                        or ((key:find("^ally:") or key:find("^allyheal:") or key:find("^ally%a*fight:")) and -1 or mean or 0)),
                     key = key, e = e, name = tostring(name), group = tostring(group), class = class, spec = spec,
                     mean = mean or 0, min = lo or 0, max = hi or 0, n = used, total = e.n, direct = direct or -1, over = over or -1,
                     age = e.lastSeen and (now - e.lastSeen) or math.huge,

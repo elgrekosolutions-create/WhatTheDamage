@@ -33,7 +33,7 @@ end
 
 -- In instance combat Forever refuses aura reads from addons:
 -- "Auras cannot be accessed when secret while tainted by 'WhatTheDamage'". Then we know nothing,
--- and must show nothing (never keep the previous list).
+-- and show nothing new (only the player's already-known debuffs run out on their timers: blockedState).
 local blockedLogged = {}
 
 local function scan(unit, filter)
@@ -73,10 +73,20 @@ local EMPTY = { harmful = {}, helpful = {}, blocked = true }
 
 local SCANNED = { player = true, target = true, focus = true } -- never all 40 raid members (UNIT_AURA spam)
 
+-- Refused mid-fight: debuffs on the PLAYER read before that keep running until their own expiration
+-- (a curse with damage after 1 min vanished a few seconds in, 12-03). Dispels then go unseen; other units
+-- (target changes) still show nothing.
+local function blockedState(unit)
+    local prev = state[unit]
+    if unit ~= "player" or not prev or prev == EMPTY or not prev.harmful or #prev.harmful == 0 then return EMPTY end
+    if prev.kept then return prev end
+    return { harmful = prev.harmful, helpful = {}, blocked = true, kept = true, t = prev.t }
+end
+
 local function rescan(unit)
     if not SCANNED[unit] or not ns.Units:IsWatched(unit) then return end
     if GetTime() < refusedUntil then
-        state[unit] = EMPTY
+        state[unit] = blockedState(unit)
         return
     end
     if not UnitExists(unit) then
@@ -87,7 +97,7 @@ local function rescan(unit)
     local harmful, blocked = scan(unit, "HARMFUL")
     if blocked then
         refusedUntil = InCombatLockdown() and math.huge or (GetTime() + 5)
-        state[unit] = EMPTY
+        state[unit] = blockedState(unit)
         ns:Fire("ID_AURAS_CHANGED", unit)
         return
     end

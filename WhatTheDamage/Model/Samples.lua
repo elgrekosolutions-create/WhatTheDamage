@@ -101,6 +101,7 @@ function Samples:Add(key, amount, factor, meta)
     if not e then
         e = { n = 0, ring = {}, idx = 0, landed = 0, noDamage = 0 }
         store[key] = e
+        if ns.PlayerHits then ns.PlayerHits.NoteKey(key) end -- its per-person key index
     end
     if key:find("^my") or key:find("^armor:grp:") or key:find("^tick:") then
         -- our own data: remember which character learned it (the store is account-wide)
@@ -139,7 +140,10 @@ function Samples:Add(key, amount, factor, meta)
         e.n, e.idx, e.ring, e.seeded, e.median = 0, 0, {}, nil, nil
     end
     local value = amount / (factor or 1)
-    local verdict = self:CheckOutlier(e, value)
+    -- whole-fight totals vary with the fight's length (12 s vs 86 s): never outliers (Dimmer-Man's totals of
+    -- 787 and 6838 were rejected against a 2400 median, 12-04). Each slot's length is in e.secs.
+    local fightTotal = key:find("^%a*fight:") ~= nil
+    local verdict = fightTotal and "ok" or self:CheckOutlier(e, value)
     if verdict == "reject" then
         ns.Log:Info("learn", key, "outlier rejected", math.floor(value + 0.5),
             "median=" .. math.floor(e.median + 0.5), "streak=" .. e.rejectStreak)
@@ -290,7 +294,7 @@ function Samples:Dump()
 end
 
 --- Forget every cached mean (after bulk changes such as merging shared data).
-function Samples:ClearCache() wipe(meanCache) end
+function Samples:ClearCache() wipe(meanCache); if ns.PlayerHits then ns.PlayerHits.Reindex() end end
 
 function Samples:Reset()
     wipe(ns.store.samples)

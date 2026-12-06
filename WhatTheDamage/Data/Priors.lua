@@ -20,6 +20,8 @@ Priors.DEFAULT_TICK_INTERVAL = 3
 
 --- Specific spell overrides: [spellID] = { amount = n, tick = seconds }
 Priors.spells = {}
+-- Consecration ticks every second (user, 12-03: the 3 s default made the bar drop in 2 big steps)
+for _, id in ipairs({ 26573, 20116, 20922, 20923, 20924 }) do Priors.spells[id] = { tick = 1 } end
 
 --- Melee per hit BEFORE the player's armor, from the curve fitted on shared data (Seed.meleeCurve):
 --- [classification] = { perLevel = x, n = samples }. nil when not enough data for that classification.
@@ -85,6 +87,12 @@ local function parseDescription(spellID)
         -- "Heals the target of 370 damage over 15 sec." (Renew): a HoT worded like a DoT
         local healOf = text:find("[Hh]eals? [%a ]-of %d+ damage") ~= nil
         if healOf then dotAmt, over = nil, nil end
+        -- Consecration: "16 Holy damage over 8 sec ... The first 4 enemies ... take an additional 32 damage over
+        -- 8 sec" = 48 per target (read as 16 before 12-03, so real hits were rejected as 5-12x the tooltip)
+        if dotAmt then
+            local extra, over2 = text:match("[Tt]he first %d+ enemies[%a ]- additional (%d+)%s+[%a ]-damage over (%d+%.?%d*) sec")
+            if extra and tonumber(over2) == tonumber(over) then dotAmt = tostring(tonumber(dotAmt) + tonumber(extra)) end
+        end
         local lo, hi = text:match("(%d+)%s+to%s+(%d+)")
         local direct = lo and (tonumber(lo) + tonumber(hi)) / 2 or nil
         if not direct then
@@ -194,7 +202,8 @@ function Priors:IsArea(spellID)
     if not t then return false end
     t = t:lower()
     return (t:find("all enemies") or t:find("enemies within") or t:find("nearby enemies")
-        or t:find("enemies in") or t:find("in a cone") or t:find("enemies in front")) and true or false
+        or t:find("enemies in") or t:find("in a cone") or t:find("enemies in front")
+        or t:find("enemies who enter") or t:find("target area") or t:find("in an area")) and true or false -- Consecration, Hurricane
 end
 
 --- True for spells that damage or heal in reaction to something, many times per cast (Thorns "damage to

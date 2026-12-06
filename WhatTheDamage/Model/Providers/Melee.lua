@@ -34,8 +34,13 @@ ns.Estimator:Register({
         for _, np in ipairs(plates) do
             local since = ns.Casts:SinceLastCast(np)
             local caster = casting[np] or (since and since < CASTER_GRACE)
-            if not caster and ns.Units:IsEnemySource(np) and attacks(np, unit) then
-                local src = ns.Units:Describe(np)
+            local src = not caster and ns.Units:IsEnemySource(np) and attacks(np, unit) and ns.Units:Describe(np)
+            -- enemy players with learned data: their next hit comes from Providers/Players (not mob melee)
+            if src and src.isPlayer and ns.db.showEnemyPlayerHits and ns.PlayerHits
+                and ns.PlayerHits:Next("enemy", ns.Util.FullName(np) or src.name, src.class, src.level) then
+                src = nil
+            end
+            if src then
                 local keys = {
                     src.name and ("melee:name:" .. src.name),
                     ns.Samples:ZoneMeleeKey(src.classification),

@@ -4,6 +4,7 @@ Newest first. Changes go under `## Unreleased` as they are made. Every deploy bu
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
 ## Unreleased
+- Slightly lighter after each fight (your own gear is no longer re-read every time) and at login.
 
 ## 1.9.0
 - Dual wielding (rogues, warriors, hunters, shamans): your off-hand now has its own swing timer and its own

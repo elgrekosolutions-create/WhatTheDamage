@@ -168,7 +168,11 @@ local function wantMine()
     mineDue = true
     C_Timer.After(2, function() mineDue = nil; readMine() end) -- item links settle after the change
 end
-ns:On("PLAYER_EQUIPMENT_CHANGED", wantMine)
+-- gear swapped in combat can't be read then: remember it, read once combat ends (not after every fight)
+local mineDirty = false
+ns:On("PLAYER_EQUIPMENT_CHANGED", function()
+    if InCombatLockdown() then mineDirty = true else wantMine() end
+end)
 
 local function wantGroup()
     local n = GetNumGroupMembers and GetNumGroupMembers() or 0
@@ -182,6 +186,9 @@ ns:On("ID_LOGIN", function()
     wantMine()
 end)
 ns:On("GROUP_ROSTER_UPDATE", wantGroup)
-ns:On("PLAYER_REGEN_ENABLED", function() ns.Util.Later("inspect:group", wantGroup); wantMine() end)
+ns:On("PLAYER_REGEN_ENABLED", function()
+    ns.Util.Later("inspect:group", wantGroup)
+    if mineDirty then mineDirty = false; wantMine() end -- own gear: only when it changed (perf log 12-07)
+end)
 ns:On("PLAYER_TARGET_CHANGED", function() Inspect:Want("target") end)
 ns:On("UPDATE_MOUSEOVER_UNIT", function() Inspect:Want("mouseover") end)

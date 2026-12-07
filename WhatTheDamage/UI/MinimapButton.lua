@@ -80,7 +80,7 @@ local function build()
     end
 end
 
-ns:On("ID_LOGIN", build)
+ns:On("ID_LOGIN", function() C_Timer.After(0.5, build) end) -- not in the login frame (perf: login spike 12-07)
 
 ns:On("ID_CONFIG_CHANGED", function(path)
     if path[1] == "minimap" and ns.MinimapButton then ns.MinimapButton:SetShown(ns.db.minimap.shown) end

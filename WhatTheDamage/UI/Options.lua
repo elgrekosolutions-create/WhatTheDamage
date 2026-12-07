@@ -251,7 +251,10 @@ function Options:MigrateShare()
     end
 end
 
+local built = false
 local function build()
+    if built then return end
+    built = true
     Options:MigrateShare()
     local LS = LibStub
     local reg = LS and LS("AceConfigRegistry-3.0", true)
@@ -285,6 +288,7 @@ end
 
 --- Open the options in our own draggable window (minimap right-click, /wtd options, Options buttons).
 function Options:Open()
+    build() -- opened before the delayed login build ran
     local dialog = LibStub and LibStub("AceConfigDialog-3.0", true)
     if dialog and self.reg then
         if dialog.OpenFrames and dialog.OpenFrames[WINDOW] then dialog:Close(WINDOW) return end
@@ -308,4 +312,4 @@ ns:On("CHANNEL_UI_UPDATE", function()
     if Options.reg then Options.reg:NotifyChange("WhatTheDamage"); Options.reg:NotifyChange(WINDOW) end
 end)
 
-ns:On("ID_LOGIN", build)
+ns:On("ID_LOGIN", function() C_Timer.After(0.5, build) end) -- not in the login frame (perf: login spike 12-07)

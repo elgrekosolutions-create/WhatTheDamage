@@ -385,6 +385,8 @@ directory. CurseForge/Wago pick it automatically.
 - `Util/Perf.lua` times every `ns:Fire` dispatch (`event:<name>`), every `ns.Util.Ticker` (`tick:<name>`), every
   queued job (`job`) and the log window refresh (`ui:logwindow`). Calls over 8ms are logged as `[W] perf spike`,
   and a `perf ---- fight + post-combat` summary is logged 12s after each fight. `/wtd perf` reports on demand.
+- UI windows are timed too: `Perf:WrapModule` wraps every function of Inspector/Explorer/Options at login
+  (`ui:inspector:<fn>` etc.), so spikes while using them are logged. Never wrap modules on the combat path.
 - Never scan `store.samples` from a redraw/provider path: use an index (`PlayerHits` per-person index, kept by `Samples:Add` -> `NoteKey`, rebuilt on `ClearCache`) or rebuild out of combat (`EP:OwnTooltipRatio`). Log 12-06: these scans were 9-18 ms overlay spikes every ~5 s.
 - Rules: use `ns.Util.Ticker` (not raw C_Timer.NewTicker), do post-combat work via `ns.Util.Queue`, and don't
   build strings or tables per event or tick in hot paths.

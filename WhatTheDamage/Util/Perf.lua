@@ -38,6 +38,25 @@ function Perf:Run(name, fn, ...)
     if not ok then error(err, 0) end
 end
 
+--- Time every function of module `mod` under "<prefix>:<name>" (UI windows: user 12-07, lag spikes while
+--- using the Inspector/Explorer/options were not tracked). Nested calls are timed too, so a spike names the
+--- outer call and the inner one. Only for UI modules: never wrap anything on the combat redraw path.
+function Perf:WrapModule(mod, prefix)
+    if not mod or mod._perfWrapped then return end
+    mod._perfWrapped = true
+    for name, fn in pairs(mod) do
+        if type(fn) == "function" then
+            local label = prefix .. ":" .. name
+            local function done(t0, ok, ...) -- no table per call (rows are drawn by the hundred)
+                Perf:Add(label, clock() - t0)
+                if not ok then error((...), 0) end
+                return ...
+            end
+            mod[name] = function(...) return done(clock(), pcall(fn, ...)) end
+        end
+    end
+end
+
 function Perf:Reset()
     wipe(stats)
     wipe(spikes)
@@ -114,6 +133,12 @@ local function idleReport()
     Perf:Reset()
 end
 
+-- UI windows: every function timed, spikes logged like the rest (out of combat too)
+ns:On("ID_LOGIN", function()
+    Perf:WrapModule(ns.Inspector, "ui:inspector")
+    Perf:WrapModule(ns.Explorer, "ui:explorer")
+    Perf:WrapModule(ns.Options, "ui:options")
+end)
 ns:On("ID_LOGIN", function()
     C_Timer.NewTicker(REPORT_EVERY, flushSpikes)
     C_Timer.NewTicker(IDLE_EVERY, idleReport)

@@ -123,6 +123,9 @@ do
             local r = EP:Rank(id)
             local power = r and (r.direct + r.over) * 3 * EP:PriorSP(60, "MAGE") * (r.kind == "h" and 1.4 or 1) or 0
             if Priors:IsReactive(id) then bad[#bad + 1] = key .. " reactive spell learned per cast: " .. math.floor(mean)
+            elseif Priors:IsWeaponBased(id) then
+                -- weapon-based (Sinister Strike "6 damage in addition to your normal weapon damage"): the tooltip
+                -- is only the bonus; the weapon part is checked through myweappct, not here (real data 12-07)
             elseif tip and mean > Priors.MAX_TOOLTIP_RATIO * tip + power then
                 bad[#bad + 1] = ("%s %s: %.0f vs tooltip %s (+%.0f power)"):format(key, refName[id] or "?", mean, tip, power)
             end

@@ -243,15 +243,20 @@ end
 
 --- One fight's real weapon hit `hit` on mobs of `level`: learned as % of the character sheet, per level band
 --- (mob armor) and over all levels. (Player fights never get here.)
-function ns.DamageMeter:LearnWeapon(ranged, hit, level, what)
+function ns.DamageMeter:LearnWeapon(ranged, hit, level, what, wand)
     local sheet = ns.Priors:SheetWeaponHit(ranged)
     if not sheet or sheet <= 0 then return end
-    local kind = ranged and "ranged" or "melee"
+    local kind = wand and "wand" or ranged and "ranged" or "melee"
     local pct = 100 * hit / sheet
     local band = ns.Priors.WeaponBand(level)
-    local meta = { name = (ranged and "Ranged" or "Melee") .. " weapon vs armor", kind = "myweap" }
+    local meta = { name = (wand and "Wand" or ranged and "Ranged" or "Melee") .. " weapon vs armor", kind = "myweap" }
     ns.Samples:Add("myweappct:" .. kind, pct, 1, meta)
     if band then ns.Samples:Add("myweappct:" .. kind .. ":" .. band, pct, 1, meta) end
+    -- relative to the armor curve at this level: used at mob levels with no data of their own
+    if level and level > 0 then
+        local f = wand and 1 or ns.Mitigation:MobArmorFactor(level)
+        if f > 0 then ns.Samples:Add("myweapeff:" .. kind, pct / f, 1, meta) end
+    end
     ns.Log:Info("learn", "myweappct:" .. kind, what or "?", string.format("hit=%.1f sheet=%.1f -> %d%% band=%s",
         hit, sheet, pct, tostring(band)))
 end
@@ -274,8 +279,18 @@ local function learnDone(sp, fightDuration)
     if id == MELEE_SPELL and amount and amount > 0 then
         -- our melee autos: total / swings counted by the swing timer (on-next-swing abilities are
         -- listed under their own ID and not counted)
-        local swings, level, pvp = ns.Swing:FightSwings()
-        if swings > 0 and not pvp then ns.DamageMeter:LearnWeapon(false, amount / swings, level, "Auto Attack") end
+        -- dual wield: the meter's one "Attack" total is both hands; weight each hand's sheet by its swings,
+        -- so what is learned is a MAIN-hand hit (the off-hand is predicted from it x its own sheet)
+        local swings, level, pvp, offSwings = ns.Swing:FightSwings()
+        if swings > 0 and not pvp then
+            local per = amount / swings
+            local mainSheet, offSheet = ns.Priors:SheetWeaponHit(false), ns.Priors:SheetOffHand()
+            if (offSwings or 0) > 0 and mainSheet and offSheet and mainSheet > 0 then
+                local nMain = swings - offSwings
+                per = amount * mainSheet / (mainSheet * nMain + offSheet * offSwings)
+            end
+            ns.DamageMeter:LearnWeapon(false, per, level, (offSwings or 0) > 0 and "Auto Attack (both hands)" or "Auto Attack")
+        end
         return
     end
     if not id or id == MELEE_SPELL or not amount or amount <= 0 then return end
@@ -383,7 +398,7 @@ local function learnDone(sp, fightDuration)
         local ranged = ns.Priors:IsRangedWeapon(id)
         -- (Holy Strike: bonus + 29% of a weapon hit -> divide the rest back up to a whole weapon hit)
         local w = (perCast - (ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0))) / ns.Priors:WeaponMult(id)
-        if w > 0 then ns.DamageMeter:LearnWeapon(ranged, w, ns.Casts:OwnVictimLevel(id), info and info.name) end
+        if w > 0 then ns.DamageMeter:LearnWeapon(ranged, w, ns.Casts:OwnVictimLevel(id), info and info.name, ns.Priors:IsWand(id)) end
     end
     -- also as % of the tooltip at cast time: the tooltip moves with buffs and mana, and real hits can be
     -- far off it (log22: Arcane Wrath did ~1.5x its tooltip)

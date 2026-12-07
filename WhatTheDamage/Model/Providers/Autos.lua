@@ -53,5 +53,14 @@ ns.Estimator:Register({
                 end
             end
         end
+        -- dual wield: the off-hand swings on its own timer (user 12-07: rogues, warriors, hunters, shamans)
+        if S:NextOff() and inRange(S:MeleeRangeSpell()) ~= false then
+            local lvl = ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil
+            local hit, conf = ns.Priors:OffHandHit(lvl)
+            if hit then
+                hit = hit * ns.Mitigation:OwnHitFactor(6603, "target") + ns.Classes:MeleeBonus("target")
+                segment(out, hit, math.max(conf or 0, 0.3), "Off-hand", 6603)
+            end
+        end
     end,
 })

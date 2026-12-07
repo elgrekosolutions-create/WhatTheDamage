@@ -160,6 +160,9 @@ end
 -- the hit is the ranged weapon's (wand / bow / gun / thrown). Shoot (wand) 5019, Auto Shot 75,
 -- Shoot (bow/gun/crossbow) 3018, Throw 2764.
 Priors.RANGED_AUTO = { [5019] = true, [75] = true, [3018] = true, [2764] = true }
+-- wand Shoot: magic damage (the wand's school), no armor; learned apart from bows/guns/thrown (user 12-07)
+Priors.WAND = { [5019] = true }
+function Priors:IsWand(spellID) return self.WAND[spellID] == true end
 
 --- Share of the weapon hit a weapon-based spell does (Holy Strike "29% weapon damage" = 0.29; else 1).
 function Priors:WeaponMult(spellID)
@@ -171,6 +174,7 @@ end
 --- School of a weapon-based spell's weapon part: "Holy" for Holy Strike ("29% weapon damage plus ... as Holy
 --- damage"), else "Physical".
 function Priors:WeaponSchool(spellID)
+    if self.WAND[spellID] then return "Magic" end
     if self.RANGED_AUTO[spellID] then return "Physical" end
     local d = parseDescription(spellID)
     local w = d and d.wschool
@@ -333,17 +337,18 @@ end
 
 --- Our weapon hit on a mob of `level`: sheet x the % of the sheet our real hits did (meter) on mobs of that
 --- level band (their armor, glancing, misses), else on any mob. Unlearned: the sheet (no armor). hit, conf
-function Priors:OwnWeaponHit(ranged, level, sheetOnly, magic)
-    local hit, conf = self:OwnWeaponHitPhys(ranged, level, sheetOnly)
+function Priors:OwnWeaponHit(ranged, level, sheetOnly, magic, wand)
+    local hit, conf = self:OwnWeaponHitPhys(ranged, level, sheetOnly, wand)
     -- a magic weapon share (Holy Strike) ignores the mob's armor: take the armor part back out
-    if magic and hit and not sheetOnly and level and ns.db.armorModel then
+    -- (wands: learned and predicted without armor already)
+    if magic and not wand and hit and not sheetOnly and level and ns.db.armorModel then
         local f = ns.Mitigation:MobArmorFactor(level)
         if f > 0 then hit = math.min(hit / f, (self:SheetWeaponHit(ranged) or hit / f)) end
     end
     return hit, conf
 end
 
-function Priors:OwnWeaponHitPhys(ranged, level, sheetOnly)
+function Priors:OwnWeaponHitPhys(ranged, level, sheetOnly, wand)
     local S, lo, hi = ns.Secret, nil, nil
     if ranged and UnitRangedDamage then
         local _, a, b = UnitRangedDamage("player")
@@ -364,18 +369,54 @@ function Priors:OwnWeaponHitPhys(ranged, level, sheetOnly)
     if sheetOnly then return weaponCache[ck] end
     local sheet = weaponCache[ck]
     if not sheet then return nil, 0 end
+    -- wands: magic, no armor, their own data (a wand's ~100% made a rogue's thrown weapon skip armor)
+    if wand then key = "wand" end
+    local factor = (not wand and level) and ns.Mitigation:MobArmorFactor(level) or 1
     local band = self.WeaponBand(level)
     local mean, n
     if band then mean, n = ns.Samples:Mean("myweappct:" .. key .. ":" .. band, ns.db.sampleWindow) end
-    if not mean then mean, n = ns.Samples:Mean("myweappct:" .. key, ns.db.sampleWindow) end
+    if not mean and level then
+        -- no data at this mob level: what real hits did RELATIVE to the armor curve at the levels they were
+        -- learned at, x this level's armor (user 12-07: a hunter's hits on level 0-4 mobs, 107% of the sheet,
+        -- were used as is on level 30 mobs and the rogue's thrown weapon skipped armor)
+        local eff, en = ns.Samples:Mean("myweapeff:" .. key, ns.db.sampleWindow)
+        if eff then mean, n = eff * factor, en end
+    end
+    if not mean and not level then mean, n = ns.Samples:Mean("myweappct:" .. key, ns.db.sampleWindow) end
     -- prior: the sheet after an estimated mob armor for this level (enemy players: OwnHitFactor on top,
     -- relative to a mob); learned real hits replace it
-    local prior = 100 * (level and ns.Mitigation:MobArmorFactor(level) or 1)
+    local prior = 100 * factor
     if mean and n > 0 then
         local pct = (n * mean + prior) / (n + 1) -- one sample's weight of the prior
         return sheet * pct / 100, n / (n + 1)
     end
     return sheet * prior / 100, 0
+end
+
+--- Off-hand weapon hit on a mob of `level` (dual wield): the off-hand sheet (UnitDamage 3rd/4th, cached per
+--- form, saved per character) x what the main hand learned against armor (same mobs, same armor).
+local offCache = {}
+function Priors:OffHandHit(level)
+    local key = "off:" .. ns.Mitigation:Form()
+    local saved = WhatTheDamageCharDB and WhatTheDamageCharDB.weaponSheet
+    if UnitDamage then
+        local _, _, lo, hi = UnitDamage("player")
+        lo, hi = ns.Secret.Num(lo), ns.Secret.Num(hi)
+        if lo and hi and hi > 0 then
+            offCache[key] = (lo + hi) / 2
+            if saved then saved[key] = offCache[key] end
+        end
+    end
+    if not offCache[key] and saved then offCache[key] = saved[key] end
+    local offSheet, mainSheet = offCache[key], self:SheetWeaponHit(false)
+    if not (offSheet and mainSheet and mainSheet > 0) then return nil, 0 end
+    local main, conf = self:OwnWeaponHit(false, level)
+    if not main then return nil, 0 end
+    return main * offSheet / mainSheet, conf
+end
+function Priors:SheetOffHand()
+    self:OffHandHit(nil)
+    return offCache["off:" .. ns.Mitigation:Form()]
 end
 
 --- Weapon-based spell using the ranged weapon (Auto Shot, Aimed Shot) rather than the melee one?
@@ -388,7 +429,7 @@ end
 --- OUR spell's expected hit from its tooltip: like ForOwnSpell, but weapon-based abilities ("increases
 --- ranged damage by 40": Aimed Shot, Heroic Strike) add our own weapon hit to the bonus. nil = unknown.
 function Priors:ForMySpell(spellID)
-    if self.RANGED_AUTO[spellID] then return self:OwnWeaponHit(true) end -- wand/ammo: weapon hit only
+    if self.RANGED_AUTO[spellID] then return self:OwnWeaponHit(true, nil, nil, nil, self:IsWand(spellID)) end -- wand/ammo: weapon hit only
     local total = self:ForOwnSpell(spellID)
     local d = parseDescription(spellID)
     if d and d.weaponBased then

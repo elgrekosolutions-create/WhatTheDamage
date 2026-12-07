@@ -355,7 +355,7 @@ function UnitThreatSituation(_, u)
 end
 function UnitIsDeadOrGhost(u) local x = U(u); return x ~= nil and (x.health or 1) <= 0 end
 function UnitAffectingCombat(u) local x = U(u); return x ~= nil and (x.inCombat or false) end
-function UnitAttackSpeed(u) local x = U(u); return x and x.swing or 2.0 end
+function UnitAttackSpeed(u) local x = U(u); return x and x.swing or 2.0, x and x.offSwing end
 -- armor/avoidance are secret in combat in game (log13/14); M.secretArmor reproduces that
 M.armor, M.form = 1000, 0
 function UnitArmor()

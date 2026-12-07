@@ -313,7 +313,13 @@ directory. CurseForge/Wago pick it automatically.
   = PLAYER_ENTER/LEAVE_COMBAT; swings seen = on-next-swing SUCCEEDED (Raptor/Heroic Strike, Cleave, Maul: fires AT the
   swing) or a target UNIT_COMBAT within 0.35s of due; next = last + `UnitAttackSpeed` (cached). Queued next-swing ability
   (`C_Spell.IsCurrentSpell`) replaces the swing. Overdue > 0.4s (moving, out of range) = hidden until seen again.
-  Melee-range abilities (maxRange 1-5) and on-next-swing ones don't wait for a flight. Off-hand: not done. All UNCONFIRMED.
+  Melee-range abilities (maxRange 1-5) and on-next-swing ones don't wait for a flight. All UNCONFIRMED.
+- Dual wield (user 12-07): off-hand timer = `UnitAttackSpeed` 2nd return (`Swing:OffSpeed`, cached per form, false =
+  none); a target hit goes to the hand closest to its due time (`Swing:TargetCombat`). Off-hand hit = off sheet
+  (`UnitDamage` 3rd/4th) x the main hand's learned armor % (`Priors:OffHandHit`). The meter's one Attack total is
+  learned as a MAIN-hand hit: total x main / (main x nMain + off x nOff). UNCONFIRMED in game.
+- Weapon % fallback (user 12-07): a level band with no data uses `myweapeff:<kind>` (% relative to the armor curve
+  at the learned level) x this level's armor, never the raw all-levels %. Wands (5019) = kind `wand`, magic, no armor.
 - Weapon-based own spells (Raptor Strike, Aimed Shot, autos) = tooltip bonus (0 for autos) + weapon hit. The weapon hit is
   sheet (`UnitDamage`/`UnitRangedDamage`, cached out of combat; no armor) x learned `myweappct:<melee|ranged>[:<band>]` =
   % of the sheet real hits did (meter: perCast - bonus, or Attack total / swings counted) per 5-level mob band (mob armor;

@@ -4,6 +4,11 @@ Newest first. Changes go under `## Unreleased` as they are made. Every deploy bu
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
 ## Unreleased
+- Dual wielding (rogues, warriors, hunters, shamans): your off-hand now has its own swing timer and its own
+  predicted hit, and melee learning no longer mixes the two weapons.
+- Ranged weapons (bows, guns, thrown) now take the mob's armor into account at levels you have no data for
+  yet; hits learned on low-level mobs no longer carry over as if armor didn't exist. Wands are treated as
+  magic (no armor) and learned separately.
 - Smoother end of combat: the checks that run when a fight ends (spec, talents, weapon speed, frame
   positions, group) are now spread over the next frames instead of all at once.
 - Fixed a short lag spike when targeting or mousing over other players: their gear is now read a few

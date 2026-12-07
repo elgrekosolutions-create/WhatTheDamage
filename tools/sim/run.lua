@@ -2665,6 +2665,16 @@ scenarios["own autos: next Auto Shot from weapon speed, melee swing timer, Rapto
     M.units.target.level = 52
     local f52 = ns.Mitigation:MobArmorFactor(52)
     check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * (90 + 100 * f52) / 200), "level 52 target uses its own band")
+    -- a level band with no data: relative-to-armor value x THIS level's armor, never the raw all-levels %
+    -- (user 12-07: hits on level 0-4 mobs at ~107% made a level-30 rogue's thrown weapon skip armor)
+    M.units.target.level = 41
+    local f41 = ns.Mitigation:MobArmorFactor(41)
+    local effMean, effN = ns.Samples:Mean("myweapeff:melee", 10)
+    local want = effMean and 20 + 40 * (effN * effMean * f41 + 100 * f41) / (effN + 1) / 100
+    check(want and near(ns.OwnSpellEstimate(2973, "target"), want),
+        "unlearned band: armor-relative value x this level's armor, got " .. tostring(ns.OwnSpellEstimate(2973, "target")) .. " want " .. tostring(want))
+    -- wands: magic, no armor, learned apart from physical ranged weapons
+    check(ns.Priors:WeaponSchool(5019) ~= "Physical" and ns.Priors:WeaponSchool(2764) == "Physical", "wand magic, thrown physical")
     M.units.target.level = 30
     M.fire("PLAYER_LEAVE_COMBAT")
     check(count("Auto Attack") == 0, "auto-attack off")
@@ -3177,6 +3187,35 @@ scenarios["util: Memo caches with a ttl (nil too), Async runs to the end without
     M.advance(1)
     check(sum == 5050, "async task finished, got " .. sum)
     finish("util memo/async", M)
+end
+
+scenarios["dual wield: off-hand timer and hit, hits split between the hands (user 12-07)"] = function()
+    local M, ns = setup()
+    M.units.player.swing, M.units.player.offSwing = 2.0, 1.5
+    UnitDamage = function() return 40, 60, 15, 25 end -- main 50, off-hand 20 on the sheet
+    M.unit("target", { name = "Mob", guid = "Creature-1", level = 30, health = 1000, max = 1000, hostile = true })
+    ns:Fire("ID_READY")
+    M.setCombat(true)
+    M.fire("PLAYER_ENTER_COMBAT")
+    local function seg(label)
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == label then return s.amount end end
+    end
+    local main, offh = seg("Auto Attack"), seg("Off-hand")
+    check(main and offh and math.abs(offh - main * 20 / 50) <= 1, "off-hand shown at its sheet share of the main hit, got "
+        .. tostring(main) .. " / " .. tostring(offh))
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 1)      -- t0: opening main-hand swing
+    M.advance(0.3); M.fire("UNIT_COMBAT", "target", "WOUND", "", 1)  -- first off-hand swing
+    M.advance(1.5); M.fire("UNIT_COMBAT", "target", "WOUND", "", 1)  -- t=1.8: off-hand due (0.3 + 1.5)
+    M.advance(0.2); M.fire("UNIT_COMBAT", "target", "WOUND", "", 1)  -- t=2.0: main due
+    local swings, _, _, offSwings = ns.Swing:FightSwings()
+    check(swings == 4 and offSwings == 2, "4 swings, 2 of them off-hand, got " .. swings .. " / " .. tostring(offSwings))
+    local mdue = ns.Swing:NextMelee(); local odue = ns.Swing:NextOff()
+    check(mdue and odue and math.abs((mdue - GetTime()) - 2.0) < 0.05 and math.abs((odue - GetTime()) - 1.3) < 0.05,
+        "next main in 2.0 s, next off-hand in 1.3 s")
+    M.units.player.offSwing = nil
+    ns.Swing:_Reset()
+    UnitDamage = nil
+    finish("dual wield", M)
 end
 
 local names = {}

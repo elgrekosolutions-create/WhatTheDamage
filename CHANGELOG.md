@@ -5,7 +5,8 @@ Newest first. Changes go under `## Unreleased` as they are made. Every deploy bu
 
 ## Unreleased
 - Dual wielding (rogues, warriors, hunters, shamans): your off-hand now has its own swing timer and its own
-  predicted hit, and melee learning no longer mixes the two weapons.
+  predicted hit (always the smaller one: only the main hand gains from attack power), and melee learning no
+  longer mixes the two weapons.
 - Ranged weapons (bows, guns, thrown) now take the mob's armor into account at levels you have no data for
   yet; hits learned on low-level mobs no longer carry over as if armor didn't exist. Wands are treated as
   magic (no armor) and learned separately.

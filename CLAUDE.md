@@ -316,7 +316,7 @@ directory. CurseForge/Wago pick it automatically.
   Melee-range abilities (maxRange 1-5) and on-next-swing ones don't wait for a flight. All UNCONFIRMED.
 - Dual wield (user 12-07): off-hand timer = `UnitAttackSpeed` 2nd return (`Swing:OffSpeed`, cached per form, false =
   none); a target hit goes to the hand closest to its due time (`Swing:TargetCombat`). Off-hand hit = off sheet
-  (`UnitDamage` 3rd/4th) x the main hand's learned armor % (`Priors:OffHandHit`). The meter's one Attack total is
+  (`UnitDamage` 3rd/4th, capped at the main sheet: only the main hand gains from AP, user 12-07) x the main hand's learned armor % (`Priors:OffHandHit`). The meter's one Attack total is
   learned as a MAIN-hand hit: total x main / (main x nMain + off x nOff). UNCONFIRMED in game.
 - Weapon % fallback (user 12-07): a level band with no data uses `myweapeff:<kind>` (% relative to the armor curve
   at the learned level) x this level's armor, never the raw all-levels %. Wands (5019) = kind `wand`, magic, no armor.

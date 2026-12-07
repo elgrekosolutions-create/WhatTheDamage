@@ -410,13 +410,16 @@ function Priors:OffHandHit(level)
     if not offCache[key] and saved then offCache[key] = saved[key] end
     local offSheet, mainSheet = offCache[key], self:SheetWeaponHit(false)
     if not (offSheet and mainSheet and mainSheet > 0) then return nil, 0 end
+    -- only the main hand gains from attack power (user 12-07): the off-hand is the smaller hit
+    offSheet = math.min(offSheet, mainSheet)
     local main, conf = self:OwnWeaponHit(false, level)
     if not main then return nil, 0 end
     return main * offSheet / mainSheet, conf
 end
 function Priors:SheetOffHand()
     self:OffHandHit(nil)
-    return offCache["off:" .. ns.Mitigation:Form()]
+    local o, m = offCache["off:" .. ns.Mitigation:Form()], self:SheetWeaponHit(false)
+    return (o and m) and math.min(o, m) or o
 end
 
 --- Weapon-based spell using the ranged weapon (Auto Shot, Aimed Shot) rather than the melee one?

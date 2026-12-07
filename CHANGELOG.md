@@ -3,6 +3,8 @@
 Newest first. Changes go under `## Unreleased` as they are made. Every deploy builds `releases/next/` from it;
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
+## Unreleased
+
 ## 1.9.0
 - Dual wielding (rogues, warriors, hunters, shamans): your off-hand now has its own swing timer and its own
   predicted hit (always the smaller one: only the main hand gains from attack power), and melee learning no

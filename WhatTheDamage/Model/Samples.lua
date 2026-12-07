@@ -93,8 +93,12 @@ function Samples:ExpectedFirst(keys, prior)
 end
 
 --- Record one observed hit. amount = HP lost, factor = Mitigation factor at the time.
+--- Data generation: bumped on every change, so UI caches know when to rebuild (Explorer rows).
+Samples.gen = 0
+
 function Samples:Add(key, amount, factor, meta)
     if not key or not amount or amount <= 0 then return end
+    Samples.gen = Samples.gen + 1
     key = self:WriteKey(key)
     local store = ns.store.samples
     local e = store[key]
@@ -290,7 +294,7 @@ function Samples:Dump()
 end
 
 --- Forget every cached mean (after bulk changes such as merging shared data).
-function Samples:ClearCache() wipe(meanCache); if ns.PlayerHits then ns.PlayerHits.Reindex() end end
+function Samples:ClearCache() Samples.gen = Samples.gen + 1; wipe(meanCache); if ns.PlayerHits then ns.PlayerHits.Reindex() end end
 
 function Samples:Reset()
     wipe(ns.store.samples)

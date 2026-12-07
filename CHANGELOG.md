@@ -4,6 +4,8 @@ Newest first. Changes go under `## Unreleased` as they are made. Every deploy bu
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
 ## Unreleased
+- The data window (Inspector) no longer stutters when it updates: its lists are rebuilt only when your data
+  changes instead of several times per refresh.
 - Slightly lighter after each fight (your own gear is no longer re-read every time) and at login.
 
 ## 1.9.0

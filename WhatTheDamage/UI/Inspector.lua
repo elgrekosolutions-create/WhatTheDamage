@@ -76,7 +76,30 @@ local function myLevel() return ns.Secret.Num(UnitLevel("player")) or 60 end
 
 --- Sources for a mode. `filt` = { search, class, level, seen, zone, mobType, social } (or a search string).
 --- Each: { name, class, level, age, rows, top, topFight, topRate, noData, zones, types, saved, savedName }.
+-- same tab + filters, same data: reuse (one refresh asked for it 3-4 times: dropdowns, tab counts, list)
+local sourcesCache = {}
+local function filtKey(modeId, filt)
+    if type(filt) ~= "table" then return tostring(modeId) .. "|" .. tostring(filt or "") end
+    local parts = {}
+    for k, v in pairs(filt) do
+        if type(v) == "table" then v = table.concat(v, "-") end -- level range { lo, hi }
+        parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+    end
+    table.sort(parts)
+    return tostring(modeId) .. "|" .. table.concat(parts, ",")
+end
 function Inspector:Sources(modeId, filt)
+    local key = filtKey(modeId, filt)
+    local c = sourcesCache[key]
+    local t = GetTime()
+    local sig = ns.Explorer.DataSig()
+    if c and c.sig == sig and t - c.t < 10 then return c.list end
+    local list = self:SourcesUncached(modeId, filt)
+    sourcesCache[key] = { list = list, sig = sig, t = t }
+    return list
+end
+
+function Inspector:SourcesUncached(modeId, filt)
     local mode = modeOf(modeId)
     filt = type(filt) == "table" and filt or { search = filt }
     local search = filt.search and filt.search ~= "" and filt.search:lower() or nil

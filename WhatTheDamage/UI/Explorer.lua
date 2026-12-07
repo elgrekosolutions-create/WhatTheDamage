@@ -197,7 +197,32 @@ end
 Explorer.Split = split
 
 --- Rows for one category, filtered by search text, class token and source name. Pure data (tested by the sim).
+-- unfiltered rows per category, reused until the learned data changes (Samples.gen) or 10 s pass (people
+-- stores, ages). Inspector rebuilt them 5-6 times per refresh: 100 ms hitches (perf log 12-07 12:47).
+local rowsCache = {}
+local ROWS_TTL = 10
+--- What the cached UI lists depend on: learned data (Samples.gen) and the people stores (players, allies,
+--- characters: added to without a sample). Counting them is cheap next to rebuilding the rows.
+function Explorer.DataSig()
+    local n = 0
+    local st = ns.store or {}
+    for _, t in ipairs({ st.players or {}, st.allies or {}, st.chars or {} }) do for _ in pairs(t) do n = n + 1 end end
+    return ns.Samples.gen .. ":" .. n
+end
 function Explorer:Rows(catId, search, classFilter, sourceFilter)
+    if (search == nil or search == "") and not classFilter and not sourceFilter and catId then
+        local c = rowsCache[catId]
+        local t = GetTime()
+        local sig = Explorer.DataSig()
+        if c and c.sig == sig and t - c.t < ROWS_TTL then return c.rows end
+        local rows = self:RowsUncached(catId)
+        rowsCache[catId] = { rows = rows, sig = sig, t = t }
+        return rows
+    end
+    return self:RowsUncached(catId, search, classFilter, sourceFilter)
+end
+
+function Explorer:RowsUncached(catId, search, classFilter, sourceFilter)
     local cat
     for _, c in ipairs(CATS) do if c.id == catId then cat = c end end
     cat = cat or CATS[1]

@@ -54,7 +54,6 @@ end
 --   Moonfire:     "Burns the enemy for 25 to 31 Arcane damage and then an additional
 --                  52 Arcane damage over 12 sec."                               -> direct 28, dot 52 / 12s
 -- Cached per spellID; cleared when spells/gear change (tooltip numbers scale).
-local descCache, descTime = {}, {}
 
 local SCHOOLS = { Physical = true, Fire = true, Nature = true, Frost = true, Shadow = true, Arcane = true, Holy = true }
 --- Damage school from tooltip text. "89 to 105 Arcane damage" -> Arcane. Weapon-based abilities name no school
@@ -70,12 +69,10 @@ function Priors.ParseSchool(text)
     end
 end
 
-local function parseDescription(spellID)
+local function parseDescriptionRaw(spellID)
     if not spellID or not (C_Spell and C_Spell.GetSpellDescription) then return nil end
     -- Tooltips move with buffs and mana (Arcane Blast stacks, "% of max mana" bonuses), so a parse
     -- is only reused for a second (log22: Arcane Wrath stayed at its first value all session).
-    local cached = descCache[spellID]
-    if cached ~= nil and (descTime[spellID] or 0) > GetTime() - 1 then return cached or nil end
     local text = ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
     local result = false
     if text and text ~= "" then
@@ -142,16 +139,16 @@ local function parseDescription(spellID)
         -- NPC spells often have no description until the client loads their data: ask for it and
         -- don't cache the miss, so the next lookup (next fight) retries (log17: Fireball school unknown)
         if C_Spell.RequestLoadSpellData then pcall(C_Spell.RequestLoadSpellData, spellID) end
-        return nil
+        return nil, true
     end
-    descCache[spellID] = result
-    descTime[spellID] = GetTime()
     return result or nil
 end
+-- cached for a second (ns.Util.Memo); cleared when spells or gear change
+local parseDescription, clearDesc = ns.Util.Memo(parseDescriptionRaw, 1)
 Priors.ParseDescription = parseDescription -- exposed for tests
 
-ns:On("SPELLS_CHANGED", function() wipe(descCache) end)
-ns:On("PLAYER_EQUIPMENT_CHANGED", function() wipe(descCache) end)
+ns:On("SPELLS_CHANGED", function() clearDesc() end)
+ns:On("PLAYER_EQUIPMENT_CHANGED", function() clearDesc() end)
 
 --- { direct, dot, over } from our spell's tooltip, or nil.
 function Priors:OwnSpellParts(spellID)

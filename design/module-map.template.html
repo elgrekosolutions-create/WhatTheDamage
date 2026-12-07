@@ -45,15 +45,15 @@ button.mod{all:unset}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
 <header class="band"><div class="wrap">
-<h1>WhatTheDamage: 63 modules, 13 dependencies pointing the wrong way</h1>
-<p class="lede">Every Lua file of the addon and which other files it calls, extracted from the code (<code>ns.X</code> uses), as of 2026-12-07. Layers run from the libraries at the bottom up to the UI; a dependency should only point down.</p>
+<h1 id="h1">WhatTheDamage module map</h1>
+<p class="lede">Every Lua file of the addon and which other files it calls, extracted from the code (<code>ns.X</code> uses), as of 2026-12-07 (after the dedup pass). Layers run from the libraries at the bottom up to the UI; a dependency should only point down.</p>
 <div class="figs" id="figs"></div>
 </div></header>
 
 <section class="band"><div class="wrap">
 <div class="legend"><span><i style="background:var(--sel)"></i>uses (selected module)</span><span><i style="background:var(--mut)"></i>used by (selected module)</span><span><i style="background:var(--coral)"></i>wrong way: a lower layer uses a higher one</span><span>box size = lines of code</span></div>
 <div class="mapgrid">
-<div class="map"><svg id="map" role="img" aria-label="Layered map of the addon's modules: libraries at the bottom, then foundation, data, tracking, model, predictors, sources and UI at the top, with the 13 wrong-way dependencies drawn in coral."></svg></div>
+<div class="map"><svg id="map" role="img" aria-label="Layered map of the addon's modules: libraries at the bottom, then foundation, data, tracking, model, class modules, predictors, sources and UI at the top, with the wrong-way dependencies drawn in coral."></svg></div>
 <aside class="panel" id="panel"></aside>
 </div>
 <p class="hint">Click a module to show what it uses and what uses it. Click empty space to clear.</p>
@@ -70,14 +70,14 @@ button.mod{all:unset}
 <div class="note"><h2>Performance and duplication pass (12-07)</h2>
 <p><b>Done.</b> <code>ns.Util.Memo</code> (cache any function with a TTL), <code>ns.Util.Async</code> + <code>Yield</code> (work spread over frames, 3 ms budget), <code>ns.Util.Later</code> (bursts of re-detection events run once, a frame later). Gear reading, spec, talent effects, weapon speeds, frame positions and group scans no longer all run in the frame combat ends. Shared helpers moved to Core: <code>SpellName</code> (cached), <code>BaseName</code>, <code>Median</code>, <code>ClassName</code>, replacing copies in 9 files.</p>
 <p><b>Measured</b> (perf logs, this week): in combat the bar redraw averages 0.3 ms per tick (worst 2 ms). Out of combat the worst were post-fight jobs 7 ms, gear reading 6 ms (now spread), combat end 5.4 ms (now spread) and login 17 ms (once).</p>
-<p><b>Next candidates.</b> OwnDots and OwnHots track casts the same way (prune, apply order, recipient matching): one shared tracker. Three per-module prune loops (Casts, OwnDots, OwnHots). About 8 hand-made caches that could become <code>Memo</code>. The wrong-way dependencies on the left.</p></div>
+<p><b>Second pass.</b> Paladin seals and Judgement moved out of Swing, DamageMeter and the predictors into <code>Classes/Paladin.lua</code>, reached only through generic class hooks. OwnDots and OwnHots now share one store (<code>Track/OwnEffects</code>). Tooltip parsing and talent builds use <code>Memo</code>; the remaining hand-made caches keep the last readable value of stats that turn secret in combat, which a time-based cache can't replace.</p><p><b>Still open.</b> The wrong-way dependencies on the left.</p></div>
 </div></section>
 
 <script>
 {
 const M = __MODS__;
 const LAYERS = [
- ['UI','UI and commands'],['Source','Data sources'],['Providers','Predictors'],['Model','Model'],
+ ['UI','UI and commands'],['Source','Data sources'],['Providers','Predictors'],['Classes','Class modules'],['Model','Model'],
  ['Track','Tracking'],['Data','Static data'],['Foundation','Foundation'],['Libs','Libraries']];
 const LIBS = {'AceComm-3.0':'Addon messages (data sharing)','LibSerialize':'Serialize shared data','LibDeflate':'Compress shared data',
  'AceConfigDialog-3.0':'Options pages','AceGUI-3.0':'Option widgets','LibDataBroker-1.1':'Minimap / broker button',
@@ -137,6 +137,7 @@ function draw(){
 svg.addEventListener('click', e => { const g = e.target.closest('.node'); sel = g ? (g.dataset.id===sel?null:g.dataset.id) : null; draw(); });
 draw();
 const fanIn = id => (usedBy[id]||[]).length;
+document.getElementById('h1').textContent = `WhatTheDamage: ${M.length} modules, ${wrong.length} dependencies pointing the wrong way`;
 document.getElementById('figs').innerHTML = [
  [M.length,'modules (Lua files)'],[M.reduce((a,m)=>a+m.out.length,0),'module-to-module dependencies'],
  [Object.keys(LIBS).length,'third-party libraries'],[wrong.length,'wrong-way dependencies','bad']]

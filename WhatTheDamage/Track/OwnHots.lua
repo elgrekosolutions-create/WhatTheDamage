@@ -12,7 +12,10 @@ local OwnHots = {}
 ns.OwnHots = OwnHots
 
 -- [guid .. ":" .. spellID] = { spellID, name, icon, applied, expires, over, interval, guid, token }
-local hots = {}
+-- (Track/OwnEffects store: on a unit = same GUID, or the same token when the GUID was unreadable)
+local store = ns.OwnEffects.New("ownhot", function(h, unit, guid)
+    return (guid and h.guid == guid) or (not h.guid and h.token == unit)
+end)
 local lastSent -- { name, t } from UNIT_SPELLCAST_SENT
 local SENT_WINDOW = 3 -- s between SENT and SUCCEEDED (cast time is on top, handled by START)
 
@@ -62,64 +65,30 @@ ns:On("ID_CAST_LANDED", function(rec)
     local applied = GetTime() + ns.Util.Latency()
     -- no readable GUID: remember the token (only reliable until it changes meaning)
     local who = guid or ("token:" .. tostring(tok))
-    hots[who .. ":" .. rec.spellID] = {
+    store:Set(who .. ":" .. rec.spellID, {
         spellID = rec.spellID, name = rec.name, icon = rec.icon, guid = guid, token = tok, shield = shield,
         applied = applied, expires = applied + over, over = over, interval = ns.Priors:TickInterval(rec.spellID),
-    }
+    })
     ns.Log:Debug("ownhot", "applied", rec.name, rec.spellID, "on", tostring(tok), tostring(guid), "for", over)
     ns:Fire("ID_OWN_AURA_APPLIED", ns.OwnHots, who .. ":" .. rec.spellID, rec.spellID, tok, guid)
 end)
 
 -- token-only HoTs on "target" lose their meaning when the target changes
 ns:On("PLAYER_TARGET_CHANGED", function()
-    for key, h in pairs(hots) do
-        if not h.guid and h.token == "target" then hots[key] = nil end
-    end
+    store:DropWhere(function(h) return not h.guid and h.token == "target" end)
 end)
 
-local function prune(now)
-    for key, h in pairs(hots) do
-        if h.expires <= now then hots[key] = nil end
-    end
-end
-
---- Active own HoTs on whoever `unit` currently is.
--- stable order (see OwnDots): oldest first, then spell ID
-local function byApplied(a, b)
-    if a.applied ~= b.applied then return a.applied < b.applied end
-    return (a.spellID or 0) < (b.spellID or 0)
-end
-
-function OwnHots:On(unit)
-    local out = {}
-    if not UnitExists(unit) or ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then return out end
-    local now = GetTime()
-    prune(now)
-    local guid = ns.Secret.Str(UnitGUID(unit))
-    for _, h in pairs(hots) do
-        if (guid and h.guid == guid) or (not h.guid and h.token == unit) then out[#out + 1] = h end
-    end
-    table.sort(out, byApplied)
-    return out
-end
+--- Active own HoTs on whoever `unit` currently is (oldest first).
+function OwnHots:On(unit) return store:On(unit, false) end
 
 --- Does `unit` have any of our HoTs? (cheap check used to decide which nameplates get an overlay)
-function OwnHots:Has(unit)
-    if next(hots) == nil then return false end
-    local guid = ns.Secret.Str(UnitGUID(unit))
-    if not guid then return false end
-    local now = GetTime()
-    for _, h in pairs(hots) do
-        if h.guid == guid and h.expires > now then return true end
-    end
-    return false
-end
+function OwnHots:Has(unit) return store:Has(unit, function(h) return h.guid ~= nil end) end
 
 -- Removed early (cancelled by right-click, dispelled, purged): when the unit's buffs are readable
 -- (player/target/focus, mostly out of combat), drop our HoTs that are no longer among them.
 local VERIFY_GRACE = 1 -- s after applying before the aura must be visible
 ns:On("ID_AURAS_CHANGED", function(unit)
-    if next(hots) == nil then return end
+    if store:Empty() then return end
     local st = ns.Auras:Get(unit)
     if not st or st.blocked or not st.helpful then return end
     local present = {}
@@ -130,19 +99,11 @@ ns:On("ID_AURAS_CHANGED", function(unit)
     end
     local now = GetTime()
     local guid = ns.Secret.Str(UnitGUID(unit))
-    for key, h in pairs(hots) do
-        local mine = (guid and h.guid == guid) or (not h.guid and h.token == unit)
-        if mine and now - h.applied > VERIFY_GRACE and not present[h.spellID] and not present[h.name or false] then
-            hots[key] = nil
-            ns.Log:Debug("ownhot", "removed early", h.name, h.spellID, "on", unit)
-        end
-    end
+    store:DropWhere(function(h)
+        return store.isOn(h, unit, guid) and now - h.applied > VERIFY_GRACE and not present[h.spellID]
+            and not present[h.name or false]
+    end)
 end)
 
 --- Our HoT was removed early (seen by AuraDelta: cancel / dispel).
-function OwnHots:Remove(key, why)
-    local h = hots[key]
-    if not h then return end
-    hots[key] = nil
-    ns.Log:Debug("ownhot", "removed early", h.name, h.spellID, why or "")
-end
+function OwnHots:Remove(key, why) store:Remove(key, why) end

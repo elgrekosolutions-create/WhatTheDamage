@@ -12,7 +12,6 @@ ns.OwnDots = OwnDots
 -- Mob GUID unreadable (secret, e.g. instance combat): tied to the mob's NAMEPLATE FRAME instead (frames
 -- compare fine), key "plate:<frame>:<spellID>"; dropped when that plate goes away (it gets reused).
 -- Neither: key "?:<spellID>", bound to the current target and dropped on target change.
-local dots = {}
 
 local function keyOf(guid, spellID, plate)
     return (guid or (plate and ("plate:" .. tostring(plate))) or "?") .. ":" .. spellID
@@ -36,6 +35,10 @@ local function isOn(d, unit, guid)
     end
     return not d.guid and unit == "target"
 end
+
+-- the shared own-effect store (Track/OwnEffects); `dots` = its table, for the DoT-only logic below
+local store = ns.OwnEffects.New("owndot", isOn)
+local dots = store.items
 
 ns:On("ID_CAST_LANDED", function(rec)
     if rec.unit ~= "player" or not rec.spellID then return end
@@ -177,12 +180,7 @@ end
 ns:On("ID_LOGIN", function() ns.Util.Ticker("owndots:silence", 0.1, checkSilence) end)
 
 --- Our DoT was removed early (seen by AuraDelta: dispel / purge / death of the effect).
-function OwnDots:Remove(key, why)
-    local d = dots[key]
-    if not d then return end
-    dots[key] = nil
-    ns.Log:Info("owndot", "removed early", d.name, d.spellID, why or "")
-end
+function OwnDots:Remove(key, why) store:Remove(key, why) end
 
 --- Most recently cast own DoT within `window` seconds (to match a miss report to it).
 --- Physical DoT (Rend, Garrote): can be dodged/parried/blocked. `key` comes from Recent().
@@ -200,53 +198,13 @@ function OwnDots:Recent(window)
     return best
 end
 
---- Active own DoTs on the current target.
--- Stable segment order: oldest first (next to the HP edge), then spell ID. pairs() order changes when
--- DoTs come and go, which swapped segments every tick and made an overkill bar flicker (log18).
-local function byApplied(a, b)
-    if a.applied0 ~= b.applied0 then return (a.applied0 or 0) < (b.applied0 or 0) end
-    return (a.spellID or 0) < (b.spellID or 0)
-end
-
-local function prune(now)
-    for key, d in pairs(dots) do
-        if d.expires <= now then dots[key] = nil end
-    end
-end
-
---- Active own DoTs on `unit` (target or a nameplate), matched by mob GUID. Unreadable GUID: only the
---- target, and only DoTs we couldn't tie to a mob either.
-function OwnDots:On(unit)
-    local out = {}
-    if not UnitExists(unit) then return out end
-    local guid = ns.Secret.Str(UnitGUID(unit))
-    if ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then
-        -- it died: its DoTs are over
-        for key, d in pairs(dots) do
-            if isOn(d, unit, guid) then dots[key] = nil end
-        end
-        return out
-    end
-    local now = GetTime()
-    prune(now)
-    for _, d in pairs(dots) do
-        if isOn(d, unit, guid) then out[#out + 1] = d end
-    end
-    table.sort(out, byApplied)
-    return out
-end
+--- Active own DoTs on `unit` (target or a nameplate), oldest first. A dead unit's DoTs are over.
+function OwnDots:On(unit) return store:On(unit, true) end
 
 function OwnDots:OnTarget() return self:On("target") end
 
 --- Does `unit` have any of our DoTs? (decides which enemy nameplates get an overlay)
-function OwnDots:Has(unit)
-    local guid = ns.Secret.Str(UnitGUID(unit))
-    local now = GetTime()
-    for _, d in pairs(dots) do
-        if d.expires > now and (d.guid or d.plate) and isOn(d, unit, guid) then return true end
-    end
-    return false
-end
+function OwnDots:Has(unit) return store:Has(unit, function(d) return d.guid ~= nil or d.plate ~= nil end) end
 
 -- a plate that went away gets reused for another mob: DoTs tied only to it can't be found again
 ns:On("NAME_PLATE_UNIT_REMOVED", function()

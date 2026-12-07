@@ -12,6 +12,7 @@ for f in toc:
 def layer(f):
     if f in ('Core.lua', 'Build.lua', 'Config.lua') or f.startswith('Util/'): return 'Foundation'
     if f.startswith('Model/Providers'): return 'Providers'
+    if f.startswith('Classes/'): return 'Classes'
     if f.startswith('Model/Exceptions'): return 'Model'
     for p in ('Data', 'Track', 'Model', 'Source', 'UI'):
         if f.startswith(p + '/'): return p

@@ -113,6 +113,7 @@ end
 --- Memoize `fn` for `ttl` seconds per key (default key: the first argument). Caches nil/false results too.
 --- Returns the wrapped function and a clear(key?) function (no key = clear all). For values that change
 --- rarely (gear, tooltips, spell info, talent data): recomputing them per event or redraw is the lag we avoid.
+--- fn may return (value, true) to NOT cache that result (a miss worth retrying, e.g. data not loaded yet).
 local NIL = {}
 function ns.Util.Memo(fn, ttl, keyFn)
     local store = {}
@@ -124,7 +125,8 @@ function ns.Util.Memo(fn, ttl, keyFn)
             if e.v == NIL then return nil end
             return e.v
         end
-        local v = fn(...)
+        local v, nocache = fn(...)
+        if nocache then return v end
         if e then e.v, e.t = (v == nil) and NIL or v, now
         else store[key] = { v = (v == nil) and NIL or v, t = now } end
         return v

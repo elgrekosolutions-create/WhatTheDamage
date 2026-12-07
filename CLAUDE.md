@@ -245,6 +245,14 @@ directory. CurseForge/Wago pick it automatically.
 - Standings show only the role's rank (`Inspector.StandingRole`): healing >= 50% of dmgTotal+healTotal = healer.
 - Not done yet: enemy heals (imported, unused), pet abilities.
 
+## Class modules (user 12-07)
+- One module per CLASS for its quirks, never per spell: `Classes/<Class>.lua` registered with
+  `ns.Classes:Define("PALADIN", mod)`. Core code calls generic hooks through `ns.Classes` (`Call(name, ...)`,
+  `MeleeBonus(unit)`, `SpellBonus(id, unit)`): CastEstimate, MeleeBonus, SpellBonus, OnMeleeHit, LearnMeter,
+  Refresh. The player's class module answers; other classes answer nothing. Swing/DamageMeter/Providers must
+  not name class mechanics (seals, judgements) directly. Other units' class quirks: `Classes:For(unit)` (not yet).
+- Our DoTs/HoTs share one store (`Track/OwnEffects.lua`): trackers only define who an effect is on (`isOn`).
+
 ## Casts, channels, flight (0.16.0)
 - TERM "hitscan" = no travel time: the hit lands at cast end (Track/Casts `ownHitscan`, hit kind "hitscan",
   `Data/SpellSpeed.lua` `hitscan[id]`). It says nothing about cast time: Immolate and Corruption have cast bars and
@@ -310,11 +318,11 @@ directory. CurseForge/Wago pick it automatically.
   sheet (`UnitDamage`/`UnitRangedDamage`, cached out of combat; no armor) x learned `myweappct:<melee|ranged>[:<band>]` =
   % of the sheet real hits did (meter: perCast - bonus, or Attack total / swings counted) per 5-level mob band (mob armor;
   also glancing/misses), else over all levels, blended with one prior sample = `Mitigation:MobArmorFactor(level)` (60 armor/level). Mob fights only. `my:`/`myratiow:` unused for them.
-- Paladin seals (`Swing:Seal/SealPerHit`): active seal = own "Seal of" cast (30s) or buff scan out of combat. Meter
+- Paladin seals (`ns.Paladin:Seal/SealPerHit`, Classes/Paladin.lua): active seal = own "Seal of" cast (30s) or buff scan out of combat. Meter
   lists seal damage under the seal's name (Righteousness proc 25740, no cast): learned `myseal:<name>` = total /
   (auto swings + melee weapon strikes). Added to Auto Attack and to weapon strikes. Prior: tooltip flat number (Fury).
   Crusader (40% faster swings) is not modeled.
-- Judgement (`Track/Judgement.lua`, core, not an Exception: baseline ability): effect = active seal's "Unleashing..."
+- Judgement (`Classes/Paladin.lua`, core, not an Exception: baseline ability): effect = active seal's "Unleashing..."
   tooltip text. Damage judgements learned as `myjudge:<seal>` = meter "Judgement of X" total / our Judgement casts
   with that seal. Crusader judgement: +N Holy per Holy hit on that target (seal procs of every-hit seals, Holy Strike,
   Judgement damage), 40s refreshed by our melee hits; learned seal values have the bonus subtracted. Justice/Light/

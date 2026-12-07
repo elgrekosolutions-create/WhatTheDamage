@@ -295,39 +295,8 @@ local function learnDone(sp, fightDuration)
         return
     end
     local sname = (C_Spell.GetSpellInfo(id) or {}).name
-    local judged = ns.Judgement.SealOfMeterName(sname)
-    if judged and ns.Casts:OwnCount(id) <= 0 then
-        -- "Judgement of Righteousness": per Judgement cast made with that seal (we cast Judgement, 20271)
-        local casts = ns.Judgement:FightJudgements(judged)
-        if casts > 0 then
-            ns.Samples:Add("myjudge:" .. judged, amount / casts, 1, { name = sname, kind = "mycast" })
-            ns.Log:Info("learn", "myjudge:" .. judged, string.format("perCast=%.1f total=%d casts=%d", amount / casts, amount, casts))
-        else
-            ns.Log:Info("learn", "myjudge:" .. judged, "skipped: no Judgement cast with that seal counted", "total=" .. amount)
-        end
-        return
-    end
-    if sname and sname:find("^Seal of") and ns.Casts:OwnCount(id) <= 0 then
-        -- seal damage on our melee hits: per hit = total / (auto swings + weapon strikes)
-        local swings, _, pvp = ns.Swing:FightSwings()
-        local hits = swings + ns.Casts:OwnMeleeStrikes()
-        -- without our Judgement of the Crusader's bonus (added back when it is up)
-        local jHits, jBonus = ns.Judgement:FightCrusaderHits()
-        local raw = amount
-        if ns.Swing.EVERY_HIT_SEALS[sname] then amount = math.max(0, amount - jHits * jBonus) end
-        if amount <= 0 then
-            -- (log 12-02: Seal of Fury total=0 after the bonus took all of it -> nothing learned, no row)
-            ns.Log:Info("learn", "myseal:" .. sname, string.format("skipped: Crusader bonus (%d hits x %s) >= the seal's total %d",
-                jHits, tostring(jBonus), raw))
-            return
-        end
-        if hits > 0 and not pvp then
-            ns.Samples:Add("myseal:" .. sname, amount / hits, 1, { name = sname, kind = "mycast" })
-            ns.Log:Info("learn", "myseal:" .. sname, string.format("perHit=%.1f total=%d hits=%d (swings %d)",
-                amount / hits, amount, hits, swings))
-        end
-        return
-    end
+    -- class quirks (Classes/*): Paladin judgements / seal procs are learned by the Paladin module
+    if ns.Classes:Call("LearnMeter", sname, id, amount) then return end
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 and sname then
         -- the meter lists some spells under an effect ID, not the one we cast (Consecration): match by name

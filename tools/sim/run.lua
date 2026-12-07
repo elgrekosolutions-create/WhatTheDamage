@@ -2065,15 +2065,19 @@ scenarios["paladin seals: per-hit damage (tooltip prior, then learned per seal)"
     M.spellNames[20163] = "Seal of Fury"
     M.descriptions[20163] = "Fills the Paladin with divine fury for 30 sec, causing melee attacks to deal an additional 14 Holy damage."
     M.spellNames[20154] = "Seal of Righteousness"
-    check(ns.Swing:SealPerHit() == 0, "no seal: nothing added")
+    check(ns.Paladin:SealPerHit() == 0, "no seal: nothing added")
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20163)
-    check(ns.Swing:Seal() == "Seal of Fury" and ns.Swing:SealPerHit() == 14, "Fury: tooltip 14 per hit")
+    check(ns.Paladin:Seal() == "Seal of Fury" and ns.Paladin:SealPerHit() == 14, "Fury: tooltip 14 per hit")
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20154)
-    check(ns.Swing:SealPerHit() == 0, "Righteousness unlearned: no plain tooltip number")
+    check(ns.Paladin:SealPerHit() == 0, "Righteousness unlearned: no plain tooltip number")
     ns.Samples:Add("myseal:Seal of Righteousness", 9, 1, { kind = "mycast" })
-    check(math.abs(ns.Swing:SealPerHit() - 9) < 0.01, "Righteousness learned: 9 per hit")
+    check(math.abs(ns.Paladin:SealPerHit() - 9) < 0.01, "Righteousness learned: 9 per hit")
+    -- class module: the generic hooks answer only for a paladin player (user 12-07: class, not spell, modules)
+    check(ns.Classes:MeleeBonus("target") == 0, "warrior player: no paladin melee bonus through the hooks")
+    M.units.player.class = "PALADIN"
+    check(math.abs(ns.Classes:MeleeBonus("target") - 9) < 0.01, "paladin player: seal bonus through the hooks")
     M.advance(31)
-    check(ns.Swing:Seal() == nil, "seal expires after 30 s")
+    check(ns.Paladin:Seal() == nil, "seal expires after 30 s")
     finish("seals", M)
 end
 
@@ -2087,27 +2091,27 @@ scenarios["paladin Judgement: damage per seal, Crusader Holy bonus"] = function(
     M.spellNames[20164] = "Seal of Justice"
     M.descriptions[20164] = "Unleashing this Seal's energy will judge an enemy for 10 sec, preventing them from fleeing."
     M.setTarget("nameplate1")
-    check(ns.Judgement:IsJudgement(20271), "Judgement recognized by name")
-    check(select(1, ns.Judgement:Estimate("target")) == 0, "no seal: no damage")
+    check(ns.Paladin:IsJudgement(20271), "Judgement recognized by name")
+    check(select(1, ns.Paladin:Estimate("target")) == 0, "no seal: no damage")
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20287)
-    check(ns.Judgement:Estimate("target") == 37, "Righteousness: tooltip 36-38 -> 37")
+    check(ns.Paladin:Estimate("target") == 37, "Righteousness: tooltip 36-38 -> 37")
     -- Crusader: judge it, then the bonus applies to Holy hits on that target
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20162)
-    check(ns.Judgement:Estimate("target") == 0, "Crusader judgement: no direct damage")
+    check(ns.Paladin:Estimate("target") == 0, "Crusader judgement: no direct damage")
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271)
-    check(ns.Judgement:HolyBonus("target") == 35, "Crusader judged: +35 Holy per hit")
+    check(ns.Paladin:HolyBonus("target") == 35, "Crusader judged: +35 Holy per hit")
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20287)
     ns.Samples:Add("myseal:Seal of Righteousness", 9, 1, { kind = "mycast" })
-    check(math.abs(ns.Swing:SealPerHit("target") - 44) < 0.01, "Righteousness proc 9 + 35 Crusader bonus")
-    check(ns.Judgement:Estimate("target") == 72, "Judgement of Righteousness 37 + 35 bonus")
+    check(math.abs(ns.Paladin:SealPerHit("target") - 44) < 0.01, "Righteousness proc 9 + 35 Crusader bonus")
+    check(ns.Paladin:Estimate("target") == 72, "Judgement of Righteousness 37 + 35 bonus")
     -- Righteousness's judgement (instant) keeps Crusader; Justice (lasting) replaces it
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271)
-    check(ns.Judgement:HolyBonus("target") == 35, "instant judgement keeps the Crusader debuff")
+    check(ns.Paladin:HolyBonus("target") == 35, "instant judgement keeps the Crusader debuff")
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20164)
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20271)
-    check(ns.Judgement:HolyBonus("target") == 0, "Justice judgement replaces Crusader")
-    check(ns.Judgement.SealOfMeterName("Judgement of Righteousness") == "Seal of Righteousness", "meter name -> seal")
-    ns.Judgement:_Reset()
+    check(ns.Paladin:HolyBonus("target") == 0, "Justice judgement replaces Crusader")
+    check(ns.Paladin.SealOfMeterName("Judgement of Righteousness") == "Seal of Righteousness", "meter name -> seal")
+    ns.Paladin:_Reset()
     finish("judgement", M)
 end
 

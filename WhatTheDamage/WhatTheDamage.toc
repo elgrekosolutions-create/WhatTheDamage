@@ -33,11 +33,11 @@ Track\Health.lua
 Track\Range.lua
 Track\Casts.lua
 Track\Auras.lua
+Track\OwnEffects.lua
 Track\OwnDots.lua
 Track\OwnHots.lua
 Track\Misses.lua
 Track\Swing.lua
-Track\Judgement.lua
 Track\AuraDelta.lua
 Track\Ticks.lua
 Track\Inspect.lua
@@ -50,6 +50,8 @@ Model\Prune.lua
 Model\Attribution.lua
 Model\Colors.lua
 Model\Estimator.lua
+Classes\Classes.lua
+Classes\Paladin.lua
 Model\Providers\Casts.lua
 Model\Providers\Autos.lua
 Model\Providers\Dots.lua

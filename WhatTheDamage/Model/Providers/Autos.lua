@@ -48,7 +48,7 @@ ns.Estimator:Register({
                 local lvl = ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil
                 local hit, conf = ns.Priors:OwnWeaponHit(false, lvl)
                 if hit then
-                    hit = hit * ns.Mitigation:OwnHitFactor(6603, "target") + S:SealPerHit("target")
+                    hit = hit * ns.Mitigation:OwnHitFactor(6603, "target") + ns.Classes:MeleeBonus("target")
                     segment(out, hit, math.max(conf or 0, 0.3), "Auto Attack", 6603)
                 end
             end

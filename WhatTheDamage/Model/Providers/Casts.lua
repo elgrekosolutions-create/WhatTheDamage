@@ -65,8 +65,10 @@ end
 
 --- amount, confidence for one cast (+ for our channels: the part already fired and in the air)
 local function estimate(rec, unit)
-    if rec.unit == "player" and rec.spellID and ns.Judgement:IsJudgement(rec.spellID) then
-        return ns.Judgement:Estimate(unit) -- depends on the active seal (Track/Judgement.lua)
+    if rec.unit == "player" and rec.spellID then
+        -- class quirks (Classes/*): Paladin's Judgement depends on the active seal
+        local amt, cconf = ns.Classes:Call("CastEstimate", rec, unit)
+        if amt then return amt, cconf end
     end
     if rec.unit == "player" and rec.spellID then
         -- learned per-cast total (meter DamageDone / our cast count), direct part only.
@@ -151,8 +153,7 @@ local function estimate(rec, unit)
                 local amt = bonus + w * ns.Priors:WeaponMult(id)
                 if unit ~= "player" then amt = amt * ns.Mitigation:OwnHitFactor(id, unit) end
                 if not ns.Priors:IsRangedWeapon(id) then
-                    amt = amt + ns.Swing:SealPerHit(unit)
-                    if ns.Judgement:IsHoly(id) then amt = amt + ns.Judgement:HolyBonus(unit) end -- Holy Strike
+                    amt = amt + ns.Classes:MeleeBonus(unit) + ns.Classes:SpellBonus(id, unit) -- seals, Crusader (Holy Strike)
                 end
                 return amt, wconf or 0
             end

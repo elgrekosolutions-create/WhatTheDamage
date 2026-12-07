@@ -48,12 +48,9 @@ end
 PM.TreesOf = treesOf
 
 --- Default build for a class + spec token at a level: { { def, rank, tree } } of TalentMods entries.
-local buildCache = {}
-function PM:DefaultBuild(class, token, level)
+local function defaultBuild(class, token, level)
     local trees = treesOf(token, class)
     if not (class and trees and level) then return nil end
-    local key = class .. token .. level
-    if buildCache[key] then return buildCache[key] end
     local out = {}
     for tree, share in pairs(trees) do
         local points = math.floor(math.max(0, level - 9) * share)
@@ -69,9 +66,11 @@ function PM:DefaultBuild(class, token, level)
             out[#out + 1] = { def = def, rank = rank, tree = tree }
         end
     end
-    buildCache[key] = out
     return out
 end
+-- static data (TalentMods): built once per class + spec + level (ns.Util.Memo)
+PM.DefaultBuild = select(1, ns.Util.Memo(function(_, class, token, level) return defaultBuild(class, token, level) end,
+    1e9, function(_, class, token, level) return class and token and level and (class .. token .. level) or nil end))
 
 local function spellName(id)
     local n = ns.Util.SpellName(id)

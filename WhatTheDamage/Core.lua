@@ -100,6 +100,71 @@ function ns.Util.Queue(fn)
 end
 function ns.Util.QueueLength() return #jobs end
 
+--- Run fn once, soon (a queued job, out of combat), however many times this is called before it runs.
+--- For re-detections fired by bursts of events (combat end, SPELLS_CHANGED x10 on login/level-up): one
+--- run instead of one per event, and not all in the same frame as everything else (user 12-07).
+local laterPending = {}
+function ns.Util.Later(key, fn)
+    if laterPending[key] then return end
+    laterPending[key] = true
+    ns.Util.Queue(function() laterPending[key] = nil; fn() end)
+end
+
+--- Memoize `fn` for `ttl` seconds per key (default key: the first argument). Caches nil/false results too.
+--- Returns the wrapped function and a clear(key?) function (no key = clear all). For values that change
+--- rarely (gear, tooltips, spell info, talent data): recomputing them per event or redraw is the lag we avoid.
+local NIL = {}
+function ns.Util.Memo(fn, ttl, keyFn)
+    local store = {}
+    local function wrapped(...)
+        local key = keyFn and keyFn(...) or (...)
+        if key == nil then return fn(...) end
+        local e, now = store[key], GetTime()
+        if e and now - e.t < ttl then
+            if e.v == NIL then return nil end
+            return e.v
+        end
+        local v = fn(...)
+        if e then e.v, e.t = (v == nil) and NIL or v, now
+        else store[key] = { v = (v == nil) and NIL or v, t = now } end
+        return v
+    end
+    local function clear(key) if key == nil then wipe(store) else store[key] = nil end end
+    return wrapped, clear
+end
+
+--- Run `fn` as a coroutine spread over frames: inside it call ns.Util.Yield() in loops, and it pauses
+--- whenever this frame's budget (ASYNC_BUDGET_MS, shared by all tasks) is used up, resuming next frame.
+--- WoW Lua has no threads: this is how long work avoids freezing the game. inCombat = also run in combat
+--- (default: waits until combat ends, like Queue). Eventual correctness is fine; a hitch is not.
+local ASYNC_BUDGET_MS = 3
+local tasks, asyncFrame, frameStart = {}, CreateFrame("Frame"), 0
+asyncFrame:Hide()
+function ns.Util.Yield()
+    if coroutine.running() and clock() - frameStart > ASYNC_BUDGET_MS then coroutine.yield() end
+end
+asyncFrame:SetScript("OnUpdate", function(self)
+    frameStart = clock()
+    local i = 1
+    while tasks[i] do
+        local t = tasks[i]
+        if clock() - frameStart > ASYNC_BUDGET_MS then break end
+        if t.inCombat or not InCombatLockdown() then
+            local ok, err = coroutine.resume(t.co)
+            if ns.Perf then ns.Perf:Add("async", clock() - frameStart) end
+            if not ok then onError(err) end
+            if coroutine.status(t.co) == "dead" then table.remove(tasks, i) else i = i + 1 end
+        else
+            i = i + 1
+        end
+    end
+    if #tasks == 0 then self:Hide() end
+end)
+function ns.Util.Async(fn, inCombat)
+    tasks[#tasks + 1] = { co = coroutine.create(fn), inCombat = inCombat }
+    asyncFrame:Show()
+end
+
 --- C_Timer ticker whose every run is timed under "tick:<name>" and error-safe.
 function ns.Util.Ticker(name, interval, fn)
     local label = "tick:" .. name
@@ -144,6 +209,35 @@ end
 
 --- "Name-Surname" for a player unit. In Forever the realm part of a name is the character's surname,
 --- and UnitName("player") leaves it out, so ask UnitFullName first. nil if secret.
+--- Shared small helpers (were copied in several files; dedup pass 12-07).
+--- Spell name by ID (readable, else nil). Names never change: memoized 10 min, no table per call.
+ns.Util.SpellName = ns.Util.Memo(function(id)
+    id = tonumber(id)
+    if not id then return nil end
+    local n
+    if C_Spell and C_Spell.GetSpellName then n = C_Spell.GetSpellName(id)
+    elseif GetSpellInfo then n = (GetSpellInfo(id)) end
+    return ns.Secret.Str(n)
+end, 600)
+
+--- "Name-Surname" -> "Name" (Forever: the realm part is the character's surname).
+function ns.Util.BaseName(n) return n and (n:match("^([^%-]+)") or n) end
+
+--- Median of a list of numbers (the list is not changed), nil when empty.
+function ns.Util.Median(t)
+    local c = {}
+    for i = 1, #t do c[i] = t[i] end
+    table.sort(c)
+    local n = #c
+    if n == 0 then return nil end
+    return n % 2 == 1 and c[(n + 1) / 2] or (c[n / 2] + c[n / 2 + 1]) / 2
+end
+
+--- Localized class name for a class token ("DRUID" -> "Druid"), else the token.
+function ns.Util.ClassName(token)
+    return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or token
+end
+
 function ns.Util.FullName(unit)
     local S = ns.Secret
     local name, realm

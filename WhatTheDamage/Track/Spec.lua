@@ -224,6 +224,70 @@ function Spec:TokenForSpell(cls, spellName)
     if tree then return "r" .. tree end
 end
 
+-- Play style: which tree's abilities another player's damage + healing comes from (meter, per fight). Baseline
+-- abilities (Maul, Claw, Wrath) are no talents, so a levelling feral druid never showed a signature spell. Used only
+-- while no talent/signature spell has set their spec. Per tree amounts fade x USAGE_FADE per fight.
+-- Confidence (0-100) = the leading tree's share x min(1, (fights + 1) / (USAGE_FULL + 1)). An assumption is taken from
+-- USAGE_MIN_CONF on (better a likely spec than none); talent spells seen = CONF_TALENT.
+local USAGE_FADE, USAGE_FULL, USAGE_MIN_CONF = 0.8, 4, 35
+Spec.CONF_TALENT, Spec.CONF_SIGNATURE_OWN = 95, 80
+local AUTOS = { [6603] = true, [75] = true, [5019] = true, [3018] = true, [2764] = true }
+
+--- One fight's per-spell amounts of `p` (allies/players record): { [spellID] = amount }. Sets p.spec when one
+--- tree leads enough to assume it. Returns token, confidence or nil.
+function Spec:NoteUsage(p, who, amounts)
+    if not p or not p.class or (p.spec and p.specFrom ~= "usage") then return nil end
+    local trees = ns.SpellTrees and ns.SpellTrees[p.class]
+    if not trees then return nil end
+    local fight, any = {}, false
+    for id, amount in pairs(amounts) do
+        local n = not AUTOS[id] and C_Spell and C_Spell.GetSpellName and ns.Secret.Str(C_Spell.GetSpellName(id))
+        local tree = n and trees[n]
+        if tree and amount > 0 then fight[tree] = (fight[tree] or 0) + amount; any = true end
+    end
+    if not any then return nil end
+    local u = p.usage or {}
+    for k, v in pairs(u) do if type(k) == "number" then u[k] = v * USAGE_FADE end end
+    for tree, v in pairs(fight) do u[tree] = (u[tree] or 0) + v end
+    u.fights = (u.fights or 0) + 1
+    p.usage = u
+    local sum, best, bestV = 0, nil, 0
+    for k, v in pairs(u) do
+        if type(k) == "number" then
+            sum = sum + v
+            if v > bestV then best, bestV = k, v end
+        end
+    end
+    if sum <= 0 then return nil end
+    local conf = math.floor(bestV / sum * 100 * math.min(1, (u.fights + 1) / (USAGE_FULL + 1)) + 0.5)
+    if conf < USAGE_MIN_CONF then
+        if p.specFrom == "usage" then p.specConf = conf end -- weaker evidence now: still assumed, less sure
+        return nil
+    end
+    local tok = "r" .. best
+    if tok ~= p.spec then
+        ns.Log:Info("spec", "play style spec:", tostring(who), p.class, tostring(p.spec), "->", tok,
+            string.format("(%d%% of damage+healing from that tree, %d fights, %d%% sure)", bestV / sum * 100, u.fights, conf))
+    end
+    p.spec, p.specFrom, p.specConf = tok, "usage", conf
+    return tok, conf
+end
+
+--- Our own spec's confidence: read from the talent API / points = 100, a signature spell known = 80.
+function Spec:Confidence()
+    if not cur.token then return 0 end
+    local via = tostring(cur.via)
+    if via:find("spell") then return Spec.CONF_SIGNATURE_OWN end
+    return 100
+end
+
+--- Label with its confidence: "Feral" when certain, "Feral (72% sure)" for an assumption.
+function Spec:LabelConf(token, cls, conf)
+    local l = self:Label(token, cls)
+    if l ~= "" and conf and conf < 100 then l = l .. string.format(" (%d%% sure)", conf) end
+    return l
+end
+
 --- Readable name of a spec token for the explorer: a talent tree ("Fire"), "Hybrid Fire / Frost",
 --- or "" when unknown. Names come from detection (saved per class) or the signature lists.
 function Spec:Label(token, cls)
@@ -271,7 +335,7 @@ function Spec:Token() return cur.token end
 function Spec:Name() return cur.name end
 function Spec:Role() return cur.role end
 
-local function redetect() if ns.store then Spec:Detect() end end
+local function redetect() ns.Util.Later("spec", function() if ns.store then Spec:Detect() end end) end
 ns:On("PLAYER_ENTERING_WORLD", redetect)
 for _, ev in ipairs({ "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_SPECIALIZATION_CHANGED",
     "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED", "PLAYER_REGEN_ENABLED", "SPELLS_CHANGED" }) do -- no LEARNED_SPELL_IN_TAB here

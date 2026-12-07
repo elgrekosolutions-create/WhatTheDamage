@@ -33,7 +33,8 @@ ns.Estimator:Register({
                 if ticks > 0 then rate = rate * ns.Util.AgonyWeight(first, totalTicks) end
             end
             local r, g, b, a, icon = ns.Colors:ForDot(d)
-            ns.Estimator:Segment(out, amount, conf, "dot:mine", d.name, r, g, b, a, icon, rate)
+            local seg = ns.Estimator:Segment(out, amount, conf, "dot:mine", d.name, r, g, b, a, icon, rate)
+            if seg then seg.t = d.applied end -- bar order: oldest leftmost (UI/Overlay)
         end
     end,
 })

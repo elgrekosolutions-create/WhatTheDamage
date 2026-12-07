@@ -14,7 +14,33 @@ local function harmfulOrUnknown(rec)
     return true
 end
 
+--- An enemy's heal cast drawn on `unit`: amount or nil. Mobs heal their lowest ally (user 12-07), but enemy
+--- health is secret in combat, so it can't be found: drawn only when the caster is the ONLY hostile mob in
+--- combat with a plate up (it can only heal itself), on the caster's bar (target or its plate).
+local function enemyHeal(rec, unit)
+    if rec.friendly or not rec.spellID or not ns.Casts:IsCasting(rec) then return nil end
+    if not (unit == "target" or unit:find("^nameplate%d")) then return nil end
+    local amount = ns.Priors:DirectHeal(rec.spellID)
+    if not amount then return nil end
+    local casterPlate = ns.Units:PlateOf(rec.unit)
+    if not casterPlate then return nil end
+    if unit:find("^nameplate%d") and ns.Units:PlateIsTarget(unit) ~= false then return nil end -- target bar shows it
+    if ns.Units:PlateOf(unit) ~= casterPlate then return nil end
+    local S = ns.Secret
+    for i = 1, 40 do
+        local np = "nameplate" .. i
+        local plate = UnitExists(np) and ns.Units:PlateOf(np)
+        if plate and plate ~= casterPlate and S.Bool(UnitCanAttack("player", np))
+            and S.Bool(UnitAffectingCombat(np)) ~= false then
+            return nil -- another mob it might heal instead
+        end
+    end
+    return amount
+end
+
 local function hits(rec, unit)
+    -- an enemy's heal is never damage to us ("Heals ... for 93 to 107" was read as a 100 hit)
+    if not rec.friendly and rec.spellID and ns.Priors:DirectHeal(rec.spellID) then return false end
     if unit == "player" then return ns.Casts:TargetsMe(rec) end
     if unit:find("^nameplate%d") then
         -- our cast at a mob that is NOT our target (mouseover / focus): on that mob's plate. The target's
@@ -53,9 +79,11 @@ local function estimate(rec, unit)
         local chan = ns.Samples:Get("mychanfull:" .. id)
         local priorFull = rec.channel and ns.Priors:ChannelFull(id)
         local perCastLearned = ns.Samples:Get("my:" .. id)
+        local ownKey = perCastLearned and perCastLearned.n > 0 and not ((chan and chan.n > 0) or ns.Casts:HasChild(id))
         if rec.channel and (ns.Casts:IsCasting(rec) or ns.Casts:IsTail(rec)) and ((chan and chan.n > 0) or ns.Casts:HasChild(id)
-            or (priorFull and not (perCastLearned and perCastLearned.n > 0))) then
-            local full, conf = ns.Samples:Expected("mychanfull:" .. id, priorFull or 0)
+            or priorFull or ownKey) then
+            -- the meter lists the channel itself (Drain Life): my:<id> is one whole cast
+            local full, conf = ns.Samples:Expected(ownKey and ("my:" .. id) or ("mychanfull:" .. id), priorFull or 0)
             -- step down one hit at a time: hits left = whole-cast hits minus the hits seen (missile
             -- SUCCEEDED events) or due by now on this channel's (maybe procced) pace, whichever is more
             -- The pace comes from the channel's length at START; pushback (CHANNEL_UPDATE) only moves endT
@@ -144,7 +172,8 @@ local function estimate(rec, unit)
         if unit ~= "player" then perCast = perCast * ns.Mitigation:OwnHitFactor(rec.spellID, unit) end
         -- still casting: show everything this cast will do (direct + DoT; Corruption/Immolate have a cast
         -- time). Once it lands the DoT segment (OwnDots) takes over, so only the direct part stays in flight.
-        if ns.Casts:IsCasting(rec) then return perCast, conf end
+        -- direct part only, also while casting: the DoT segment (OwnDots) appears when it lands
+        -- (user 12-06: Immolate's cast showed direct + DoT and looked like far too much direct damage)
         return perCast * ns.Priors:DirectShare(rec.spellID), conf
     end
     -- Prior, best first:
@@ -182,6 +211,12 @@ local function estimate(rec, unit)
         end
     end
     local prior = tooltipPrior
+    if rec.friendly and not prior then
+        -- our pet's / an ally's spell with no damage in its tooltip (Torment, a taunt, log 12-07: drawn
+        -- as 70 every cast): only what was learned for it, never a level guess
+        local e = rec.spellID and ns.Samples:Get(ns.Samples:Key("spell", rec.spellID, rec.src, true))
+        if not (e and e.n > 0) then return 0, 0 end
+    end
     if not prior and ns.db.showGuesses then
         prior = ns.Priors:Estimate("spell", rec.src.level, rec.friendly and "normal" or rec.src.classification, rec.spellID)
     end
@@ -209,6 +244,20 @@ local function estimate(rec, unit)
     return amount * (rec.spellID and ns.Priors:DirectShare(rec.spellID) or 1), conf
 end
 
+--- Healing still to come to us from our drain channel (Drain Life): learned healing per cast
+--- (myheal:, meter) else the tooltip, times the ticks left on this channel's pace.
+local function drainHeal(rec)
+    local id = rec.spellID
+    local nHits = ns.Priors:ChannelHits(id)
+    local dur = rec.startDur or (rec.endT and (rec.endT - rec.startT)) or 0
+    if not nHits or dur <= 0 or not rec.endT then return 0, 0 end
+    local full, conf = ns.Samples:Expected("myheal:" .. id, ns.Priors:ChannelFull(id) or 0)
+    local interval = dur / nHits
+    local fit = math.min(nHits, math.floor((rec.endT - rec.startT) / interval + 0.001))
+    local due = math.floor((GetTime() - rec.startT) / interval + 0.001)
+    return full * math.max(0, fit - due) / nHits, conf, full / nHits / interval
+end
+
 --- Our spell's expected hit on `unit` (no cast record: on-next-swing abilities, the next Auto Shot).
 function ns.OwnSpellEstimate(spellID, unit)
     return estimate({ unit = "player", spellID = spellID, friendly = true }, unit or "target")
@@ -218,7 +267,25 @@ ns.Estimator:Register({
     name = "casts",
     Collect = function(_, unit, ctx, out)
         for _, rec in ns.Casts:Pending() do
-            if hits(rec, unit) and not (rec.unit == "player" and rec.friendly and not ns.db.showMyCasts) then
+            if unit == "player" and rec.unit == "player" and rec.channel and rec.spellID and ns.db.showHots
+                and ns.Casts:IsCasting(rec) and ns.Priors:IsDrain(rec.spellID) then
+                local heal, hconf, rate = drainHeal(rec)
+                local c = ns.db.colors.hot
+                local hseg = heal > 0 and ns.Estimator:Segment(out, heal, hconf, "hot", rec.name, c.r, c.g, c.b, c.a, nil, rate)
+                if hseg then hseg.heal = true end
+            end
+            local eheal = ns.db.showHots and enemyHeal(rec, unit)
+            if eheal then
+                local c = ns.db.colors.hot
+                local hseg = ns.Estimator:Segment(out, eheal, 0.5, "hot", rec.name, c.r, c.g, c.b, c.a)
+                if hseg then hseg.heal = true end
+            end
+            -- hit already seen and the bar's HP point is newer than it (re-snapshot after other damage, or no
+            -- pin left = live HP): that HP already lost this hit, drawing it again counts it twice
+            -- (log 12-07 10:43:22: Shadow Bolt landed, a DoT tick 0.12s later re-snapshotted, bolt still shown)
+            local since = ns.Overlay and ns.Overlay.lockSince[unit]
+            local inHP = rec.hitT and not rec.channel and (not since or since >= rec.hitT)
+            if not inHP and hits(rec, unit) and not (rec.unit == "player" and rec.friendly and not ns.db.showMyCasts) then
                 local amount, conf, air, spacer, airFade = estimate(rec, unit)
                 if unit == "player" or ns.Units:IsPet(unit) then amount = amount * ctx.factor end
                 local label = rec.name or (rec.friendly and "Cast" or "Enemy cast")
@@ -239,6 +306,7 @@ ns.Estimator:Register({
                     end
                 end
                 local seg = ns.Estimator:Segment(out, amount, conf, kind, label, r, g, b, a, icon)
+                if seg then seg.t = rec.startT end -- bar order: oldest leftmost (UI/Overlay)
                 if seg and not rec.channel then
                     seg.lock = not ns.Casts:IsCasting(rec)
                     if seg.lock then seg.pinKey = rec end

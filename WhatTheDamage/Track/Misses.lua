@@ -9,6 +9,7 @@ local MISS = {
     MISS = true, RESIST = true, IMMUNE = true, EVADE = true, DODGE = true, PARRY = true,
     DEFLECT = true, REFLECT = true, BLOCK = false, ABSORB = false,
 }
+local PHYSICAL_ONLY = { DODGE = true, PARRY = true, BLOCK = true, DEFLECT = true }
 local MATCH_WINDOW = 0.8 -- s between our cast finishing and the miss report
 local loggedFirst = false
 
@@ -45,6 +46,13 @@ local function onCombat(unit, action, flagText, amount)
     -- a "RESIST" with damage is a partial resist, not a miss
     if action == "RESIST" and (S.Num(amount) or 0) > 0 then return end
     if unit == "target" then
+        -- dodge/parry/block only happen to physical attacks: usually our pet's or a groupmate's melee
+        -- (log 12-06: a pet parry cancelled our Immolate). Spells and their missiles can't be dodged.
+        if PHYSICAL_ONLY[action] then
+            local id = ns.OwnDots:Recent(MATCH_WINDOW)
+            if id and ns.OwnDots:IsPhysical(id) then ns.OwnDots:Cancel(id) end
+            return
+        end
         local id = ns.OwnDots:Recent(MATCH_WINDOW)
         if id then ns.OwnDots:Cancel(id) end
         ns.Casts:DropInFlight("target")

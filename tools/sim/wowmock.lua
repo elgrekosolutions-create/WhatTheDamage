@@ -340,6 +340,12 @@ M.itemInvType = {}
 C_Item.GetItemInventoryTypeByID = function(id) return M.itemInvType[id] end
 function UnitClass(u) local x = U(u); if x and x.class then return x.class, x.class end end
 function UnitCanAttack(_, u) local x = U(u); return x and x.hostile or false end
+-- friendly NPCs (noAssist) can't be healed; players and friendly units can
+function UnitCanAssist(_, u) local x = U(u); return x ~= nil and not x.hostile and not x.noAssist end
+M.selfCastKey = false -- the player's self-cast modifier held
+function IsModifiedClick(what) return what == "SELFCAST" and M.selfCastKey or false end
+M.cvars = { autoSelfCast = "1" }
+function GetCVarBool(name) return M.cvars[name] == "1" end
 function UnitIsFriend(_, u) local x = U(u); return x ~= nil and not x.hostile end
 function UnitIsUnit(a, b) local x, y = U(a), U(b); return x ~= nil and x == y end
 function UnitThreatSituation(_, u)
@@ -417,6 +423,7 @@ C_Spell = {
         end
         return { name = M.spellNames[id] or ("Spell" .. id), iconID = 1, spellID = id, maxRange = M.spellRanges[id] }
     end,
+    GetSpellName = function(id) return M.spellNames[id] end,
     IsCurrentSpell = function(id) return M.currentSpells[id] == true end,
     GetSpellDescription = function(id) return M.descriptions[id] or "" end,
     IsSpellHarmful = function(id) return not M.helpfulSpells[id] end,

@@ -74,8 +74,8 @@ function PM:DefaultBuild(class, token, level)
 end
 
 local function spellName(id)
-    local n = C_Spell.GetSpellName and C_Spell.GetSpellName(id)
-    if n then return ns.Secret.Str(n) end
+    local n = ns.Util.SpellName(id)
+    if n then return n end
     local r = ns.EnemyPower:Rank(id)
     if r then return r.family end
     local info = C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
@@ -156,7 +156,9 @@ end
 --- Gear from an inspect: { sp, heal, ap, mhdps, rdps, ilvl, items, t } or nil.
 function PM:Gear(name)
     local p = name and (ns.Units:Ally(name) or ns.Units:Player(name))
-    return p and p.gear
+    if p and p.gear then return p.gear end
+    local c = name and ns.store.chars and ns.store.chars[name] -- our own characters (Inspect readMine)
+    return c and c.gear
 end
 
 --- Crit chance estimate (for later use): melee and spell %. Vanilla-style: levelling gear barely adds crit, so it is
@@ -260,10 +262,11 @@ function PM:Describe(name, class, level, kind)
     local function add(t, r, g, b) L[#L + 1] = { t, r or 1, g or 1, b or 1 } end
     local function head(t) add(t, 1, 0.82, 0) end
     local grey = 0.6
-    local token = ns.Units:SpecOf(name)
+    local token, conf, specFrom = ns.Units:SpecOf(name)
     head("Spec")
     local c = token and 1 or grey
-    add("  " .. (token and ns.Spec:Label(token, class) or "Not detected yet"), c, c, c)
+    add("  " .. (token and (ns.Spec:LabelConf(token, class, conf)
+        .. (specFrom == "usage" and ", from the abilities they use" or ", talent seen")) or "Not detected yet"), c, c, c)
     add(" ")
     head("Talents (assumed for the spec)")
     local build = self:DefaultBuild(class, token, level)

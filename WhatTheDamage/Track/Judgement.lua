@@ -24,10 +24,7 @@ local crusaderHits = 0      -- melee hits this fight while the Crusader judgemen
 
 local function now() return GetTime() end
 
-local function spellName(id)
-    local info = id and C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
-    return info and ns.Secret.Str(info.name)
-end
+local function spellName(id) return ns.Util.SpellName(id) end
 
 local function desc(id)
     return id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))

@@ -21,15 +21,17 @@ local function resolveName(name)
     if tok then return guid, tok end
 end
 
+-- a unit our heal can land on: friendly NPCs usually can't be healed (the game self-casts instead, user 12-06)
 local function friendly(tok)
     local S = ns.Secret
-    return UnitExists(tok) and S.Bool(UnitIsFriend("player", tok)) == true
+    return UnitExists(tok) and S.Bool(UnitCanAssist("player", tok)) == true
 end
 
 local function recipient(rec)
     local S = ns.Secret
     -- best: resolved when the cast STARTED (Track/Casts ownDest), so changing target mid-cast doesn't move it
     if rec.destKnown and (rec.destGUID or rec.destTok) then return rec.destGUID, rec.destTok end
+    if ns.Casts.SelfCast(nil) then return S.Str(UnitGUID("player")), "player" end
     if lastSent and GetTime() - lastSent.t <= SENT_WINDOW and lastSent.name then
         local guid, tok = resolveName(lastSent.name)
         if guid or tok then return guid, tok end

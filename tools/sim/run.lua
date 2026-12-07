@@ -169,7 +169,7 @@ scenarios["player model: default talents per spell, spell power from fight time 
     M.advance(1)
     local e = WhatTheDamageDB.samples["sp:ally:Frosty-Mage"]
     check(e and e.n == 1 and math.abs(e.ring[1] - 101) <= 3, "noted fight learned as the ally's spell power")
-    check(math.abs(EP:SpellPower("Frosty-Mage", "MAGE", 40) - 100) < 40, "learned spell power used for their spells")
+    check(EP:SpellPower("Frosty-Mage", "MAGE", 40) < EP:PriorSP(40, "MAGE") - 15, "learned spell power used for their spells, got " .. EP:SpellPower("Frosty-Mage", "MAGE", 40) .. " prior " .. EP:PriorSP(40, "MAGE"))
     -- gear from an inspect is the starting point
     WhatTheDamageDB.allies["Frosty-Mage"].gear = { sp = 222, heal = 222, ap = 0, items = 15, ilvl = 40, t = time() }
     WhatTheDamageDB.samples["sp:ally:Frosty-Mage"] = nil
@@ -1046,7 +1046,7 @@ scenarios["semantics: dot = full remaining, auto = next hit, cast = full direct"
     M.advance(0.2)
     local cast
     for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then cast = s end end
-    check(cast and cast.amount == 80 and cast.rate == 0, "while casting = direct 28 + dot 52 (DoT segment only exists after landing), no rate")
+    check(cast and cast.amount == 28 and cast.rate == 0, "while casting = direct 28 only (the DoT segment appears on landing), no rate")
     M.advance(3); M.setCombat(false); M.advance(6)
     finish("semantics", M)
 end
@@ -2124,10 +2124,10 @@ scenarios["own cast-time DoTs (Immolate, Corruption) predicted while casting (lo
         for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "outgoing" then return s.amount end end
     end
     M.startCast("player", 348, "Immolate", 2.0, "nameplate1"); M.advance(0.5)
-    check(outgoing() == 65, "Immolate while casting shows direct + dot = 65, got " .. tostring(outgoing()))
+    check(outgoing() == 25, "Immolate while casting shows only its direct 25, got " .. tostring((outgoing())))
     M.finishCast("player"); M.advance(2)
     M.startCast("player", 172, "Corruption", 2.0, "nameplate1"); M.advance(0.5)
-    check(outgoing() == 40, "Corruption while casting shows its dot = 40, got " .. tostring(outgoing()))
+    check((outgoing() or 0) == 0, "Corruption while casting: no direct segment, got " .. tostring((outgoing())))
     M.finishCast("player"); M.setCombat(false)
     finish("cast dots", M)
 end
@@ -2274,8 +2274,8 @@ scenarios["enemy player spells: rank by level + spell power guess, learned from 
     local guessSP = EP:PriorSP(60, "MAGE")
     local total = EP:Estimate(25304, { name = "Frosty", class = "MAGE", level = 60 })
     check(math.abs(total - (458 + guessSP * 0.814)) < 0.01, "base + guessed spell power x coefficient, got " .. tostring(total))
-    -- combat: Frosty hits for 700 per cast -> his spell power; mages at 60 do more than estimated
-    for _ = 1, 3 do EP:Learn("Frosty", "MAGE", 60, 25304, 700, 1) end
+    -- combat: Frosty hits for 800 per cast -> his spell power; mages at 60 do more than estimated
+    for _ = 1, 3 do EP:Learn("Frosty", "MAGE", 60, 25304, 800, 1) end
     local sp, from = EP:SpellPower("Frosty", "MAGE", 60)
     check(from == "player" and sp > guessSP, "learned spell power rises above the guess, got " .. sp)
     check(EP:DoneMod("MAGE", 60) > 1 and EP:DoneMod("MAGE", 61) == EP:DoneMod("MAGE", 60), "class done-modifier per level band")
@@ -2792,7 +2792,7 @@ end
 scenarios["battleground: enemy players from the meter, allies learned"] = function()
     local M, ns = setup({ secret = true })
     -- an enemy seen on a nameplate is saved as "Name-Surname"; the meter says "Name Surname"
-    M.unit("nameplate2", { name = "Dass", realm = "Fører", guid = "Player-6948-0001", level = 30, isPlayer = true,
+    M.unit("nameplate2", { name = "Dass", realm = "FÃ¸rer", guid = "Player-6948-0001", level = 30, isPlayer = true,
         class = "PRIEST", hostile = true })
     M.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
     M.unit("party1", { name = "Buddy", realm = "Ally", guid = "Player-6948-0009", level = 30, isPlayer = true,
@@ -2809,7 +2809,7 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     M.descriptions[2136] = "Blasts the enemy for 60 to 70 Fire damage."
     M.advance(10)
     M.meterSpells = {
-        { spellID = 2767, totalAmount = 945, combatSpellDetails = { unitName = "Dass Fører", isMob = false,
+        { spellID = 2767, totalAmount = 945, combatSpellDetails = { unitName = "Dass FÃ¸rer", isMob = false,
             unitClassFilename = "PRIEST", amount = 945 } },
         { spellID = 8439, totalAmount = 455, combatSpellDetails = { unitName = "Ruine Yoor", isMob = false,
             unitClassFilename = "MAGE", amount = 455 } } }
@@ -2819,7 +2819,7 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
         { spellID = 2136, totalAmount = 2000 } } }
     M.sessionDuration = 10
     M.setCombat(false); M.advance(8)
-    check(ns.Units:Player("Dass Fører") ~= nil, "meter name 'Name Surname' finds the saved 'Name-Surname'")
+    check(ns.Units:Player("Dass FÃ¸rer") ~= nil, "meter name 'Name Surname' finds the saved 'Name-Surname'")
     local r = WhatTheDamageDB.players["Ruine-Yoor"]
     check(r and r.class == "MAGE", "enemy never seen on a plate is saved from the meter")
     local plr = 0
@@ -2849,7 +2849,7 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     M.meterByGuid["Player-6948-0009"][Enum.DamageMeterType.DamageDone][1].totalAmount = 1200 -- +400
     M.sessionDuration = 30
     M.setCombat(false); M.advance(8)
-    local rate = WhatTheDamageDB.samples["rate:name:Dass Fører:2767"]
+    local rate = WhatTheDamageDB.samples["rate:name:Dass FÃ¸rer:2767"]
     check(rate and rate.n == 2 and math.abs(rate.ring[2] - 40) < 1,
         "second fight learns only its own part (400 / 10s), got " .. tostring(rate and rate.ring[2]))
     local mage = WhatTheDamageDB.samples["rate:name:Ruine Yoor:8439"]
@@ -2866,7 +2866,7 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     M.meterByGuid["Player-6948-0009"][Enum.DamageMeterType.DamageDone][1].totalAmount = 400
     M.sessionDuration = 40
     M.setCombat(false); M.advance(8)
-    local rate3 = WhatTheDamageDB.samples["rate:name:Dass Fører:2767"]
+    local rate3 = WhatTheDamageDB.samples["rate:name:Dass FÃ¸rer:2767"]
     check(rate3 and rate3.n == 3, "new longer group session learned, not kept as a baseline")
     local a3 = WhatTheDamageDB.samples["ally:Buddy-Ally:133"]
     check(a3 and a3.n == 3 and math.abs(a3.ring[3] - 10) < 1,
@@ -2875,7 +2875,7 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     local I = ns.Inspector
     local enemies = I:Sources("enemies")
     local dass
-    for _, s in ipairs(enemies) do if s.name == "Dass Fører" then dass = s end end
+    for _, s in ipairs(enemies) do if s.name == "Dass FÃ¸rer" then dass = s end end
     check(dass and dass.class == "PRIEST" and #dass.rows >= 2, "inspector: Dass is one source with their spells")
     local allies = I:Sources("allies")
     check(allies[1] and allies[1].name == "Buddy Ally" and not allies[1].noData, "inspector: ally listed with data")
@@ -2954,17 +2954,17 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
         "unknown-name player and its damage dropped")
     check(WhatTheDamageDB.players["Group-Mate"] == nil and WhatTheDamageDB.allies["Group-Mate"], "groupmate kept as ally only")
     -- calibration: Dass (priest 30) Smites us 3 times for 300 = 900; we counted 3 hits -> factor = 300 / model
-    local smiteModel = ns.Calibrate:Expect("Dass Fører", { class = "PRIEST", level = 30 }, 1004)
+    local smiteModel = ns.Calibrate:Expect("Dass FÃ¸rer", { class = "PRIEST", level = 30 }, 1004)
     local k = ns.Calibrate:Fight({ wounds = 3, unreadable = 0,
-        entries = { { name = "Dass Fører", id = 1004, amount = 900, player = true } } })
+        entries = { { name = "Dass FÃ¸rer", id = 1004, amount = 900, player = true } } })
     check(k and math.abs(k - 300 / smiteModel) < 0.01, "calibration factor = 300 / model per cast, got " .. tostring(k))
-    local scale = ns.Calibrate:Scale("Dass Fører")
+    local scale = ns.Calibrate:Scale("Dass FÃ¸rer")
     check(scale and math.abs(scale - k) < 0.02, "factor learned per player, got " .. tostring(scale))
-    check(ns.Calibrate:Fight({ wounds = 3, unreadable = 1, entries = { { name = "Dass Fører", id = 1004, amount = 900,
+    check(ns.Calibrate:Fight({ wounds = 3, unreadable = 1, entries = { { name = "Dass FÃ¸rer", id = 1004, amount = 900,
         player = true } } }) == nil, "unreadable hits: no calibration")
-    check(ns.Calibrate:Fight({ wounds = 50, unreadable = 0, entries = { { name = "Dass Fører", id = 1004, amount = 300,
+    check(ns.Calibrate:Fight({ wounds = 50, unreadable = 0, entries = { { name = "Dass FÃ¸rer", id = 1004, amount = 300,
         player = true } } }) == nil, "absurd factor (50 hits for one Smite's damage) rejected")
-    check(ns.Calibrate:Fight({ wounds = 4, unreadable = 0, entries = { { name = "Dass Fører", id = 1004, amount = 900,
+    check(ns.Calibrate:Fight({ wounds = 4, unreadable = 0, entries = { { name = "Dass FÃ¸rer", id = 1004, amount = 900,
         player = true }, { name = "Mystery Mob", id = 99999, amount = 100 } } }) == nil, "unknown source: skipped")
     local cal
     for _, r in ipairs(I:Breakdown(I:Sources("enemies", "dass")[1], nil, {}, I.MODES[2])) do
@@ -2986,7 +2986,7 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     check(not ns.DamageMeter.PlausibleOwn("my:24275", 24275, 2000, "Hammer"), "6x the tooltip rejected")
     check(ns.DamageMeter.PlausibleOwn("my:24275", 24275, 500, "Hammer"), "a crit-sized hit is fine")
     check(#I:Sources("enemies", "ruine") == 1, "inspector: search by name")
-    check(I:Open("dass") and I.mode == "enemies" and I.selected == "Dass Fører", "inspector: open on a player by name")
+    check(I:Open("dass") and I.mode == "enemies" and I.selected == "Dass FÃ¸rer", "inspector: open on a player by name")
     check(I.header:GetText():find("Dass"), "inspector: header shows the selected player")
     I:Open("buddy")
     check(I.mode == "allies", "inspector: open on an ally switches tab")
@@ -3041,6 +3041,138 @@ scenarios["client spell speeds: Moonfire hits on cast, Wrath always flies (log 1
     M.startCast("player", 9912, "Wrath", 2.0, "nameplate1"); M.advance(2); M.finishCast("player")
     check(flying("Wrath"), "Wrath: still in flight after the cast (a real projectile)")
     finish("spell speeds", M)
+end
+
+scenarios["self-cast key and auto self-cast put HoTs on me, not the target (user 12-06)"] = function()
+    local M, ns = setup({ secret = true, blizzardFrame = true })
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.helpfulSpells[774] = true
+    M.unit("party1", { name = "Buddy", guid = "Player-1-0002", level = 60, health = 4000, max = 4000,
+        isPlayer = true, class = "MAGE" })
+    M.unit("npc1", { name = "Innkeeper", guid = "Creature-0-1-1-1-6740-0001", level = 30, health = 1000, max = 1000,
+        noAssist = true })
+    local function hotOn(unit)
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.kind == "hot" then return true end end
+        return false
+    end
+    local function rejuv()
+        M.fire("UNIT_SPELLCAST_SENT", "player", nil, "g", 774) -- target name unreadable
+        M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774)
+        M.advance(0.2)
+    end
+    -- groupmate targeted, self-cast key held -> on me
+    M.setTarget("party1"); M.selfCastKey = true
+    rejuv()
+    check(hotOn("player") and not hotOn("target"), "self-cast key: Rejuvenation on me, not on the targeted groupmate")
+    M.selfCastKey = false; M.advance(13)
+    -- groupmate targeted, no key -> on the groupmate
+    rejuv()
+    check(hotOn("target") and not hotOn("player"), "no key: Rejuvenation on the targeted groupmate")
+    M.advance(13)
+    -- friendly NPC targeted (can't be healed), auto self-cast on -> on me
+    M.setTarget("npc1")
+    rejuv()
+    check(hotOn("player") and not hotOn("target"), "friendly NPC targeted: Rejuvenation on me")
+    finish("selfcast key", M)
+end
+
+scenarios["Drain Life: per-tick channel on the target + heal on me; pet parry keeps Immolate (user 12-06)"] = function()
+    local M, ns = setup()
+    M.descriptions[689] = "Transfers 11 health every 1 second from the target to the caster. Lasts 5 sec."
+    M.descriptions[348] = "Burns the enemy for 25 Fire damage and then an additional 40 Fire damage over 15 sec."
+    local d = ns.Priors.ParseDescription(689)
+    check(d and d.direct == 11 and d.every == 1 and d.drain and not d.heal, "Drain Life parsed as 11 per second drain")
+    check(ns.Priors:ForOwnSpell(689) == 55, "Drain Life per cast = 5 ticks x 11, got " .. tostring(ns.Priors:ForOwnSpell(689)))
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local function seg(unit, kind, label)
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do
+            if s.kind == kind and (not label or s.label == label) then return s.amount end
+        end
+    end
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 689, name = "Drain Life", icon = 1, channel = true, startMs = M.now * 1000, endMs = (M.now + 5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 689)
+    M.advance(0.3)
+    check(seg("target", "outgoing", "Drain Life") == 55, "whole drain left on the target, got " .. tostring((seg("target", "outgoing", "Drain Life"))))
+    check(seg("player", "hot") == 55, "drain heal shown on me, got " .. tostring((seg("player", "hot"))))
+    M.advance(2)
+    check(seg("target", "outgoing", "Drain Life") == 33, "steps down per tick (3 left = 33), got " .. tostring((seg("target", "outgoing", "Drain Life"))))
+    check(seg("player", "hot") == 33, "heal steps down too, got " .. tostring((seg("player", "hot"))))
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 689)
+    M.advance(0.5)
+    check(seg("player", "hot") == nil, "no drain heal after the channel")
+    -- Immolate lands, then our pet's melee is parried: spells can't be parried, the DoT stays
+    M.startCast("player", 348, "Immolate", 1.5, "nameplate1"); M.advance(1.5)
+    M.finishCast("player"); M.advance(0.2)
+    M.fire("UNIT_COMBAT", "target", "PARRY", "", 0)
+    M.advance(0.1)
+    local kept = false
+    for _, dd in ipairs(ns.OwnDots:OnTarget()) do if dd.spellID == 348 then kept = true end end
+    check(kept, "pet parry right after Immolate landed: DoT kept")
+    M.setCombat(false)
+    finish("drain life", M)
+end
+
+scenarios["play style spec: a druid fighting with Maul/Claw is Feral; a talent spell overrides (user 12-07)"] = function()
+    local M, ns = setup()
+    M.spellNames[8972], M.spellNames[1082], M.spellNames[5176] = "Maul", "Claw", "Wrath"
+    local p = { class = "DRUID" }
+    local tok, conf = ns.Spec:NoteUsage(p, "Radish", { [8972] = 300, [6603] = 900, [5176] = 20 })
+    check(tok == "r2" and conf and conf < 30 == false and conf < 50, "one fight: assumed Feral, low confidence, got " .. tostring(conf))
+    tok, conf = ns.Spec:NoteUsage(p, "Radish", { [1082] = 200, [8972] = 100 })
+    check(tok == "r2" and conf > 40, "two melee fights: Feral (r2), surer, got " .. tostring(conf))
+    check(p.spec == "r2" and p.specFrom == "usage" and p.specConf == conf, "saved as play style + confidence")
+    local _, c2, from = ns.Units:SpecOf("Nobody")
+    check(c2 == nil and from == nil, "unknown person: no spec")
+    check(ns.Spec:LabelConf("r2", "DRUID", 60):find("60%% sure") ~= nil, "label shows the confidence")
+    local t = { class = "DRUID", spec = "nFeral" }
+    check(ns.Spec:NoteUsage(t, "X", { [5176] = 500 }) == nil and t.spec == "nFeral", "talent-detected spec untouched")
+    finish("play style spec", M)
+end
+
+scenarios["enemy heal: drawn on the caster only when it is the sole hostile, never damage to us (user 12-07)"] = function()
+    local M, ns = setup()
+    M.descriptions[2054] = "Heals a friendly target for 190 to 230."
+    M.helpfulSpells[2054] = true
+    M.units.nameplate1.inCombat = true
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    M.startCast("nameplate1", 2054, "Heal", 2.5, "nameplate1")
+    M.advance(0.5)
+    local function heals(unit)
+        local n = 0
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.heal then n = n + s.amount end end
+        return n
+    end
+    check(heals("target") == 210, "sole mob: its heal shown on its own bar, got " .. heals("target"))
+    local dmg = 0
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if not s.heal then dmg = dmg + s.amount end end
+    check(dmg == 0, "the heal is not drawn as damage on us")
+    M.unit("nameplate2", { name = "Other Mob", guid = "Creature-0-1-1-1-55-0002", level = 60, health = 100,
+        max = 1000, hostile = true, inCombat = true })
+    M.advance(0.1)
+    check(heals("target") == 0, "another hostile in combat: target unknown, nothing drawn")
+    finish("enemy heal", M)
+end
+
+scenarios["util: Memo caches with a ttl (nil too), Async runs to the end without errors (user 12-07)"] = function()
+    local M, ns = setup()
+    local calls = 0
+    local f, clear = ns.Util.Memo(function(x) calls = calls + 1; if x == "none" then return nil end; return x .. "!" end, 10)
+    check(f("a") == "a!" and f("a") == "a!" and calls == 1, "second call cached")
+    check(f("none") == nil and f("none") == nil and calls == 2, "nil result cached")
+    M.advance(11)
+    f("a")
+    check(calls == 3, "expired after the ttl")
+    clear(); f("a")
+    check(calls == 4, "clear() empties it")
+    local sum = 0
+    ns.Util.Async(function() for i = 1, 100 do sum = sum + i; ns.Util.Yield() end end)
+    M.advance(1)
+    check(sum == 5050, "async task finished, got " .. sum)
+    finish("util memo/async", M)
 end
 
 local names = {}

@@ -358,7 +358,7 @@ Share.newKeys = {} -- [sender] = new keys added this session
 
 ---------------------------------------------------------------- who may send / how much
 
-local function baseName(n) return n and (n:match("^([^%-]+)") or n) end
+local baseName = ns.Util.BaseName
 
 local guild = {} -- [base name] = true, from the roster (GUILD_ROSTER_UPDATE)
 ns:On("GUILD_ROSTER_UPDATE", function()

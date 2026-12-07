@@ -562,7 +562,7 @@ function Inspector:Header(mode, s)
     if mode.people and s.class then
         local sp, from = ns.EnemyPower:SpellPower(s.savedName or s.name, s.class, s.level)
         line2[#line2 + 1] = string.format("spell power ~%d (%s)", sp, from == "player" and "learned from their hits"
-            or "estimated for class and level")
+            or from == "gear" and "their gear" or "estimated for class and level")
     end
     local samples = 0
     for _, r in ipairs(s.rows) do samples = samples + (r.total or 0) end
@@ -629,6 +629,13 @@ function Inspector:TooltipLines(r, mode, s, detail)
                     line("The average doesn't fit one hit (several hits or targets per cast)", nil, 0.85, 0.6, 0.4)
                 end
             end
+            local sp, from = EP:SpellPower(s and (s.savedName or s.name), s and s.class, s and s.level)
+            if s and from ~= "guess" then
+                local gear = rank.kind == "h" and ns.PlayerModel and ns.PlayerModel:Gear(s.savedName or s.name)
+                local pw = rank.kind == "h" and ((gear and gear.heal and gear.heal > 0) and gear.heal or sp * 1.4) or sp
+                line(string.format("Their %s: ~%d (%s)", power, pw, from == "gear" and "inspected gear" or "learned"),
+                    nil, 0.85, 0.85, 0.85)
+            end
             if typical then
                 line(string.format("Typical at level %d in levelling gear: ~%d", s.level, typical), nil, 0.6, 0.6, 0.6)
             end
@@ -644,9 +651,13 @@ function Inspector:TooltipLines(r, mode, s, detail)
                 line(what, fmt(w.hit), 0.85, 0.85, 0.85)
                 line(string.format("  (%d weapon dps + %d attack power / 14) x %.1fs speed", w.dps, w.ap, w.speed),
                     nil, 0.6, 0.6, 0.6)
-                line(string.format("  estimate for a level %d %s in levelling gear", w.level,
-                    (s and s.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[s.class]) or "player"),
-                    nil, 0.6, 0.6, 0.6)
+                if w.fromGear or w.apFromGear then
+                    line("  from their inspected gear", nil, 0.6, 0.6, 0.6)
+                else
+                    line(string.format("  estimate for a level %d %s in levelling gear", w.level,
+                        (s and s.class and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[s.class]) or "player"),
+                        nil, 0.6, 0.6, 0.6)
+                end
             end
             if w.pct then line("x " .. w.pct .. "% (tooltip)", fmt(w.total), 0.85, 0.85, 0.85)
             else line("+ bonus from the tooltip", "+" .. fmt(w.bonus), 0.85, 0.85, 0.85) end
@@ -681,7 +692,9 @@ function Inspector:TooltipLines(r, mode, s, detail)
     end
     if mode and mode.people and s and s.class and id then
         local _, _, own = EP:Raw(id, predictSrc(s))
-        line("Prediction uses " .. (own and "their learned spell power" or "the gear estimate for their level"), nil, 0.6, 0.6, 0.6)
+        local _, from = EP:SpellPower(s.savedName or s.name, s.class, s.level)
+        line("Prediction uses " .. (own and "their learned spell power" or from == "gear" and "their inspected gear"
+            or "the gear estimate for their level"), nil, 0.6, 0.6, 0.6)
     end
     line(r.key, nil, 0.4, 0.4, 0.4)
     return L
@@ -843,7 +856,7 @@ function Inspector:Build()
     opt:SetPoint("RIGHT", raw, "LEFT", -4, 0)
 
     -- row 2: filters (which ones depends on the tab)
-    local function className(c) return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or c end
+    local className = ns.Util.ClassName
     self.dd = {
         class = self:Dropdown(f, 130, "Class", "class", function()
             local set = {}

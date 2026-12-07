@@ -31,6 +31,7 @@ function Inspect:Want(unit)
     if not unit or not UnitExists(unit) or InCombatLockdown() then return end
     local S = ns.Secret
     if S.Bool(UnitIsPlayer(unit)) ~= true or S.Bool(UnitIsUnit(unit, "player")) ~= false then return end
+    if S.Bool(UnitCanAttack("player", unit)) ~= false then return end -- enemy players can't be inspected
     local name = ns.Util.FullName(unit)
     if not name or queued[name] then return end
     local p = ns.Units:Ally(name) or ns.Units:Player(name)
@@ -63,34 +64,49 @@ local function tooltipStats(link, acc)
     acc.tsp, acc.theal, acc.tap = acc.tsp + sp, acc.theal + heal, acc.tap + ap
 end
 
-local function read(unit)
-    local acc = { sp = 0, heal = 0, ap = 0, tsp = 0, theal = 0, tap = 0, items = 0, ilvl = 0 }
+-- One item's stats into acc. Tooltip and item-info reads on items the client hasn't cached are slow, so
+-- items are read in an ns.Util.Async task within a frame budget, never all at once (user 12-07: a lag spike on each inspect).
+local function readItem(link, slot, acc)
     local getStats = (C_Item and C_Item.GetItemStats) or GetItemStats
-    for _, slot in ipairs(SLOTS) do
-        local link = ns.Secret.Str(GetInventoryItemLink(unit, slot))
-        if link then
-            acc.items = acc.items + 1
-            local ok, stats = pcall(getStats, link)
-            if ok and type(stats) == "table" then
-                for k, v in pairs(stats) do
-                    v = tonumber(v) or 0
-                    if k:find("SPELL_POWER") or k:find("SPELL_DAMAGE") then acc.sp = acc.sp + v end
-                    if k:find("SPELL_POWER") or k:find("HEALING") then acc.heal = acc.heal + v end
-                    if k:find("ATTACK_POWER") then acc.ap = acc.ap + v end
-                    if k == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then
-                        if slot == 16 then acc.mhdps = v elseif slot == 18 then acc.rdps = v end
-                    end
-                end
+    acc.items = acc.items + 1
+    local ok, stats = pcall(getStats, link)
+    if ok and type(stats) == "table" then
+        for k, v in pairs(stats) do
+            v = tonumber(v) or 0
+            if k:find("SPELL_POWER") or k:find("SPELL_DAMAGE") then acc.sp = acc.sp + v end
+            if k:find("SPELL_POWER") or k:find("HEALING") then acc.heal = acc.heal + v end
+            if k:find("ATTACK_POWER") then acc.ap = acc.ap + v end
+            if k == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then
+                if slot == 16 then acc.mhdps = v elseif slot == 18 then acc.rdps = v end
             end
-            tooltipStats(link, acc)
-            local lv = C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(link)
-            acc.ilvl = acc.ilvl + (tonumber(lv) or 0)
         end
     end
-    if acc.items == 0 then return nil end
-    -- the stat table and the equip-effect text can both carry the same bonus: take the larger, never the sum
-    return { sp = math.max(acc.sp, acc.tsp), heal = math.max(acc.heal, acc.theal), ap = math.max(acc.ap, acc.tap),
-        mhdps = acc.mhdps, rdps = acc.rdps, ilvl = math.floor(acc.ilvl / acc.items + 0.5), items = acc.items, t = time() }
+    tooltipStats(link, acc)
+    local lv = C_Item and C_Item.GetDetailedItemLevelInfo and C_Item.GetDetailedItemLevelInfo(link)
+    acc.ilvl = acc.ilvl + (tonumber(lv) or 0)
+end
+
+--- Reads `unit`'s gear over several frames; done(gear) gets the result (nil = no items). The links are
+--- taken now (cheap, and the inspect data may be cleared right after); the items are read later.
+local function read(unit, done)
+    local links = {}
+    for _, slot in ipairs(SLOTS) do
+        local link = ns.Secret.Str(GetInventoryItemLink(unit, slot))
+        if link then links[#links + 1] = { link = link, slot = slot } end
+    end
+    if #links == 0 then done(nil); return end
+    local acc = { sp = 0, heal = 0, ap = 0, tsp = 0, theal = 0, tap = 0, items = 0, ilvl = 0 }
+    ns.Util.Async(function()
+        for _, it in ipairs(links) do
+            readItem(it.link, it.slot, acc)
+            ns.Util.Yield() -- frame budget used up: continue next frame
+        end
+        if acc.items == 0 then done(nil); return end
+        -- the stat table and the equip-effect text can both carry the same bonus: take the larger, never the sum
+        done({ sp = math.max(acc.sp, acc.tsp), heal = math.max(acc.heal, acc.theal), ap = math.max(acc.ap, acc.tap),
+            mhdps = acc.mhdps, rdps = acc.rdps, ilvl = math.floor(acc.ilvl / acc.items + 0.5), items = acc.items,
+            t = time() })
+    end)
 end
 
 local function step()
@@ -113,21 +129,46 @@ ns:On("INSPECT_READY", function(guid)
     if not busy or (guid and busy.guid and ns.Secret.Str(guid) ~= busy.guid) then return end
     local job = busy
     busy = nil
-    local ok, gear = pcall(read, job.unit)
-    if ClearInspectPlayer then ClearInspectPlayer() end
-    if not ok then
-        ns.Log:Warn("inspect", job.name, "read failed:", tostring(gear))
-        return
-    end
-    if not gear then
-        ns.Log:Info("learn", "inspect", job.name, "no items readable")
-        return
-    end
-    local p = recordOf(job.name, job.unit)
-    if p then p.gear = gear end
-    ns.Log:Info("learn", "inspect", job.name, "items=" .. gear.items, "sp=" .. gear.sp, "heal=" .. gear.heal,
-        "ap=" .. gear.ap, "mhdps=" .. tostring(gear.mhdps), "ilvl=" .. gear.ilvl)
+    local ok, err = pcall(read, job.unit, function(gear)
+        if not gear then
+            ns.Log:Info("learn", "inspect", job.name, "no items readable")
+            return
+        end
+        local p = recordOf(job.name, job.unit)
+        if p then p.gear = gear end
+        ns.Log:Info("learn", "inspect", job.name, "items=" .. gear.items, "sp=" .. gear.sp, "heal=" .. gear.heal,
+            "ap=" .. gear.ap, "mhdps=" .. tostring(gear.mhdps), "ilvl=" .. gear.ilvl)
+    end)
+    -- the player's own Inspect window may be using the data
+    if ClearInspectPlayer and not (InspectFrame and InspectFrame:IsShown()) then ClearInspectPlayer() end
+    if not ok then ns.Log:Warn("inspect", job.name, "read failed:", tostring(err)) end
 end)
+
+--- Our own gear, same reading as for others: chars[me].gear (My characters tab, player model). Out of combat,
+--- at login and when equipment changes.
+local function readMine()
+    if InCombatLockdown() then return end
+    local me = ns.Util.FullName("player")
+    local chars = ns.store and ns.store.chars
+    if not me or not chars then return end
+    pcall(read, "player", function(gear)
+        if not gear then return end
+        chars[me] = chars[me] or {}
+        local old = chars[me].gear
+        chars[me].gear = gear
+        if not old or old.sp ~= gear.sp or old.heal ~= gear.heal or old.ap ~= gear.ap or old.ilvl ~= gear.ilvl then
+            ns.Log:Info("learn", "own gear", me, "items=" .. gear.items, "sp=" .. gear.sp, "heal=" .. gear.heal,
+                "ap=" .. gear.ap, "mhdps=" .. tostring(gear.mhdps), "rdps=" .. tostring(gear.rdps), "ilvl=" .. gear.ilvl)
+        end
+    end)
+end
+local mineDue
+local function wantMine()
+    if mineDue then return end
+    mineDue = true
+    C_Timer.After(2, function() mineDue = nil; readMine() end) -- item links settle after the change
+end
+ns:On("PLAYER_EQUIPMENT_CHANGED", wantMine)
 
 local function wantGroup()
     local n = GetNumGroupMembers and GetNumGroupMembers() or 0
@@ -138,8 +179,9 @@ end
 ns:On("ID_LOGIN", function()
     ns.Util.Ticker("inspect", 1, step)
     wantGroup()
+    wantMine()
 end)
 ns:On("GROUP_ROSTER_UPDATE", wantGroup)
-ns:On("PLAYER_REGEN_ENABLED", wantGroup)
+ns:On("PLAYER_REGEN_ENABLED", function() ns.Util.Later("inspect:group", wantGroup); wantMine() end)
 ns:On("PLAYER_TARGET_CHANGED", function() Inspect:Want("target") end)
 ns:On("UPDATE_MOUSEOVER_UNIT", function() Inspect:Want("mouseover") end)

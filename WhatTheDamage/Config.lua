@@ -173,8 +173,26 @@ ns:On("ADDON_LOADED", function(name)
     ns.db = db.profile
     if ns.devInstall then ns.db.devMode = true end -- deployed by deploy.bat: always the developer's install
     ns.store = db
+    -- one log per character (easy to debug after playing several): db.log is the current character's,
+    -- the others wait in db.logs[name] = { lines, t } until that character logs in again
+    local me = (ns.Util.FullName and ns.Util.FullName("player")) or ns.Secret.Str(UnitName("player"))
+    if me then
+        db.logs = db.logs or {}
+        if db.logOwner and db.logOwner ~= me then
+            db.logs[db.logOwner] = { lines = db.log, t = time() }
+            db.log = db.logs[me] and db.logs[me].lines or {}
+            db.logs[me] = nil
+            -- keep the 12 most recently played characters' logs
+            local names = {}
+            for n in pairs(db.logs) do names[#names + 1] = n end
+            table.sort(names, function(a, b) return (db.logs[a].t or 0) > (db.logs[b].t or 0) end)
+            for i = 13, #names do db.logs[names[i]] = nil end
+        end
+        db.logOwner = me
+    end
     ns.Log:Attach(db.log)
-    ns.Log:Note("core", "==== session start: WhatTheDamage v" .. ns.version .. " build " .. tostring(ns.build) .. " ====")
+    ns.Log:Note("core", "==== session start: WhatTheDamage v" .. ns.version .. " build " .. tostring(ns.build)
+        .. " char " .. tostring(db.logOwner) .. " ====")
     ns.Log:Note("core", "loaded", ns.version, "secretAPI=" .. tostring(ns.Secret.supported),
         "build=" .. ns.Secret.DescribeReturns(GetBuildInfo))
     ns:Fire("ID_READY")

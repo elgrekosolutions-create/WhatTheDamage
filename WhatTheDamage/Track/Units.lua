@@ -167,7 +167,7 @@ for i = 1, 4 do NAME_TOKENS[#NAME_TOKENS + 1] = "party" .. i end
 for i = 1, 40 do NAME_TOKENS[#NAME_TOKENS + 1] = "raid" .. i end
 for i = 1, 40 do NAME_TOKENS[#NAME_TOKENS + 1] = "nameplate" .. i end
 
-local function baseName(n) return n and (n:match("^([^%-]+)") or n) end
+local baseName = ns.Util.BaseName
 
 --- token, guid for a unit named `name`, or nil. Second return when nil: true if the target's name was
 --- readable and is NOT `name` (the cast definitely went elsewhere), false if we can't tell.
@@ -218,10 +218,12 @@ end
 
 --- Name part of an enemy player's learned keys: "Name@<spec>" once their spec is known, so data
 --- learned in a new spec is kept apart from the old one. Reads fall back to the plain name.
---- Spec token of any person (enemy player or ally), or nil.
+--- Spec of any person (enemy player or ally): token, confidence 0-100, source ("talent" | "usage"), or nil.
+--- Usage specs are assumptions from the abilities they fight with (Spec:NoteUsage).
 function Units:SpecOf(name)
     local p = name and (self:Player(name) or self:Ally(name))
-    return p and p.spec
+    if not (p and p.spec) then return nil end
+    return p.spec, p.specConf or ns.Spec.CONF_TALENT, p.specFrom or "talent"
 end
 
 function Units:PlayerKey(name)
@@ -249,7 +251,7 @@ local function enemySpec(unit, spellID)
     local tok = sname and ns.Spec:TokenForSpell(p.class, sname)
     if tok and tok ~= p.spec then
         ns.Log:Info("spec", "enemy spec:", name, p.class, tostring(p.spec), "->", tok, "(" .. sname .. ")")
-        p.spec = tok
+        p.spec, p.specFrom, p.specConf = tok, nil, nil -- a talent beats play style (Spec:NoteUsage)
     end
 end
 ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID) enemySpec(unit, spellID) end)
@@ -366,7 +368,7 @@ function Units:ResetAllyCasts()
     return u
 end
 ns:On("GROUP_ROSTER_UPDATE", rememberGroup)
-ns:On("PLAYER_REGEN_ENABLED", rememberGroup)
+ns:On("PLAYER_REGEN_ENABLED", function() ns.Util.Later("units:group", rememberGroup) end)
 ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(unit); rememberPlayer(unit) end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) nameplates[unit] = nil end)
 function Units:Nameplates()

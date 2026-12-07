@@ -39,8 +39,12 @@ ns.Estimator:Register({
                     local amount = perTick * ticks * stacks
                     if unit == "player" then amount = amount * ctx.factor end
                     local r, g, b, a, icon = ns.Colors:ForDot(d)
-                    ns.Estimator:Segment(out, amount, conf, "dot:" .. tostring(d.origin), d.name, r, g, b, a, icon,
+                    local seg = ns.Estimator:Segment(out, amount, conf, "dot:" .. tostring(d.origin), d.name, r, g, b, a, icon,
                         amount / ticks / interval)
+                    -- bar order: oldest leftmost (UI/Overlay); applied = expiry - duration when both are known
+                    if seg and type(d.expirationTime) == "number" and type(d.duration) == "number" and d.duration > 0 then
+                        seg.t = d.expirationTime - d.duration
+                    end
                 end
             end
         end

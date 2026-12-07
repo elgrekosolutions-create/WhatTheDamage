@@ -185,6 +185,12 @@ function OwnDots:Remove(key, why)
 end
 
 --- Most recently cast own DoT within `window` seconds (to match a miss report to it).
+--- Physical DoT (Rend, Garrote): can be dodged/parried/blocked. `key` comes from Recent().
+function OwnDots:IsPhysical(key)
+    local d = dots[key]
+    return d ~= nil and ns.Priors:SchoolOf(d.spellID) == "Physical"
+end
+
 function OwnDots:Recent(window)
     local best
     local now = GetTime()

@@ -27,8 +27,9 @@ local SP_MAX = 1500
 local BAND = 5
 
 -- { level, total spell power } for a pure caster in typical levelling gear (see header). Unconfirmed.
--- Level 40 = ~120 (player data 2026-12-02); the other points are the older guess, kept rising.
-local SP_CURVE = { { 1, 0 }, { 10, 12 }, { 20, 65 }, { 30, 90 }, { 40, 120 }, { 50, 140 }, { 60, 170 } }
+-- Character-sheet value (user 12-07: druid ~200 at 45 = pure caster ~250 with DRUID 0.8). The older ~120 at 40
+-- came from item stats read on inspect, which read low (same druid: items 117, sheet 200). 50-60 extrapolated.
+local SP_CURVE = { { 1, 0 }, { 10, 15 }, { 20, 70 }, { 30, 140 }, { 40, 215 }, { 45, 250 }, { 50, 285 }, { 60, 360 } }
 -- healing gear carries ~40% more healing power than damage gear carries spell power (player data 2026-12-02)
 local HEAL_MULT = 1.4
 -- { level, attack power } of a melee class in levelling gear. Level 40 = ~350 (player data 2026-12-02);
@@ -112,25 +113,26 @@ function EP:PriorSP(level, class)
     return sp
 end
 
---- Spell power of a caster. Returns value, source ("player" | "guess").
+--- Spell power of a caster. Returns value, source ("player" learned | "gear" inspected | "guess").
 function EP:SpellPower(name, class, level)
     local prior = self:PriorSP(level, class)
     -- inspected gear (Track/Inspect): their real spell power from items is the starting point
     local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
-    if gear and gear.sp then prior = gear.sp end
+    local fallback = "guess"
+    if gear and gear.sp then prior, fallback = gear.sp, "gear" end
     -- an ally whose spell power we solved from our own count of their casts (DamageMeter learnAllies)
     if name and ns.Units:Ally(name) then
         local k = "sp:ally:" .. name
         local e = ns.store.samples[k]
         if e and e.n > 0 then return ns.Samples:Expected(k, prior + 1) - 1, "player" end
-        return prior, "guess"
+        return prior, fallback
     end
     -- this spec's value once learned, else the player's older (pre-spec) value
     for _, k in ipairs(name and { ns.Units:PlayerKey(name), name } or {}) do
         local e = ns.store.samples["sp:plr:" .. k]
         if e and e.n > 0 then return ns.Samples:Expected("sp:plr:" .. k, prior + 1) - 1, "player" end
     end
-    return prior, "guess"
+    return prior, fallback
 end
 
 --- Class "done" modifier at a level band (1 = as predicted).
@@ -155,6 +157,8 @@ function EP:WeaponParts(name, class, level, ranged)
     local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
     local gdps = gear and (ranged and gear.rdps or (not ranged and gear.mhdps))
     if gdps and gdps > 0 then t.dps, t.fromGear = gdps, true end
+    -- inspected attack power from items, on top of half the level guess (their stats)
+    if gear and gear.ap and gear.ap > 0 then t.ap, t.apFromGear = gear.ap + t.ap * 0.5, true end
     t.hit = (t.dps + t.ap / 14) * t.speed
     local e = not ranged and name and ns.store.samples["melee:name:" .. name]
     if e and e.n > 0 then
@@ -173,8 +177,7 @@ function EP:AttackPower(name, class, level)
     if t.learned and t.learnedHit then
         return math.max(0, (t.learnedHit / t.speed - t.dps) * 14), "learned"
     end
-    local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
-    if gear and gear.ap and gear.ap > 0 then return gear.ap + prior * 0.5, "gear" end
+    if t.apFromGear then return t.ap, "gear" end
     return prior, "estimate"
 end
 

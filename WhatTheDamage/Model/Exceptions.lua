@@ -130,7 +130,11 @@ end
 
 for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ID_SPEC_CHANGED", "SPELLS_CHANGED", "PLAYER_TALENT_UPDATE",
     "ID_SPELL_FIRST_SEEN", "ID_CONFIG_CHANGED", "PLAYER_REGEN_ENABLED" }) do
-    ns:On(ev, function() Exceptions:Refresh(ev) end)
+    ns:On(ev, function()
+        -- a settings change applies at once; event bursts (login, combat end) run once, a frame later
+        if ev == "ID_CONFIG_CHANGED" then Exceptions:Refresh(ev) return end
+        ns.Util.Later("exceptions", function() Exceptions:Refresh(ev) end)
+    end)
 end
 
 ns.Estimator:Register({

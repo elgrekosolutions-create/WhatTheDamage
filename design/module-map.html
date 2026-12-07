@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WhatTheDamage module map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: engineering reference, calm and exact.
+   IDEA: a transit network map: layers are lines, modules are stations, dependencies are the routes.
+   PICTURE: the layered module map itself, click a station to light its routes.
+   COLOUR and TYPE: deep green ground, lime-white, coral only for wrong-way dependencies; Inter Tight + Inter.
+   LAYOUT: finding on top, the map full width, then libraries, hubs, wrong-way list, perf/dedup notes. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1714);--ink:light-dark(#10201c,#e6f0ec);--mut:light-dark(#5b6d67,#93a8a0);
+--line:light-dark(#d5e0dc,#24372f);--green:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--box:light-dark(#f1f6f4,#13231e);--sel:light-dark(#00463c,#bfe39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+header{background:var(--green);color:var(--lime)}
+h1{font:700 clamp(30px,4.4vw,46px)/1.05 "Inter Tight",sans-serif;margin:0 0 12px;text-wrap:balance}
+h2{font:700 26px/1.15 "Inter Tight",sans-serif;margin:0 0 14px}
+.lede{max-width:70ch;margin:0;color:#cfe6d6}
+.figs{display:flex;flex-wrap:wrap;gap:12px 40px;margin-top:22px;border-top:1px solid #2f6b5f;padding-top:16px}
+.figs b{display:block;font:700 30px/1.1 "Inter Tight",sans-serif;color:#fff}.figs span{font-size:13px;color:#b9d8c4}
+.figs .bad b{color:var(--coral)}
+.mapgrid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+@media(max-width:900px){.mapgrid{grid-template-columns:minmax(0,1fr)}}
+.map{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.map svg{display:block;width:100%;min-width:760px;height:auto}
+.panel{border:1px solid var(--line);border-radius:10px;padding:16px;position:sticky;top:16px}
+@media(max-width:900px){.panel{position:static}}
+.panel h3{font:700 20px/1.2 "Inter Tight",sans-serif;margin:0 0 4px}
+.panel .meta{color:var(--mut);font-size:13px;margin:0 0 10px}
+.panel ul{margin:4px 0 12px;padding-left:18px;font-size:14px}.panel li{margin:1px 0}
+.panel .k{font-size:13px;font-weight:600;margin-top:8px}
+.hint{color:var(--mut);font-size:14px;margin:8px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:var(--mut);margin:0 0 10px}
+.legend i{display:inline-block;width:22px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mut);font-size:13px}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:32px}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;background:var(--box);border:1px solid var(--line);margin:1px 3px 1px 0}
+.bad{color:var(--coral)}
+.note{max-width:75ch}
+button.mod{all:unset}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<header class="band"><div class="wrap">
+<h1>WhatTheDamage: 63 modules, 13 dependencies pointing the wrong way</h1>
+<p class="lede">Every Lua file of the addon and which other files it calls, extracted from the code (<code>ns.X</code> uses), as of 2026-12-07. Layers run from the libraries at the bottom up to the UI; a dependency should only point down.</p>
+<div class="figs" id="figs"></div>
+</div></header>
+
+<section class="band"><div class="wrap">
+<div class="legend"><span><i style="background:var(--sel)"></i>uses (selected module)</span><span><i style="background:var(--mut)"></i>used by (selected module)</span><span><i style="background:var(--coral)"></i>wrong way: a lower layer uses a higher one</span><span>box size = lines of code</span></div>
+<div class="mapgrid">
+<div class="map"><svg id="map" role="img" aria-label="Layered map of the addon's modules: libraries at the bottom, then foundation, data, tracking, model, predictors, sources and UI at the top, with the 13 wrong-way dependencies drawn in coral."></svg></div>
+<aside class="panel" id="panel"></aside>
+</div>
+<p class="hint">Click a module to show what it uses and what uses it. Click empty space to clear.</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap two">
+<div><h2>Libraries (third-party)</h2><table class="stack"><thead><tr><th>Library</th><th>What for</th><th>Used by</th></tr></thead><tbody id="libs"></tbody></table>
+<p class="hint">Plus the WoW client API (C_Spell, C_DamageMeter, C_NamePlate, unit and aura functions), which every layer calls through <code>Util/Secret</code> guards.</p></div>
+<div><h2>Most used modules</h2><table class="stack"><thead><tr><th>Module</th><th>Layer</th><th class="n">Used by</th><th class="n">Uses</th></tr></thead><tbody id="hubs"></tbody></table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap two">
+<div><h2 class="bad">Wrong-way dependencies</h2><table class="stack"><thead><tr><th>From</th><th>To</th><th>Why it matters</th></tr></thead><tbody id="bad"></tbody></table></div>
+<div class="note"><h2>Performance and duplication pass (12-07)</h2>
+<p><b>Done.</b> <code>ns.Util.Memo</code> (cache any function with a TTL), <code>ns.Util.Async</code> + <code>Yield</code> (work spread over frames, 3 ms budget), <code>ns.Util.Later</code> (bursts of re-detection events run once, a frame later). Gear reading, spec, talent effects, weapon speeds, frame positions and group scans no longer all run in the frame combat ends. Shared helpers moved to Core: <code>SpellName</code> (cached), <code>BaseName</code>, <code>Median</code>, <code>ClassName</code>, replacing copies in 9 files.</p>
+<p><b>Measured</b> (perf logs, this week): in combat the bar redraw averages 0.3 ms per tick (worst 2 ms). Out of combat the worst were post-fight jobs 7 ms, gear reading 6 ms (now spread), combat end 5.4 ms (now spread) and login 17 ms (once).</p>
+<p><b>Next candidates.</b> OwnDots and OwnHots track casts the same way (prune, apply order, recipient matching): one shared tracker. Three per-module prune loops (Casts, OwnDots, OwnHots). About 8 hand-made caches that could become <code>Memo</code>. The wrong-way dependencies on the left.</p></div>
+</div></section>
+
+<script>
+{
+const M = [{"id":"Core.lua","n":"Core","L":"Foundation","loc":273,"out":["Util/Log.lua","Util/Perf.lua","Util/Secret.lua"],"libs":[]},{"id":"Build.lua","n":"Build","L":"Foundation","loc":3,"out":[],"libs":[]},{"id":"Util/Secret.lua","n":"Secret","L":"Foundation","loc":61,"out":[],"libs":[]},{"id":"Util/Log.lua","n":"Log","L":"Foundation","loc":91,"out":["Config.lua","Util/Secret.lua"],"libs":[]},{"id":"Util/Perf.lua","n":"Perf","L":"Foundation","loc":134,"out":["Config.lua","Core.lua","Util/Log.lua"],"libs":[]},{"id":"Data/Defaults.lua","n":"Defaults","L":"Data","loc":78,"out":[],"libs":[]},{"id":"Data/Priors.lua","n":"Priors","L":"Data","loc":454,"out":["Config.lua","Data/Seed.lua","Model/Mitigation.lua","Model/Samples.lua","Util/Secret.lua"],"libs":[]},{"id":"Data/Seed.lua","n":"Seed","L":"Data","loc":1212,"out":[],"libs":[]},{"id":"Data/SpellRanks.lua","n":"SpellRanks","L":"Data","loc":861,"out":[],"libs":[]},{"id":"Data/SpellSpeed.lua","n":"SpellSpeed","L":"Data","loc":302,"out":[],"libs":[]},{"id":"Data/TalentTrees.lua","n":"TalentTrees","L":"Data","loc":51,"out":[],"libs":[]},{"id":"Data/SpellTrees.lua","n":"SpellTrees","L":"Data","loc":1184,"out":["Data/TalentTrees.lua"],"libs":[]},{"id":"Data/TalentMods.lua","n":"TalentMods","L":"Data","loc":93,"out":[],"libs":[]},{"id":"Data/Modifiers.lua","n":"Modifiers","L":"Data","loc":15,"out":[],"libs":[]},{"id":"Config.lua","n":"Config","L":"Foundation","loc":212,"out":["Build.lua","Core.lua","Data/Defaults.lua","Data/Seed.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Units.lua","n":"Units","L":"Track","loc":397,"out":["Config.lua","Core.lua","Track/Spec.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Spec.lua","n":"Spec","L":"Track","loc":355,"out":["Config.lua","Core.lua","Data/SpellTrees.lua","Data/TalentTrees.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Health.lua","n":"Health","L":"Track","loc":52,"out":["Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Range.lua","n":"Range","L":"Track","loc":80,"out":["Config.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Casts.lua","n":"Casts","L":"Track","loc":1034,"out":["Config.lua","Core.lua","Data/Priors.lua","Data/SpellSpeed.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Range.lua","Track/Swing.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Auras.lua","n":"Auras","L":"Track","loc":162,"out":["Core.lua","Data/Modifiers.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/OwnDots.lua","n":"OwnDots","L":"Track","loc":263,"out":["Config.lua","Core.lua","Data/Priors.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/OwnHots.lua","n":"OwnHots","L":"Track","loc":148,"out":["Core.lua","Data/Priors.lua","Track/Auras.lua","Track/Casts.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Misses.lua","n":"Misses","L":"Track","loc":78,"out":["Config.lua","Core.lua","Track/Casts.lua","Track/OwnDots.lua","Track/Swing.lua","Util/Log.lua","Util/Perf.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Swing.lua","n":"Swing","L":"Track","loc":231,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Judgement.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Judgement.lua","n":"Judgement","L":"Track","loc":134,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/Samples.lua","Track/Swing.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/AuraDelta.lua","n":"AuraDelta","L":"Track","loc":107,"out":["Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Ticks.lua","n":"Ticks","L":"Track","loc":87,"out":["Config.lua","Data/Priors.lua","Model/Samples.lua","Track/OwnDots.lua","Track/OwnHots.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Track/Inspect.lua","n":"Inspect","L":"Track","loc":187,"out":["Config.lua","Core.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Mitigation.lua","n":"Mitigation","L":"Model","loc":235,"out":["Config.lua","Data/Modifiers.lua","Data/Priors.lua","Model/EnemyPower.lua","Model/Samples.lua","Track/Auras.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/EnemyPower.lua","n":"EnemyPower","L":"Model","loc":458,"out":["Config.lua","Data/Priors.lua","Data/SpellRanks.lua","Model/Calibrate.lua","Model/PlayerModel.lua","Model/Samples.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/PlayerModel.lua","n":"PlayerModel","L":"Model","loc":329,"out":["Config.lua","Core.lua","Data/Priors.lua","Data/SpellTrees.lua","Data/TalentMods.lua","Data/TalentTrees.lua","Model/EnemyPower.lua","Model/Samples.lua","Track/Spec.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Calibrate.lua","n":"Calibrate","L":"Model","loc":139,"out":["Config.lua","Data/Priors.lua","Model/EnemyPower.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Units.lua","Util/Log.lua"],"libs":[]},{"id":"Model/Samples.lua","n":"Samples","L":"Model","loc":310,"out":["Config.lua","Core.lua","Model/Providers/Players.lua","Track/Spec.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Prune.lua","n":"Prune","L":"Model","loc":132,"out":["Config.lua","Core.lua","Model/Samples.lua","Util/Log.lua"],"libs":[]},{"id":"Model/Attribution.lua","n":"Attribution","L":"Model","loc":87,"out":["Config.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Auras.lua","Track/Health.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Colors.lua","n":"Colors","L":"Model","loc":110,"out":["Config.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Estimator.lua","n":"Estimator","L":"Model","loc":87,"out":["Model/Mitigation.lua","Model/Samples.lua","UI/Preview.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Providers/Casts.lua","n":"Casts","L":"Providers","loc":328,"out":["Config.lua","Data/Priors.lua","Model/Colors.lua","Model/EnemyPower.lua","Model/Estimator.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Casts.lua","Track/Judgement.lua","Track/Swing.lua","Track/Units.lua","UI/Overlay.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Providers/Autos.lua","n":"Autos","L":"Providers","loc":57,"out":["Config.lua","Data/Priors.lua","Model/Colors.lua","Model/Estimator.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Casts.lua","Track/Swing.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Providers/Dots.lua","n":"Dots","L":"Providers","loc":52,"out":["Config.lua","Data/Priors.lua","Model/Colors.lua","Model/Estimator.lua","Model/Samples.lua","Track/Auras.lua"],"libs":[]},{"id":"Model/Providers/Melee.lua","n":"Melee","L":"Providers","loc":60,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/Colors.lua","Model/Estimator.lua","Model/Mitigation.lua","Model/Providers/Players.lua","Model/Samples.lua","Track/Casts.lua","Track/Units.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Providers/OwnDots.lua","n":"OwnDots","L":"Providers","loc":40,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/Colors.lua","Model/Estimator.lua","Model/Samples.lua","Track/OwnDots.lua","Track/Ticks.lua","Track/Units.lua"],"libs":[]},{"id":"Model/Providers/OwnHots.lua","n":"OwnHots","L":"Providers","loc":38,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/Estimator.lua","Model/Samples.lua","Track/OwnHots.lua","Track/Ticks.lua"],"libs":[]},{"id":"Model/Providers/Players.lua","n":"Players","L":"Providers","loc":213,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/Colors.lua","Model/EnemyPower.lua","Model/Estimator.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Casts.lua","Track/Units.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Exceptions.lua","n":"Exceptions","L":"Model","loc":149,"out":["Config.lua","Core.lua","Model/Estimator.lua","Track/Spec.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Model/Exceptions/Bloom.lua","n":"Bloom","L":"Model","loc":28,"out":["Config.lua","Model/Estimator.lua","Model/Exceptions.lua","Track/OwnHots.lua"],"libs":[]},{"id":"Model/Exceptions/Ignite.lua","n":"Ignite","L":"Model","loc":28,"out":["Config.lua","Data/Priors.lua","Model/Estimator.lua","Model/Exceptions.lua","Model/Mitigation.lua","Model/Samples.lua","Track/Casts.lua"],"libs":[]},{"id":"Source/DamageMeter.lua","n":"DamageMeter","L":"Source","loc":846,"out":["Build.lua","Config.lua","Core.lua","Data/Priors.lua","Model/Calibrate.lua","Model/EnemyPower.lua","Model/Mitigation.lua","Model/PlayerModel.lua","Model/Samples.lua","Track/Casts.lua","Track/Judgement.lua","Track/Misses.lua","Track/Spec.lua","Track/Swing.lua","Track/Units.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"Source/Share.lua","n":"Share","L":"Source","loc":491,"out":["Config.lua","Core.lua","Model/Samples.lua","Util/Log.lua","Util/Secret.lua"],"libs":["AceComm-3.0","LibDeflate","LibSerialize"]},{"id":"Probe.lua","n":"Probe","L":"UI","loc":118,"out":["Build.lua","Config.lua","Core.lua","Model/Mitigation.lua","Track/Auras.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"UI/Widgets.lua","n":"Widgets","L":"UI","loc":112,"out":["Config.lua"],"libs":[]},{"id":"UI/StandaloneBar.lua","n":"StandaloneBar","L":"UI","loc":32,"out":["UI/Widgets.lua"],"libs":[]},{"id":"UI/Overlay.lua","n":"Overlay","L":"UI","loc":787,"out":["Config.lua","Core.lua","Model/Estimator.lua","Track/Casts.lua","Track/OwnDots.lua","Track/OwnHots.lua","Track/Units.lua","UI/StandaloneBar.lua","Util/Log.lua","Util/Secret.lua"],"libs":[]},{"id":"UI/LogWindow.lua","n":"LogWindow","L":"UI","loc":103,"out":["Build.lua","Config.lua","Core.lua","Model/Samples.lua","Probe.lua","Source/DamageMeter.lua","UI/Options.lua","UI/Widgets.lua","Util/Log.lua","Util/Perf.lua"],"libs":[]},{"id":"UI/Explorer.lua","n":"Explorer","L":"UI","loc":626,"out":["Config.lua","Core.lua","Data/Priors.lua","Model/EnemyPower.lua","Model/Samples.lua","Track/Spec.lua","Track/Units.lua","UI/LogWindow.lua","UI/Options.lua","UI/Widgets.lua"],"libs":[]},{"id":"UI/Inspector.lua","n":"Inspector","L":"UI","loc":1256,"out":["Config.lua","Core.lua","Data/Priors.lua","Data/SpellRanks.lua","Data/SpellTrees.lua","Data/TalentTrees.lua","Model/Calibrate.lua","Model/EnemyPower.lua","Model/PlayerModel.lua","Track/Spec.lua","Track/Units.lua","UI/Explorer.lua","UI/Options.lua","UI/Widgets.lua","Util/Secret.lua"],"libs":[]},{"id":"UI/MainButton.lua","n":"MainButton","L":"UI","loc":9,"out":["UI/MinimapButton.lua"],"libs":[]},{"id":"UI/MinimapButton.lua","n":"MinimapButton","L":"UI","loc":87,"out":["Config.lua","UI/Inspector.lua","UI/LogWindow.lua","UI/Options.lua"],"libs":["LibDataBroker-1.1"]},{"id":"UI/Preview.lua","n":"Preview","L":"UI","loc":75,"out":["Config.lua","Model/Colors.lua","Model/Estimator.lua","UI/Options.lua","Util/Secret.lua"],"libs":["AceConfigDialog-3.0"]},{"id":"UI/NameInput.lua","n":"NameInput","L":"UI","loc":41,"out":["Util/Log.lua"],"libs":["AceGUI-3.0"]},{"id":"UI/Options.lua","n":"Options","L":"UI","loc":311,"out":["Config.lua","Core.lua","Source/Share.lua","UI/Preview.lua","Util/Log.lua"],"libs":["AceConfigDialog-3.0"]},{"id":"Slash.lua","n":"Slash","L":"UI","loc":60,"out":["Config.lua","Model/Exceptions.lua","Model/Samples.lua","Probe.lua","Source/DamageMeter.lua","Source/Share.lua","Track/Spec.lua","UI/Explorer.lua","UI/Inspector.lua","UI/LogWindow.lua","UI/Options.lua","Util/Log.lua","Util/Perf.lua"],"libs":[]}];
+const LAYERS = [
+ ['UI','UI and commands'],['Source','Data sources'],['Providers','Predictors'],['Model','Model'],
+ ['Track','Tracking'],['Data','Static data'],['Foundation','Foundation'],['Libs','Libraries']];
+const LIBS = {'AceComm-3.0':'Addon messages (data sharing)','LibSerialize':'Serialize shared data','LibDeflate':'Compress shared data',
+ 'AceConfigDialog-3.0':'Options pages','AceGUI-3.0':'Option widgets','LibDataBroker-1.1':'Minimap / broker button',
+ 'LibStub':'Library loader','CallbackHandler-1.0':'Events for the Ace libraries'};
+const order = Object.fromEntries(LAYERS.map((l,i)=>[l[0],LAYERS.length-1-i]));
+const byId = Object.fromEntries(M.map(m=>[m.id,m]));
+const libUsers = {};
+for (const m of M) for (const l of m.libs) (libUsers[l] ||= []).push(m.id);
+const libNodes = Object.keys(LIBS).map(l=>({id:'lib:'+l,n:l.replace('-1.0','').replace('-1.1','').replace('-3.0',''),L:'Libs',loc:60,out:[],libs:[]}));
+for (const m of M) m.lib = m.libs.map(l=>'lib:'+l);
+const all = M.concat(libNodes);
+const nodes = Object.fromEntries(all.map(m=>[m.id,m]));
+const usedBy = {}; for (const m of M) for (const o of m.out.concat(m.lib)) (usedBy[o] ||= []).push(m.id);
+const wrong = []; for (const m of M) for (const o of m.out) if (order[byId[o].L] > order[m.L]) wrong.push([m.id,o]);
+const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const LW = 118, W = 1240, BW = 108, GAP = 8, ROWH = 34, PAD = 12;
+const pos = {}; let y = PAD; const bands = [];
+for (const [L,label] of LAYERS) {
+  const list = all.filter(m=>m.L===L);
+  let x = LW, rows = 1;
+  for (const m of list) {
+    const w = Math.max(64, Math.min(BW+40, 56 + Math.sqrt(m.loc)*2.2));
+    if (x + w > W - PAD) { x = LW; rows++; }
+    pos[m.id] = {x, y: y + (rows-1)*ROWH + 8, w, h: 24};
+    x += w + GAP;
+  }
+  const h = rows*ROWH + 16; bands.push({L,label,y,h}); y += h + 6;
+}
+const H = y + PAD;
+const svg = document.getElementById('map');
+svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+function path(a,b){const p=pos[a],q=pos[b];const x1=p.x+p.w/2,y1=p.y+(q.y>p.y?p.h:0),x2=q.x+q.w/2,y2=q.y+(q.y>p.y?0:q.h);const my=(y1+y2)/2;return `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`}
+let sel = null;
+function draw(){
+  let s = `<defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L8,4L0,8z" fill="context-stroke"/></marker></defs>`;
+  for (const b of bands) s += `<rect x="0" y="${b.y}" width="${W}" height="${b.h}" fill="var(--box)" opacity="${b.L==='Libs'?0.55:0.9}"/><text x="12" y="${b.y+22}" font-size="13" font-weight="600" fill="currentColor">${b.label}</text>`;
+  for (const [a,b] of wrong) s += `<path d="${path(a,b)}" fill="none" stroke="var(--coral)" stroke-width="${sel&&sel!==a&&sel!==b?1:1.8}" opacity="${sel&&sel!==a&&sel!==b?0.35:0.95}" marker-end="url(#ah)"/>`;
+  if (sel) {
+    const m = nodes[sel];
+    for (const o of (m.out||[]).concat(m.lib||[])) s += `<path d="${path(sel,o)}" fill="none" stroke="var(--sel)" stroke-width="1.6" marker-end="url(#ah)"/>`;
+    for (const u of usedBy[sel]||[]) s += `<path d="${path(u,sel)}" fill="none" stroke="var(--mut)" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ah)"/>`;
+  }
+  const lit = new Set(sel ? [sel, ...((nodes[sel].out||[]).concat(nodes[sel].lib||[])), ...(usedBy[sel]||[])] : []);
+  for (const m of all) {
+    const p = pos[m.id], on = m.id===sel, dim = sel && !lit.has(m.id);
+    s += `<g class="node" data-id="${esc(m.id)}" style="cursor:pointer" opacity="${dim?0.35:1}"><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="5" fill="${on?'var(--sel)':'var(--bg)'}" stroke="${on?'var(--sel)':'var(--line)'}" stroke-width="1.2"/><text x="${p.x+p.w/2}" y="${p.y+16}" font-size="11.5" text-anchor="middle" fill="${on?'var(--bg)':'currentColor'}">${esc(m.n)}</text></g>`;
+  }
+  svg.innerHTML = s;
+  const panel = document.getElementById('panel');
+  if (!sel) { panel.innerHTML = `<h3>No module selected</h3><p class="meta">Click any box on the map.</p><p style="font-size:14px">The coral lines are the ${wrong.length} wrong-way dependencies: a lower layer reaching up. Everything else points down.</p>`; return; }
+  const m = nodes[sel];
+  const li = a => a.length ? `<ul>${a.map(x=>`<li>${esc(x.replace('lib:',''))}</li>`).join('')}</ul>` : `<p class="meta">none</p>`;
+  panel.innerHTML = `<h3>${esc(m.n)}</h3><p class="meta">${esc(m.id.startsWith('lib:')?'library':m.id)} · ${esc(LAYERS.find(l=>l[0]===m.L)[1])}${m.id.startsWith('lib:')?'':' · '+m.loc+' lines'}</p>`+
+   (m.id.startsWith('lib:')?`<p style="font-size:14px">${esc(LIBS[m.n]||LIBS[m.id.slice(4)]||'')}</p>`:`<div class="k">Uses (${(m.out||[]).length + (m.lib||[]).length})</div>${li((m.out||[]).concat(m.lib||[]))}`)+
+   `<div class="k">Used by (${(usedBy[sel]||[]).length})</div>${li(usedBy[sel]||[])}`;
+}
+svg.addEventListener('click', e => { const g = e.target.closest('.node'); sel = g ? (g.dataset.id===sel?null:g.dataset.id) : null; draw(); });
+draw();
+const fanIn = id => (usedBy[id]||[]).length;
+document.getElementById('figs').innerHTML = [
+ [M.length,'modules (Lua files)'],[M.reduce((a,m)=>a+m.out.length,0),'module-to-module dependencies'],
+ [Object.keys(LIBS).length,'third-party libraries'],[wrong.length,'wrong-way dependencies','bad']]
+ .map(([v,t,c])=>`<div class="${c||''}"><b>${v}</b><span>${t}</span></div>`).join('');
+document.getElementById('libs').innerHTML = Object.entries(LIBS).map(([l,w])=>`<tr><td>${esc(l)}</td><td>${esc(w)}</td><td>${(libUsers[l]||[]).map(f=>`<span class="tag">${esc(f.split('/').pop().replace('.lua',''))}</span>`).join('') || '<span style="color:var(--mut)">other libraries</span>'}</td></tr>`).join('');
+document.getElementById('hubs').innerHTML = M.slice().sort((a,b)=>fanIn(b.id)-fanIn(a.id)).slice(0,12)
+ .map(m=>`<tr><td>${esc(m.n)}</td><td>${esc(LAYERS.find(l=>l[0]===m.L)[1])}</td><td class="n">${fanIn(m.id)}</td><td class="n">${m.out.length}</td></tr>`).join('');
+const WHY = {
+ 'Data/Priors.lua':'static data computes armor and reads learned samples: tooltip parsing can\'t be tested without the model',
+ 'Track/Casts.lua':'event tracking reads armor and learned samples: tracking and modelling mixed',
+ 'Track/Swing.lua':'swing timer computes weapon hits through the model',
+ 'Track/Judgement.lua':'reads learned seal values while tracking',
+ 'Track/Ticks.lua':'learns tick values directly (should hand them to the model)',
+ 'Model/Samples.lua':'the sample store updates a predictor\'s index on every write',
+ 'Model/Estimator.lua':'the estimator asks the options preview for example bars',
+ 'Model/Providers/Casts.lua':'a predictor reads the overlay\'s HP-snapshot time'};
+document.getElementById('bad').innerHTML = wrong.map(([a,b])=>`<tr><td>${esc(a.split('/').pop().replace('.lua',''))}</td><td>${esc(b.split('/').pop().replace('.lua',''))}</td><td>${esc(WHY[a]||'')}</td></tr>`).join('');
+}
+</script>
+</body></html>

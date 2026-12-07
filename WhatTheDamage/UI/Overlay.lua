@@ -346,8 +346,20 @@ function Overlay:Update(key)
     for _, s in ipairs(segs) do
         if s.lock and not s.heal and not s.spacer then n = n + 1; order[n] = s; anyLock = true end
     end
+    local first = n + 1
     for _, s in ipairs(segs) do if not (s.lock and not s.heal) and not s.spacer then n = n + 1; order[n] = s end end
     for i = n + 1, #order do order[i] = nil end
+    -- the rest: newest next to the HP edge, oldest leftmost (user 12-07). Start time = cast start / DoT
+    -- applied; segments without one (next auto, mob melee, other players) count as now. Insertion sort:
+    -- stable (equal times keep provider order), no closure or table per redraw.
+    local now = GetTime()
+    for i = first + 1, n do
+        local s = order[i]
+        local t = s.t or now
+        local j = i - 1
+        while j >= first and (order[j].t or now) < t do order[j + 1] = order[j]; j = j - 1 end
+        order[j + 1] = s
+    end
     -- which hits are pinned now; one that was pinned last time and is gone = it landed
     local pins, prev = o.pinsB or {}, o.pins or {}
     o.pinsB, o.pins = prev, pins
@@ -375,11 +387,44 @@ function Overlay:Update(key)
             lb:SetValue(UnitHealth(unit))
             o.locked = true
             if not Overlay.lockSince[unit] then Overlay.lockSince[unit] = GetTime() end
+            if unit == "target" and not o.plate and ns.db.devMode then
+                -- draw order at each HP snapshot (user 12-07: ran ahead with a bolt in flight + Drain Soul)
+                local parts = {}
+                for i = 1, n do
+                    local s = order[i]
+                    parts[#parts + 1] = (s.spacer and "spacer" or s.lock and "PIN " or "") .. (s.label or "?") .. "=" .. s.amount
+                end
+                ns.Log:Info("hit", "snapshot", table.concat(parts, " < "))
+            end
         end
         anchor = lb:GetStatusBarTexture()
     else
         o.locked = false
         Overlay.lockSince[unit] = nil
+    end
+    -- absorb shields (Sacrifice, Power Word: Shield): damage eats the shield before HP (log 12-07: shown
+    -- coming off HP). The total is secret: a hidden StatusBar holding it extends RIGHT from the HP edge and
+    -- the damage chain starts at its far end, so only damage beyond the shield reaches the HP fill. The part
+    -- over the shield shows the shield being used up; past the bar's right edge the ghost clips it.
+    if UnitGetTotalAbsorbs and not o.healOnly then
+        local absorbs = UnitGetTotalAbsorbs(unit)
+        if type(absorbs) ~= "nil" then -- type() is safe on secret values
+            local ab = o.absorbBar
+            if not ab then
+                ab = CreateFrame("StatusBar", nil, o.ghost)
+                ab:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+                ab:SetStatusBarColor(0, 0, 0, 0)
+                ab:EnableMouse(false)
+                o.absorbBar = ab
+            end
+            ab:ClearAllPoints()
+            ab:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 0, 0)
+            ab:SetPoint("BOTTOMLEFT", anchor, "BOTTOMRIGHT", 0, 0)
+            ab:SetWidth(width)
+            ab:SetMinMaxValues(0, maxHP)
+            ab:SetValue(absorbs)
+            anchor = ab:GetStatusBarTexture()
+        end
     end
     -- tiny hits (raid bosses): skip segments under minSegPx. Needs a readable max HP; when it's
     -- secret, the last readable one for this bar (cleared on target change) is used, else draw all.
@@ -697,7 +742,7 @@ ns:On("ID_CONFIG_CHANGED", function(path)
     end
 end)
 
-ns:On("PLAYER_REGEN_ENABLED", resyncAll)
+ns:On("PLAYER_REGEN_ENABLED", function() ns.Util.Later("overlay:resync", resyncAll) end)
 -- pet bars drawn in the wrong place (user 12-06): re-log their rect + frame chain each fight (devMode)
 ns:On("PLAYER_REGEN_DISABLED", function()
     if not ns.db.devMode then return end

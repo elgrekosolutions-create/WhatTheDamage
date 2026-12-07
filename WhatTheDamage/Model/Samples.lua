@@ -164,11 +164,7 @@ local OUTLIER_STREAK = 3     -- consecutive same-direction outliers = real chang
 local function median(e)
     local vals = {}
     for i = 1, math.min(e.n, RING) do vals[#vals + 1] = e.ring[i] end
-    table.sort(vals)
-    local m = #vals
-    if m == 0 then return nil end
-    if m % 2 == 1 then return vals[(m + 1) / 2] end
-    return (vals[m / 2] + vals[m / 2 + 1]) / 2
+    return ns.Util.Median(vals)
 end
 
 --- "ok" | "reject"

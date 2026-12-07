@@ -70,16 +70,21 @@ end
 local function ownDest(rec)
     local s = ownSent
     local tok, guid
-    if s and GetTime() - s.t <= SENT_WINDOW and s.name then
+    local S = ns.Secret
+    local fresh = s and GetTime() - s.t <= SENT_WINDOW
+    local harmful = rec.spellID and C_Spell.IsSpellHarmful and S.Bool(C_Spell.IsSpellHarmful(rec.spellID))
+    if harmful == false and Casts.SelfCast(fresh and s or nil) then
+        -- the player's self-cast key was held (their binding: Alt by default), or auto self-cast with nobody
+        -- healable targeted: it lands on us, whatever SENT's (often unreadable) name says (user 12-06)
+        tok, guid = "player", S.Str(UnitGUID("player"))
+    elseif fresh and s.name then
         tok, guid = ns.Units:ResolveName(s.name)
     else
         -- no readable cast target (names are secret in instance combat): it went to our target as it is
         -- NOW, so pin that; a target switch mid-cast must not move it (log 20:59 Stockade, Starfire)
         -- Only when the spell fits the target (harmful -> hostile, helpful -> friendly); else the old
         -- fallbacks decide (a heal with a hostile target goes to us / the mouseover).
-        local S = ns.Secret
         if not UnitExists("target") then return end
-        local harmful = rec.spellID and C_Spell.IsSpellHarmful and S.Bool(C_Spell.IsSpellHarmful(rec.spellID))
         local hostile = S.Bool(UnitCanAttack("player", "target"))
         if hostile == nil or (harmful == false) == hostile then return end
         tok, guid = "target", S.Str(UnitGUID("target"))
@@ -101,10 +106,30 @@ local function ownDest(rec)
 end
 Casts.OwnDest = ownDest
 
+--- Does a helpful cast right now go to us? The self-cast modifier held (the player's own binding, read from
+--- their settings via IsModifiedClick: Alt by default, changeable or off), or the "Auto Self Cast" option
+--- with no target we can assist (friendly NPCs usually can't be healed). `sent` = the cast's SENT record
+--- (its modifier state at the key press; instants reach ownDest a frame later).
+function Casts.SelfCast(sent)
+    local S = ns.Secret
+    if sent and sent.selfKey ~= nil then
+        if sent.selfKey then return true end
+    elseif IsModifiedClick and S.Bool(IsModifiedClick("SELFCAST")) then
+        return true
+    end
+    local auto = GetCVarBool and GetCVarBool("autoSelfCast")
+    if auto then
+        local assist = UnitExists("target") and S.Bool(UnitCanAssist("player", "target"))
+        if not assist then return true end
+    end
+    return false
+end
+
 ns:On("UNIT_SPELLCAST_SENT", function(unit, target)
     if unit ~= "player" then return end
     local name = ns.Secret.Str(target)
-    ownSent = { name = (name and name ~= "") and name or nil, t = GetTime() }
+    local selfKey = IsModifiedClick and ns.Secret.Bool(IsModifiedClick("SELFCAST"))
+    ownSent = { name = (name and name ~= "") and name or nil, t = GetTime(), selfKey = selfKey == true }
 end)
 
 local function newRec(unit)
@@ -165,8 +190,11 @@ local lastChannel -- { id, name, t, rec } of our last ended channel
 local missiles = {}
 -- Ended channels whose last missiles are still flying (kept on the bar until tailUntil).
 local tails = {}
-local ownInstant = {} -- our harmful instants on the target (learned to hit at once): { t, name }
-local INSTANT_WINDOW = 0.3
+-- HITSCAN = no travel time: the hit lands the moment the cast ends (Immolate, Corruption, Moonfire, melee).
+-- Not about cast time: hitscan spells may have a cast bar. "instant" stays reserved for 0 cast time
+-- (rec.instant = a cast with no START event). Data/SpellSpeed.lua lists them as `hitscan[id]` (user 12-07).
+local ownHitscan = {} -- our harmful hitscan spells on the target (hit at cast end): { t, name }
+local HITSCAN_WINDOW = 0.3
 
 local function channelChild(childID, parentID)
     local map = ns.store and ns.store.channelChild
@@ -319,14 +347,14 @@ local function finish(unit, landed, eventSpellID)
     local cap = ns.db and ns.db.travelTime or 0
     local learned = rec.spellID and ns.store and ns.store.travel[rec.spellID]
     local nextSwing = unit == "player" and rec.spellID and ns.Swing:IsNextSwing(rec.spellID)
-    local instant = learned and learned.n >= 3 and learned.avg < 0.08 and not nextSwing
+    local hitscan = learned and learned.n >= 3 and learned.avg < 0.08 and not nextSwing
     -- the client's own data (Data/SpellSpeed.lua): no projectile = hits on cast, whatever was learned (the hit's
     -- health change often never reaches us, and a later one taught Moonfire a fake 0.5-1.5 s flight, log 12-06);
-    -- a real projectile is never "instant" (a learned ~0 flight was someone else's hit)
+    -- a real projectile is never hitscan (a learned ~0 flight was someone else's hit)
     local SS = ns.SpellSpeed
     if rec.spellID and SS then
-        if SS.instant[rec.spellID] and not nextSwing then instant = true
-        elseif SS.speed[rec.spellID] then instant = false end
+        if SS.hitscan[rec.spellID] and not nextSwing then hitscan = true
+        elseif SS.speed[rec.spellID] then hitscan = false end
     end
     -- our own non-damage casts (Blink, Food) never "hit" anything: don't wait for one (log23)
     local waits = true
@@ -340,8 +368,8 @@ local function finish(unit, landed, eventSpellID)
         if waits and (nextSwing or (maxRange and maxRange <= 5)) then
             waits = false
             if not ns.Swing:IsNextSwing(rec.spellID) then
-                ownInstant[#ownInstant + 1] = { t = rec.landedT, name = rec.name }
-                if #ownInstant > 8 then table.remove(ownInstant, 1) end
+                ownHitscan[#ownHitscan + 1] = { t = rec.landedT, name = rec.name }
+                if #ownHitscan > 8 then table.remove(ownHitscan, 1) end
             end
         end
         if waits and harmful then
@@ -349,11 +377,11 @@ local function finish(unit, landed, eventSpellID)
             rec.band = ns.Range:Band()
         end
     end
-    if unit == "player" and instant and waits then
-        ownInstant[#ownInstant + 1] = { t = rec.landedT, name = rec.name }
-        if #ownInstant > 8 then table.remove(ownInstant, 1) end
+    if unit == "player" and hitscan and waits then
+        ownHitscan[#ownHitscan + 1] = { t = rec.landedT, name = rec.name }
+        if #ownHitscan > 8 then table.remove(ownHitscan, 1) end
     end
-    if cap > 0 and not instant and waits then
+    if cap > 0 and not hitscan and waits then
         rec.flightUntil = rec.landedT + cap
         rec.victim = rec.friendly and "target" or "player"
         inflight[#inflight + 1] = rec
@@ -461,14 +489,7 @@ local BAND_MIN_N = 3       -- delays in a band before its own median is used
 local OUTLIER_MIN_N = 5    -- delays in a band before outliers are rejected
 local OUTLIER_ABS = 0.2    -- s: a delay this far off the band median (and 50% off) is a missed/late update
 
-local function median(t)
-    local c = {}
-    for i = 1, #t do c[i] = t[i] end
-    table.sort(c)
-    local n = #c
-    if n == 0 then return nil end
-    return n % 2 == 1 and c[(n + 1) / 2] or (c[n / 2] + c[n / 2 + 1]) / 2
-end
+local median = ns.Util.Median
 
 local function priorSpeed(spellID)
     local name = spellID and C_Spell and C_Spell.GetSpellName and ns.Secret.Str(C_Spell.GetSpellName(spellID))
@@ -689,8 +710,8 @@ local function onHealth(unit)
         end
     end
     if unit == "target" then
-        while ownInstant[1] and now - ownInstant[1].t > INSTANT_WINDOW do table.remove(ownInstant, 1) end
-        if ownInstant[1] then offer("instant", ownInstant[1], now - ownInstant[1].t) end
+        while ownHitscan[1] and now - ownHitscan[1].t > HITSCAN_WINDOW do table.remove(ownHitscan, 1) end
+        if ownHitscan[1] then offer("hitscan", ownHitscan[1], now - ownHitscan[1].t) end
         for _, rec in ipairs(inflight) do
             if rec.unit == "player" and rec.victim == unit and not rec.hitT then
                 local learnedExp = Casts:TravelOf(rec.spellID, rec.band)
@@ -719,8 +740,8 @@ local function onHealth(unit)
             if r.tailUntil then r.tailUntil = math.max(r.tailUntil, (r.fired and r.fired[#r.fired] or now) + r.flyObs + 0.1) end
         end
         learnTravel(m.id, m.name, delay, m.band)
-    elseif bestKind == "instant" then
-        table.remove(ownInstant, 1)
+    elseif bestKind == "hitscan" then
+        table.remove(ownHitscan, 1)
         if ns.db.devMode and m then
             ns.Log:Info("travel", "health change credited to our", best.name or "?", "not a missile")
         end
@@ -728,6 +749,13 @@ local function onHealth(unit)
     -- someone else's damage (allies, DoTs, regen): pinned segments must re-snapshot HP, or the chain
     -- (and a hardcast segment queued behind it) lags at the old HP edge (user 12-06)
     if unit == "target" and not bestKind then ns:Fire("ID_FOREIGN_HEALTH", unit) end
+    if unit == "target" and ns.db.devMode and (#inflight > 0 or bestKind) then
+        -- which of our hits a target health change went to (user 12-07: bar ran ahead with Shadow Bolt in
+        -- flight while Drain Soul channelled)
+        local age = bestKind == "cast" and best.landedT and (now - best.landedT) or (bestKind == "missile" and m and now - m.t)
+        ns.Log:Info("hit", "target health ->", bestKind or "foreign (re-snapshot)",
+            best and best.name or "", age and string.format("age=%.2fs", age) or "", "inflight=" .. #inflight)
+    end
     if #inflight == 0 then return end
     for i = #inflight, 1, -1 do
         local rec = inflight[i]

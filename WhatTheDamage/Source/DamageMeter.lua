@@ -702,6 +702,7 @@ local function learnAllies(sessionType, fightDuration)
             board[#board + 1] = { name = full, dmg = total(guid, "DamageDone"), heal = total(guid, "HealingDone") }
             local who = ns.Units:Ally(full)
             local learned, perCast, firstSight = 0, 0, 0
+            local usage = {} -- [spellID] = this fight's amount (play style spec)
             for _, t in ipairs(types) do
                 local dmType = Enum.DamageMeterType and Enum.DamageMeterType[t[1]]
                 local ok, src = pcall(C_DamageMeter.GetCombatSessionSourceFromType, sessionType, dmType, guid)
@@ -730,6 +731,7 @@ local function learnAllies(sessionType, fightDuration)
                             -- their whole fight's damage -> spell power (casts must fit the fight: PlayerModel)
                             if t[4] == "allyfight:" and not pet then ns.PlayerModel:NoteFight(full, id, amount, rateSecs) end
                             learned = learned + 1
+                            if not pet then usage[id] = (usage[id] or 0) + amount end
                             local casts = ns.Units:AllyCasts(full, id)
                             if casts > 0 then
                                 local sane, est = ns.EnemyPower:AllySane(id, full, amount / casts)
@@ -746,6 +748,7 @@ local function learnAllies(sessionType, fightDuration)
                     end
                 end
             end
+            if who and ns.Spec.NoteUsage then ns.Spec:NoteUsage(who, full, usage) end
             if learned > 0 or firstSight > 0 then
                 ns.Log:Info("learn", "ally", full, "spells=" .. learned, "perCast=" .. perCast,
                     "baseline=" .. firstSight, string.format("fight=%.0fs", fightDuration))

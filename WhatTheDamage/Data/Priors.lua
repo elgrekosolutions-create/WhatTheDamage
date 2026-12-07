@@ -104,13 +104,17 @@ local function parseDescription(spellID)
             end
         end
         -- heals: "Heals the target for 32 over 12 sec." / "Heals ... for 93 to 107 and another 98 over 21 sec."
-        local isHeal = text:find("[Hh]eal") ~= nil and not dotAmt
+        local isHeal = text:find("[Hh]eal") ~= nil and not dotAmt and not text:find("[Tt]ransfers %d+ health")
         local hotAmt, hotOver
         if isHeal then hotAmt, hotOver = text:match("(%d+)%s+[%a ]-over (%d+%.?%d*) sec") end
         -- shields: "Draws on the soul ... absorbing 48 damage. Lasts 30 sec."
         local shieldAmt = text:match("[Aa]bsorb%a*%s+(%d+)%s+[%a ]-damage")
         local shieldOver = shieldAmt and text:match("[Ll]asts (%d+%.?%d*) sec")
-        local school = ns.Priors.ParseSchool(text)
+        -- drains: "Transfers 11 health every 1 second from the target to the caster." (Drain Life):
+        -- each tick damages the target and heals us by the same amount
+        local drainAmt = text:match("[Tt]ransfers (%d+) health every")
+        if drainAmt and not direct then direct = tonumber(drainAmt) end
+        local school = ns.Priors.ParseSchool(text) or (drainAmt and "Shadow" or nil)
         if direct or dotAmt or hotAmt or shieldAmt or school then
             -- weapon-based: the number is a bonus on top of a weapon hit ("increases ranged damage by 70")
             local weapon = text:find("[Rr]anged damage") or text:find("[Ww]eapon damage") or text:find("[Mm]elee damage")
@@ -129,7 +133,7 @@ local function parseDescription(spellID)
                 -- Holy Strike's weapon share is Holy too (in game 12-03): no armor on any of it
                 wschool = wsch,
                 ranged = weapon ~= nil and text:find("[Rr]anged") ~= nil,
-                every = every, dot = tonumber(dotAmt), over = tonumber(over),
+                every = every, dot = tonumber(dotAmt), over = tonumber(over), drain = drainAmt ~= nil,
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
                 shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
         end
@@ -268,7 +272,7 @@ Priors.CHANNEL_BASE = {
 function Priors:ChannelBase(spellID)
     local d = parseDescription(spellID)
     local text = self:DescriptionText(spellID)
-    local tip = text and tonumber(text:match("for (%d+%.?%d*) sec"))
+    local tip = text and tonumber(text:match("for (%d+%.?%d*) sec") or (d and d.drain and text:match("[Ll]asts (%d+%.?%d*) sec")))
     local seen = ns.store and ns.store.channelBase and ns.store.channelBase[spellID]
     local base = math.max(self.CHANNEL_BASE[spellID] or 0, seen or 0, tip or 0, d and d.over or 0)
     return base > 0 and base or nil
@@ -293,6 +297,12 @@ function Priors:ChannelHits(spellID)
     return math.max(1, math.floor(base / every + 0.5))
 end
 
+--- Drain channel (Drain Life): its damage ticks heal the caster too.
+function Priors:IsDrain(spellID)
+    local d = parseDescription(spellID)
+    return d ~= nil and d.drain == true
+end
+
 --- Damage per second of our channel from its tooltip, or nil.
 function Priors:ChannelRate(spellID)
     local d = parseDescription(spellID)
@@ -305,6 +315,7 @@ end
 function Priors:ForOwnSpell(spellID)
     local d = parseDescription(spellID)
     if not d then return nil end
+    if d.drain then return self:ChannelFull(spellID) end -- per tick in the text, per cast here
     local total = (d.direct or 0) + (d.dot or 0)
     return total > 0 and total or nil
 end
@@ -416,6 +427,12 @@ end
 function Priors:OwnHot(spellID)
     local d = parseDescription(spellID)
     if d and d.heal and d.hot and d.hotOver then return d.hot, d.hotOver end
+end
+
+--- Direct heal of a spell ("Heals ... for 93 to 107"), from the tooltip, or nil. Mob heals: no spell power.
+function Priors:DirectHeal(spellID)
+    local d = parseDescription(spellID)
+    if d and d.heal and d.direct and d.direct > 0 then return d.direct end
 end
 
 --- Our absorb shield: amount and duration from the tooltip, or nil.

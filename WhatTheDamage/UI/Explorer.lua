@@ -39,16 +39,9 @@ local COLS = {
     { id = "age",   label = "Last seen", width = 80, num = true },
 }
 
-local function spellName(id)
-    id = tonumber(id)
-    if not id then return nil end
-    if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
-    return GetSpellInfo and (GetSpellInfo(id))
-end
+local spellName = ns.Util.SpellName
 
-local function className(token)
-    return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[token]) or token
-end
+local className = ns.Util.ClassName
 
 --- Turn a sample key into display parts: ability name, group label, class token (for colour).
 local describeBase

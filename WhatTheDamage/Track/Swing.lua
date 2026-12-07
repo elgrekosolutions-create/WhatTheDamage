@@ -55,10 +55,7 @@ function Swing:RangedSpeed()
     return speedCache.ranged
 end
 
-local function spellName(id)
-    local info = id and C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
-    return info and ns.Secret.Str(info.name)
-end
+local function spellName(id) return ns.Util.SpellName(id) end
 
 --- A melee-range spell of ours to range-check auto-attack with (an on-next-swing one we know).
 function Swing:MeleeRangeSpell()
@@ -163,7 +160,7 @@ local function refresh()
     ns.Priors:OwnWeaponHit(false); ns.Priors:OwnWeaponHit(true)
     scanSeal()
 end
-ns:On("PLAYER_REGEN_ENABLED", refresh)
+ns:On("PLAYER_REGEN_ENABLED", function() ns.Util.Later("swing", refresh) end)
 ns:On("ID_READY", refresh)
 -- shifting resets the swing timer: the next target hit soon after is the new form's first swing
 ns:On("UPDATE_SHAPESHIFT_FORM", function()

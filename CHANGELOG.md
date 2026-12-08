@@ -3,6 +3,8 @@
 Newest first. Changes go under `## Unreleased` as they are made. Every deploy builds `releases/next/` from it;
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
+## Unreleased
+
 ## 1.10.0
 - Hover preview works on #showtooltip macros too.
 - Fixed: hovering talent-granted spells (Arcane Blast, Arcane Wrath and others) now previews their damage too.

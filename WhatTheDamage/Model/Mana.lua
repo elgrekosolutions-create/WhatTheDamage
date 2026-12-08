@@ -4,7 +4,8 @@
 --   Regen effects that multiply our mana regeneration (tooltips, reference/forever/spells.tsv):
 --     Evocation  "your mana regeneration is active and increased by 1500%" while channeling (8 s)
 --     Innervate  "Increases the target's Mana regeneration by 400% ... Lasts 20 sec."
---   amount = our regen per second (GetManaRegen, cached while readable) x (1 + %/100) x seconds left.
+--   amount = what it ADDS: (our regen x (1 + %/100) - the regen we get anyway) x seconds left; regen = GetManaRegen
+--   cached while readable and NOT while a boost runs (it reads boosted then: log 12-09, Innervate ~25x).
 --   Evocation: our channel in progress (Casts). Innervate: our own cast on us (ID_CAST_LANDED), or seen on us by
 --   an out-of-combat aura scan (another druid's; in combat auras are unreadable).
 --   Hovered items / spells (UI/AbilityTooltip): mana potions and gems ("Restores 140 to 180 mana"), Life Tap
@@ -25,16 +26,41 @@ local function desc(id)
     return id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
 end
 
---- Our mana regeneration per second while not casting (last readable value).
+local castRegenCache
+local boosted -- forward: the regen multiplier (Innervate, Evocation) on us now, 1 = none
+
+--- Our mana regeneration per second while not casting, and while casting (last readable values).
+--- While Innervate / Evocation runs, GetManaRegen may read the BOOSTED rate (retail includes buffs; Forever
+--- UNCONFIRMED): then the rate read before the boost is kept (log 12-09: Innervate x5 on an already x5 rate = ~25x).
+--- Never read before (rare): the live value. The live value during a boost is logged once to settle it.
+local loggedBoost
 function Mana:Regen()
     if GetManaRegen then
-        local base = ns.Secret.Num((GetManaRegen()))
-        if base and base > 0 then regenCache = base end
+        local base, casting = GetManaRegen()
+        base, casting = ns.Secret.Num(base), ns.Secret.Num(casting)
+        local mult = boosted()
+        if mult == 1 or not regenCache then
+            if base and base > 0 then regenCache = base end
+            if casting then castRegenCache = casting end
+            loggedBoost = nil
+        elseif base and not loggedBoost then
+            loggedBoost = true
+            ns.Log:Info("mana", string.format("regen during a x%.1f boost reads %.1f/s (before: %.1f/s) -> %s", mult, base,
+                regenCache, math.abs(base - regenCache * mult) < math.abs(base - regenCache) and "buff included" or "not included"))
+        end
     end
-    if regenCache then return regenCache end
+    if regenCache then return regenCache, castRegenCache or 0 end
     -- never readable yet (casting keeps it 0): Classic spirit regen, mana per 2 s tick = 13 + spirit / 4
     local spirit = UnitStat and ns.Secret.Num((UnitStat("player", 5)))
-    return spirit and (13 + spirit / 4) / 2 or 0
+    return spirit and (13 + spirit / 4) / 2 or 0, 0
+end
+
+--- Mana per second a regen multiplier `mult` ADDS on top of what we'd regenerate anyway: base x mult minus the
+--- normal rate (in combat: the while-casting rate, ~0 without talents; out of combat: the full base rate).
+function Mana:ExtraRegen(mult)
+    local base, casting = self:Regen()
+    local normal = InCombatLockdown() and casting or base
+    return math.max(0, base * mult - normal)
 end
 
 --- Regen multiplier effect of spell `id` from its tooltip: mult (1 + %/100), seconds | nil.
@@ -113,7 +139,7 @@ function Mana:SpellPreview(id)
         secs = secs or (tip and tonumber(tip:match("(%d+%.?%d*) sec cast")))
     end
     secs = secs or (mult and secsOf(id, text))
-    if mult and secs then gain = gain + self:Regen() * mult * secs end
+    if mult and secs then gain = gain + self:ExtraRegen(mult) * secs end
     return gain, self:Cost(id)
 end
 
@@ -126,7 +152,7 @@ local function channelGain(out)
             local mult = Mana.RegenEffect(desc(rec.spellID))
             local left = (rec.endT or 0) - GetTime()
             if mult and left > 0 then
-                out[#out + 1] = { amount = Mana:Regen() * mult * left, gain = true, label = rec.name or "Channel" }
+                out[#out + 1] = { amount = Mana:ExtraRegen(mult) * left, gain = true, label = rec.name or "Channel" }
             end
         end
     end
@@ -139,7 +165,12 @@ ns:On("ID_CAST_LANDED", function(rec)
     -- on us: self-cast, or no friendly target to receive it
     local onMe = rec.destTok == "player"
         or not (UnitExists("target") and ns.Secret.Bool(UnitCanAssist("player", "target")) == true)
-    if onMe then effects[rec.name or rec.spellID] = { untilT = GetTime() + secs, mult = mult } end
+    if onMe then
+        local base, casting = Mana:Regen() -- read before the effect is stored: not divided by it yet
+        effects[rec.name or rec.spellID] = { untilT = GetTime() + secs, mult = mult }
+        ns.Log:Info("mana", "regen effect", tostring(rec.name), string.format("x%.1f for %ds: base %.1f/s, casting %.1f/s -> +%d mana",
+            mult, secs, base, casting, math.floor(Mana:ExtraRegen(mult) * secs)))
+    end
 end)
 
 -- drinking (mana over time from an item's spell, "Restores 1344.6 mana over 27 sec"): what is still to come;
@@ -178,6 +209,18 @@ end
 ns:On("UNIT_AURA", function(unit) if unit == "player" then scanAuras() end end)
 ns:On("PLAYER_DEAD", function() wipe(effects) end)
 
+-- the regen multiplier running now (1 = none): Innervate (effects with mult) and/or our Evocation-like channel
+boosted = function()
+    local now, m = GetTime(), 1
+    for _, e in pairs(effects) do if e.mult and e.untilT > now then m = m * e.mult end end
+    for _, rec in ns.Casts:Pending() do
+        if rec.unit == "player" and rec.channel and rec.spellID and ns.Casts:IsCasting(rec) then
+            m = m * (Mana.RegenEffect(desc(rec.spellID)) or 1)
+        end
+    end
+    return m
+end
+
 --- Predicted mana changes for the player: list of { amount, gain = true|nil, label, preview }.
 function Mana:Predict()
     local out = {}
@@ -188,7 +231,7 @@ function Mana:Predict()
         if left <= 0 then
             effects[name] = nil
         else
-            local amount = e.total and e.total * math.min(1, left / e.dur) or self:Regen() * e.mult * left
+            local amount = e.total and e.total * math.min(1, left / e.dur) or self:ExtraRegen(e.mult) * left
             out[#out + 1] = { amount = amount, gain = true, label = tostring(name) }
         end
     end
@@ -225,4 +268,4 @@ function Mana:Uses()
 end
 
 -- tests
-function Mana:_Reset() wipe(effects); regenCache = nil end
+function Mana:_Reset() wipe(effects); regenCache, castRegenCache = nil, nil end

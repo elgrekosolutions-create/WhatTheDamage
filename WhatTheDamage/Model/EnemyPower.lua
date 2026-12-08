@@ -35,15 +35,15 @@ local HEAL_MULT = 1.4
 -- { level, attack power } of a melee class in levelling gear. Level 40 = ~350 (player data 2026-12-02);
 -- the rest is scaled linearly from it. UNCONFIRMED.
 local AP_CURVE = { { 1, 20 }, { 20, 170 }, { 40, 350 }, { 60, 560 } }
-local AP_ROLE = { WARRIOR = 1, ROGUE = 1, HUNTER = 1, PALADIN = 0.9, SHAMAN = 0.9, DRUID = 0.8, DEATHKNIGHT = 1,
-    MAGE = 0.15, WARLOCK = 0.15, PRIEST = 0.15 }
+-- share of a melee class's attack power a class's gear carries: PROFILE.attackPower in Classes/<Class>.lua
+local AP_ROLE = {}
 -- levelling weapon: dps ~0.75 x level (Classic greens/blues), ~2.8 s average speed. UNCONFIRMED.
 local WEAPON_DPS_PER_LEVEL, WEAPON_SPEED = 0.75, 2.8
 -- a measured ally per cast this far from the model is a miscount (casts missed / cast twice), not data
 local ALLY_SANE_LOW, ALLY_SANE_HIGH = 1 / 3, 3
 -- share of that a class's typical gear carries
-local ROLE = { MAGE = 1, WARLOCK = 1, PRIEST = 1, DRUID = 0.8, SHAMAN = 0.8, PALADIN = 0.5,
-    HUNTER = 0, WARRIOR = 0, ROGUE = 0, DEATHKNIGHT = 0 } -- hunters: attack power classes, no spell power (user 12-04)
+-- (PROFILE.spellPower in Classes/<Class>.lua; 0 = no spell power at all, user 12-04)
+local ROLE = {}
 EP.ROLE_SP, EP.ROLE_AP = ROLE, AP_ROLE
 
 local function ranks() return ns.SpellRanks or { byId = {}, families = {} } end
@@ -101,6 +101,13 @@ local function mySpellPower()
     return best
 end
 
+-- spell power / healing / attack power their talents add to inspected gear (0 when the spec is unknown)
+local function talentPower(name, class, level, kind)
+    if not (ns.PlayerModel and name and class) then return 0 end
+    local t = ns.PlayerModel:TalentPower(name, class, level)
+    return t and t[kind] or 0
+end
+
 --- Gear guess for a class at a level (no learned data).
 function EP:PriorSP(level, class)
     local sp = curve(level) * (ROLE[class or "MAGE"] or 0.7)
@@ -119,7 +126,8 @@ function EP:SpellPower(name, class, level)
     -- inspected gear (Track/Inspect): their real spell power from items is the starting point
     local gear = ns.PlayerModel and ns.PlayerModel:Gear(name)
     local fallback = "guess"
-    if gear and gear.sp then prior, fallback = gear.sp, "gear" end
+    -- plus what their talents add on top of items ("spell damage = 60% of your Intellect": PlayerModel)
+    if gear and gear.sp then prior, fallback = gear.sp + talentPower(name, class, level, "sp"), "gear" end
     -- an ally whose spell power we solved from our own count of their casts (DamageMeter learnAllies)
     if name and ns.Units:Ally(name) then
         local k = "sp:ally:" .. name
@@ -158,7 +166,9 @@ function EP:WeaponParts(name, class, level, ranged)
     local gdps = gear and (ranged and gear.rdps or (not ranged and gear.mhdps))
     if gdps and gdps > 0 then t.dps, t.fromGear = gdps, true end
     -- inspected attack power from items, on top of half the level guess (their stats)
-    if gear and gear.ap and gear.ap > 0 then t.ap, t.apFromGear = gear.ap + t.ap * 0.5, true end
+    if gear and gear.ap and gear.ap > 0 then
+        t.ap, t.apFromGear = gear.ap + t.ap * 0.5 + talentPower(name, class, lv, "ap"), true
+    end
     t.hit = (t.dps + t.ap / 14) * t.speed
     local e = not ranged and name and ns.store.samples["melee:name:" .. name]
     if e and e.n > 0 then
@@ -220,12 +230,13 @@ function EP:Base(spellID)
         -- heals: the tooltip holds OUR healing power (not spell damage); over time = the HoT part
         -- (before: dot/spell damage only -> Rejuvenation showed "Base 0 + 0.80 x healing power")
         local mine = GetSpellBonusHealing and ns.Secret.Num(GetSpellBonusHealing()) or 0
-        return math.max(0, (parts.direct or 0) - mine * r.direct), math.max(0, (parts.hot or 0) - mine * r.over)
+        return math.max(0, (parts.direct or 0) - mine * r.direct), math.max(0, (parts.baseHot or parts.hot or 0) - mine * r.over)
     end
     local school = ns.Priors:SchoolOf(spellID)
     local idx = school and SCHOOL_INDEX[school]
     local mine = idx and GetSpellBonusDamage and ns.Secret.Num(GetSpellBonusDamage(idx)) or 0
-    return math.max(0, (parts.direct or 0) - mine * r.direct), math.max(0, (parts.dot or 0) - mine * r.over)
+    -- the BASE DoT (our own duration talents taken back out: their talents are PlayerModel's business)
+    return math.max(0, (parts.direct or 0) - mine * r.direct), math.max(0, (parts.baseDot or parts.dot or 0) - mine * r.over)
 end
 
 --- Unmodified prediction of one cast by `src` ({ name, class, level }), before our defenses.
@@ -436,7 +447,7 @@ function EP:HealEstimate(spellID, src)
     local sp = self:SpellPower(src and src.name, src and src.class, src and src.level)
     local hp = sp * HEAL_MULT
     local gear = ns.PlayerModel and ns.PlayerModel:Gear(src and src.name)
-    if gear and gear.heal and gear.heal > 0 then hp = gear.heal end
+    if gear and gear.heal and gear.heal > 0 then hp = gear.heal + talentPower(src.name, src.class, src.level, "heal") end
     local tal = (ns.PlayerModel and src and src.name) and ns.PlayerModel:TalentMult(spellID, src) or 1
     return (base + hp * coef) * tal
 end

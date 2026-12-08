@@ -135,8 +135,21 @@ local function parseDescriptionRaw(spellID)
                 wschool = wsch,
                 ranged = weapon ~= nil and text:find("[Rr]anged") ~= nil,
                 every = every, dot = tonumber(dotAmt), over = tonumber(over), drain = drainAmt ~= nil,
+                -- Bane/Curse of Agony: "dealt slowly at first, and builds up" (ticks grow, dungeon 12-08)
+                ramp = text:find("slowly at first") ~= nil or text:find("builds up") ~= nil,
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
                 shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
+        end
+    end
+    -- our talents that lengthen this DoT/HoT (Nature's Splendor, Blood Splatter...): extended amount and length,
+    -- base ones kept for EnemyPower:Base and the tick interval
+    local bonus = result and Priors.DurationBonus and Priors.DurationBonus(spellID)
+    if bonus and bonus > 0 then
+        if result.dot and result.over and result.over > 0 then
+            result.dot, result.over, result.baseDot, result.baseOver = Priors.Extend(spellID, result.dot, result.over, bonus)
+        end
+        if result.hot and result.hotOver and result.hotOver > 0 then
+            result.hot, result.hotOver, result.baseHot, result.baseHotOver = Priors.Extend(spellID, result.hot, result.hotOver, bonus)
         end
     end
     if not text or text == "" then
@@ -493,7 +506,57 @@ function Priors:HotShare(spellID)
     return d.hot / ((d.direct or 0) + d.hot)
 end
 
+--- Seconds between ticks: override, else tooltip duration / SpellRanks tick count (Agony: 24 s / 12 = 2 s,
+--- was the 3 s default), else the default. A talent-lengthened DoT keeps its tick rate (more ticks).
 function Priors:TickInterval(spellID)
     local o = spellID and self.spells[spellID]
-    return (o and o.tick) or self.DEFAULT_TICK_INTERVAL
+    if o and o.tick then return o.tick end
+    local r = spellID and ns.SpellRanks and ns.SpellRanks.byId[spellID]
+    if r and r[5] and r[5] > 0 then
+        local d = parseDescription(spellID)
+        local over = d and (d.baseOver or d.over)
+        if over and over > 0 then return over / r[5] end
+    end
+    return self.DEFAULT_TICK_INTERVAL
+end
+
+-- Hook (Model/PlayerModel): seconds our talents add to our spell `spellID` (nil/0 = none).
+Priors.DurationBonus = nil
+
+--- A DoT/HoT of `amount` over `over` s that talents lengthen by `bonus` s (same ticks, more of them):
+--- full amount, full length, base amount, base length. The tooltip may already show the talent: when the base
+--- tick count (SpellRanks) only gives a whole 1-3 s tick with the bonus taken off, it does; else it is the base.
+function Priors.Extend(spellID, amount, over, bonus)
+    local r = spellID and ns.SpellRanks and ns.SpellRanks.byId[spellID]
+    local ticks = r and r[5]
+    local function clean(x) return x >= 0.95 and x <= 3.05 and math.abs(x * 2 - math.floor(x * 2 + 0.5)) < 0.05 end
+    if ticks and ticks > 0 and over > bonus and not clean(over / ticks) and clean((over - bonus) / ticks) then
+        return amount, over, amount * (over - bonus) / over, over - bonus
+    end
+    return amount * (over + bonus) / over, over + bonus, amount, over
+end
+
+-- THE tick shape of every DoT (one place: aura DoTs, our own DoTs, per-cast learning). Flat = 1 per tick.
+-- Ramping ("dealt slowly at first, and builds up": Agony) = Classic shape, UNCONFIRMED on Forever:
+-- first third of the ticks 0.5x the average, middle third 1x, last third 1.5x.
+function Priors:IsRamping(spellID)
+    local d = parseDescription(spellID)
+    return d and d.ramp or false
+end
+
+--- Tick k of n of `spellID` as a multiple of its average tick.
+function Priors:TickWeight(spellID, k, n)
+    if not self:IsRamping(spellID) then return 1 end
+    if k <= n / 3 then return 0.5 elseif k <= 2 * n / 3 then return 1 end
+    return 1.5
+end
+
+--- Share (0..1) of the whole DoT still to come when the last `ticksLeft` of its `n` ticks are left.
+function Priors:RemainingShare(spellID, ticksLeft, n)
+    if n <= 0 or ticksLeft <= 0 then return 0 end
+    if ticksLeft >= n then return 1 end
+    if not self:IsRamping(spellID) then return ticksLeft / n end
+    local left = 0
+    for k = n - ticksLeft + 1, n do left = left + self:TickWeight(spellID, k, n) end
+    return left / n
 end

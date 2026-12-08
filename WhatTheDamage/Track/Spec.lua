@@ -12,29 +12,9 @@ local _, ns = ...
 local Spec = {}
 ns.Spec = Spec
 
--- deep talents that only one tree gets (Classic names). [class] = { { spec, role, names... } }
-local SIGNATURE = {
-    DRUID = { { "Restoration", "healer", "Swiftmend", "Tree of Life" }, { "Balance", "caster", "Moonkin Form" },
-        { "Feral", "melee", "Leader of the Pack", "Mangle (Cat)", "Mangle (Bear)", "Mangle" } },
-    MAGE = { { "Fire", "caster", "Combustion", "Blast Wave", "Dragon's Breath" },
-        { "Frost", "caster", "Ice Barrier", "Cold Snap", "Summon Water Elemental" },
-        { "Arcane", "caster", "Arcane Power", "Presence of Mind" } },
-    PRIEST = { { "Shadow", "caster", "Shadowform", "Vampiric Embrace" },
-        { "Discipline", "healer", "Power Infusion", "Pain Suppression" },
-        { "Holy", "healer", "Circle of Healing", "Spirit of Redemption" } },
-    PALADIN = { { "Holy", "healer", "Holy Shock" }, { "Protection", "tank", "Holy Shield", "Avenger's Shield" },
-        { "Retribution", "melee", "Repentance", "Crusader Strike", "Seal of Command" } },
-    SHAMAN = { { "Restoration", "healer", "Mana Tide Totem", "Earth Shield" },
-        { "Elemental", "caster", "Elemental Mastery", "Totem of Wrath" }, { "Enhancement", "melee", "Stormstrike", "Shamanistic Rage" } },
-    WARLOCK = { { "Affliction", "caster", "Siphon Life", "Unstable Affliction" },
-        { "Demonology", "caster", "Soul Link", "Summon Felguard" }, { "Destruction", "caster", "Conflagrate", "Shadowfury" } },
-    WARRIOR = { { "Arms", "melee", "Mortal Strike" }, { "Fury", "melee", "Bloodthirst" },
-        { "Protection", "tank", "Shield Slam", "Devastate" } },
-    ROGUE = { { "Assassination", "melee", "Cold Blood", "Mutilate" }, { "Combat", "melee", "Adrenaline Rush", "Blade Flurry" },
-        { "Subtlety", "melee", "Preparation", "Premeditation", "Shadowstep" } },
-    HUNTER = { { "Beast Mastery", "ranged", "Bestial Wrath" }, { "Marksmanship", "ranged", "Trueshot Aura" },
-        { "Survival", "ranged", "Wyvern Sting" } },
-}
+-- deep talents that only one tree gets (Classic names): PROFILE.signature in Classes/<Class>.lua.
+-- [class] = { { spec, role, names... } }
+local SIGNATURE = {}
 Spec.SIGNATURE = SIGNATURE
 
 local cur = { token = nil, name = nil, role = nil, via = nil }
@@ -96,7 +76,7 @@ local function pickTrees(trees, via)
     return "t" .. a.i, a.name, a.role, via
 end
 
---- Points per tree from Forever's node talents (C_Traits), using Data/TalentTrees.lua.
+--- Points per tree from Forever's node talents (C_Traits), using the talent trees in Classes/<Class>.lua.
 --- Returns { { i, pts, name, role } } or nil when unreadable. UNCONFIRMED on Forever: logged by Detect.
 function Spec:TreePoints()
     local list = ns.TalentTrees and ns.TalentTrees[class() or ""]

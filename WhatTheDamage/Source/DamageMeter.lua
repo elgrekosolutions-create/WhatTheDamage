@@ -120,8 +120,12 @@ local function learnTaken(sp, fightDuration, fctx)
         -- a mob that cast at us spent the fight casting: its few melee hits can't be counted
         -- (log14: Bloodsail Mage, 40 melee over 29s of Fireballs -> "16 hits of 3")
         local _, castsBy = ns.Casts:EnemyCounts()
-        if castsBy[name] and not (fctx and fctx.onlyMelee) then
-            ns.Log:Info("learn", "melee", name, "skipped: caster (" .. castsBy[name] .. " casts), hits not countable")
+        -- also when its spells hit us per the meter: names are secret in instance combat, so castsBy misses it
+        -- there (Deadmines 12-09: Defias Evoker's Flamestrike, then "melee 5 x 35 hits")
+        local meterSpells = fctx and fctx.spellsBy and fctx.spellsBy[name]
+        if (castsBy[name] or meterSpells) and not (fctx and fctx.onlyMelee) then
+            ns.Log:Info("learn", "melee", name, "skipped: caster (" .. (castsBy[name] and (castsBy[name] .. " casts")
+                or (meterSpells .. " spells on the meter")) .. "), hits not countable")
             return
         end
         -- Hit count is unknown. total/amountPerSecond = active time, BUT amountPerSecond is

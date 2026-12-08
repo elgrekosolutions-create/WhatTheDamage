@@ -73,12 +73,13 @@ local EMPTY = { harmful = {}, helpful = {}, blocked = true }
 
 local SCANNED = { player = true, target = true, focus = true } -- never all 40 raid members (UNIT_AURA spam)
 
--- Refused mid-fight: debuffs on the PLAYER read before that keep running until their own expiration
--- (a curse with damage after 1 min vanished a few seconds in, 12-03). Dispels then go unseen; other units
--- (target changes) still show nothing.
+-- Refused mid-fight: debuffs read before that keep running until their own expiration (a curse with
+-- damage after 1 min vanished a few seconds in, 12-03; allies' DoTs on our target vanished, dungeon 12-08).
+-- Dispels then go unseen. Target/focus: kept only while it is the same unit (a change or death drops it).
 local function blockedState(unit)
     local prev = state[unit]
-    if unit ~= "player" or not prev or prev == EMPTY or not prev.harmful or #prev.harmful == 0 then return EMPTY end
+    if not prev or prev == EMPTY or not prev.harmful or #prev.harmful == 0 then return EMPTY end
+    if unit ~= "player" and ns.Secret.Bool(UnitIsDeadOrGhost(unit)) == true then return EMPTY end
     if prev.kept then return prev end
     return { harmful = prev.harmful, helpful = {}, blocked = true, kept = true, t = prev.t }
 end
@@ -125,7 +126,9 @@ ns:On("ID_LOGIN", function()
         end
     end)
 end)
-ns:On("PLAYER_TARGET_CHANGED", function() rescan("target") end)
+-- A new target/focus must never inherit the previous unit's kept auras.
+ns:On("PLAYER_TARGET_CHANGED", function() state.target = nil; rescan("target") end)
+ns:On("PLAYER_FOCUS_CHANGED", function() state.focus = nil; rescan("focus") end)
 ns:On("ID_READY", function() rescan("player") end)
 ns:On("PLAYER_ENTERING_WORLD", function() rescan("player") end)
 

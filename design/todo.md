@@ -17,7 +17,7 @@ Housekeeping
 The Lua Taint line that appears once per fight when aura reads are refused. It's handled, but it's noisy.
 
 ## Exceptions (talents/procs) — future
-Engine is in `Model/Exceptions.lua` (+ `Model/Exceptions/*.lua`), predictions only in devMode for now. Design each
+Engine is in `Model/Exceptions.lua` (+ the entries in `Classes/<Class>.lua`), predictions only in devMode for now. Design each
 exception from `reference/forever/classes/*.md` (talent text, node IDs) and `spells.tsv`.
 - Ignite: crit flag is readable in combat (UNIT_COMBAT target `flag=CRITICAL`, log 2026-11-30). Build: on a CRITICAL
   WOUND within ~0.3 s of our fire spell landing, replace the expected Ignite with the real one (crit x rank x 8%,

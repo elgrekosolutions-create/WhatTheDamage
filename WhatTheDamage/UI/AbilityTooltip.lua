@@ -44,7 +44,10 @@ function Tip:Damage(id)
 end
 
 --- Healing of one cast (direct + HoT), or the absorb: amount, conf, isShield.
-function Tip:Heal(id)
+function Tip:Heal(id, unit)
+    -- class quirks: Swiftmend heals for the HoT it consumes on that unit (Classes/Druid)
+    local c, cconf = ns.Classes:Call("HealEstimate", id, unit or "player")
+    if c then return c > 0 and c or nil, cconf or 0.5 end
     local shield = ns.Priors:OwnShield(id)
     if shield then return shield, 0, true end
     local tip = (ns.Priors:DirectHeal(id) or 0) + (ns.Priors:OwnHot(id) or 0)
@@ -67,7 +70,7 @@ local function compute(id)
     end
     if helpful(id) then
         local onTarget = hasTarget and not attackable and ns.Secret.Bool(UnitCanAssist("player", "target")) == true
-        local amount, conf, shield = Tip:Heal(id)
+        local amount, conf, shield = Tip:Heal(id, onTarget and "target" or "player")
         if not amount then return false end
         return { unit = onTarget and "target" or "player", amount = amount, conf = conf or 0, heal = true,
             shield = shield }

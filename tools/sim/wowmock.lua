@@ -424,7 +424,11 @@ C_Spell = {
         return { name = M.spellNames[id] or ("Spell" .. id), iconID = 1, spellID = id, maxRange = M.spellRanges[id] }
     end,
     GetSpellName = function(id) return M.spellNames[id] end,
-    IsCurrentSpell = function(id) return M.currentSpells[id] == true end,
+    IsCurrentSpell = function(id)
+        -- Auto Attack: unknown unless a test sets it (then the addon falls back to PLAYER_ENTER/LEAVE_COMBAT)
+        if id == 6603 and M.currentSpells[6603] == nil then return nil end
+        return M.currentSpells[id] == true
+    end,
     GetSpellDescription = function(id) return M.descriptions[id] or "" end,
     IsSpellHarmful = function(id) return not M.helpfulSpells[id] end,
     IsSpellHelpful = function(id) return M.helpfulSpells[id] == true end,
@@ -532,6 +536,7 @@ function M.finishCast(token)
     local id = x.cast and x.cast.spellID
     x.cast = nil
     M.fire("UNIT_SPELLCAST_SUCCEEDED", token, "castguid", id)
+    M.fire("UNIT_SPELLCAST_STOP", token, "castguid", id) -- the client ends a cast bar with STOP after SUCCEEDED
 end
 
 function M.damage(token, amount)

@@ -145,12 +145,9 @@ end
 -- ("armor:grp:<group>" = observed per cast / usual per cast) from fights where every cast of that
 -- spell hit players of one group. Bleeds/DoTs are not touched.
 local GROUP_ARMOR_60 = { cloth = 1500, leather = 3000, mail = 4500, plate = 6500, tank = 9000 }
-local CLASS_GROUP = {
-    MAGE = "cloth", PRIEST = "cloth", WARLOCK = "cloth",
-    ROGUE = "leather", DRUID = "leather",
-    HUNTER = "mail", SHAMAN = "mail",
-    WARRIOR = "plate", PALADIN = "plate", DEATHKNIGHT = "plate",
-}
+-- armor type per class: PROFILE.armor in Classes/<Class>.lua
+local CLASS_GROUP = {}
+Mitigation.CLASS_GROUP = CLASS_GROUP
 local MOB_ARMOR_PER_LEVEL = 60 -- ~3700 at 60-63
 local SHIELD_SLOT = 17
 local shieldByGUID = {} -- remembered while readable (off-hand items of other players)

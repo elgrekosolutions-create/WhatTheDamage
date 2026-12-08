@@ -21,6 +21,7 @@ Swing.NEXT_SWING_NAMES = { ["Raptor Strike"] = true, ["Heroic Strike"] = true, [
 local melee = { on = false, last = nil, onT = nil }
 local off = { last = nil } -- off-hand timer (dual wield: rogue, warrior, hunter, shaman; user 12-07)
 local ranged = { on = false, last = nil, id = nil }
+local cast = { start = nil, stop = nil } -- our last hardcast / channel (see dueAfter)
 local speedCache = {}
 
 local function now() return GetTime() end
@@ -165,6 +166,8 @@ local function deviation(last, sp, t)
 end
 function Swing:TargetCombat(action)
     if not melee.on or not action then return end
+    -- someone else's hit: we're casting (no swings) or out of melee range
+    if (cast.start and not cast.stop) or self:InMeleeRange() == false then return end
     local t = now()
     local osp = self:OffSpeed()
     if not melee.last then
@@ -189,29 +192,81 @@ function Swing:TargetCombat(action)
     if best then sawSwing(t, true, best) end
 end
 
---- Next melee swing: due time, speed; nil while auto-attack is off or the timer is unknown/overdue.
---- Right after auto-attack starts (before the opening swing is seen): due now.
+--- Is the target in melee range? true / false / nil (can't tell). Our on-next-swing ability's range, else Auto Attack's
+--- own range, else the 10 yd interact check (false = surely out of melee). Readability in combat UNCONFIRMED: the
+--- answer's source is logged when it changes (devMode).
+local rangeSrc
+function Swing:InMeleeRange()
+    local S, r, src = ns.Secret, nil, nil
+    local isIn = C_Spell and C_Spell.IsSpellInRange
+    local id = self:MeleeRangeSpell()
+    if id and isIn then r, src = S.Bool(isIn(id, "target")), "ability" end
+    if r == nil and isIn then r, src = S.Bool(isIn(6603, "target")), "auto attack" end
+    if r == nil and CheckInteractDistance then
+        local ok, v = pcall(CheckInteractDistance, "target", 3)
+        if ok then r, src = S.Bool(v), "interact 10 yd" end
+        if r == true then r = nil end -- within 10 yd says nothing about 5 yd melee
+    end
+    src = r ~= nil and src or "unknown"
+    if src ~= rangeSrc and ns.db.devMode then ns.Log:Debug("swing", "melee range via", src, tostring(r)) end
+    rangeSrc = src
+    return r
+end
+
+--- Is auto-attack switched on? false when the client says no (C_Spell.IsCurrentSpell(Auto Attack)).
+local function autoAttackOn()
+    local cur = C_Spell and C_Spell.IsCurrentSpell and ns.Secret.Bool(C_Spell.IsCurrentSpell(6603))
+    return melee.on and cur ~= false
+end
+
+-- Hardcasts (user 12-08): no swings while we cast or channel, and the swing timer restarts when the cast ends;
+-- for half a swing after it nothing is shown (the next swing is a full swing time away at best).
+for _, ev in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START" }) do
+    ns:On(ev, function(unit) if unit == "player" then cast.start, cast.stop = now(), nil end end)
+end
+for _, ev in ipairs({ "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_INTERRUPTED",
+    "UNIT_SPELLCAST_SUCCEEDED" }) do -- (SUCCEEDED: a cast bar's end even if STOP doesn't come; instants: no cast running)
+    ns:On(ev, function(unit) if unit == "player" and cast.start and not cast.stop then cast.stop = now() end end)
+end
+
+--- Due time of a timer last seen at `last` with speed `sp`, after hardcasts and misses; nil = don't show.
+local function dueAfter(last, sp, t)
+    if cast.start and not cast.stop then return nil end           -- casting: no swing
+    if cast.stop and t < cast.stop + sp / 2 then return nil end   -- just cast: timer restarted
+    if cast.stop and (not last or last < cast.stop) then last = cast.stop end
+    -- opening swing not seen yet (walking up): due now, but only while it could still be on its way
+    if not last then return t end
+    local due = last + sp
+    if t <= due + OVERDUE then return due end
+    -- overdue: one swing unseen = due now (late event); a whole swing past = not hitting (out of range)
+    if t <= due + sp then return t end
+    return nil
+end
+
+--- Next melee swing: due time, speed; nil while auto-attack is off, we're (just) casting, the target is out of
+--- melee range, or swings stopped landing. Right after auto-attack starts (opening swing not seen): due now.
 function Swing:NextMelee()
-    if not melee.on then return nil end
+    if not autoAttackOn() then return nil end
     local sp = self:MeleeSpeed()
     if not sp then return nil end
+    if self:InMeleeRange() == false then return nil end
     local t = now()
-    -- opening swing not seen yet (walking up) or a swing went unseen: due now, until the next hit resyncs
-    if not melee.last then return t, sp end
-    local due = melee.last + sp
-    if t > due + OVERDUE then return t, sp end
+    local last = melee.last
+    if not last and melee.onT and t > melee.onT + 2 * sp and not (cast.stop and cast.stop > melee.onT) then
+        return nil -- auto-attack on for two swings and none landed: not in reach
+    end
+    local due = dueAfter(last, sp, t)
+    if not due then return nil end
     return due, sp
 end
 
 --- Next off-hand swing (dual wield): due time, speed; nil without an off-hand weapon or auto-attack off.
 function Swing:NextOff()
-    if not melee.on then return nil end
+    if not autoAttackOn() then return nil end
     local sp = self:OffSpeed()
-    if not sp then return nil end
-    local t = now()
-    if not off.last then return t, sp end
-    local due = off.last + sp
-    if t > due + OVERDUE then return t, sp end
+    if not sp or self:InMeleeRange() == false then return nil end
+    local due = dueAfter(off.last, sp, now())
+    if not due then return nil end
     return due, sp
 end
 

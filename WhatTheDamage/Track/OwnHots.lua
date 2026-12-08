@@ -68,7 +68,7 @@ ns:On("ID_CAST_LANDED", function(rec)
     -- no readable GUID: remember the token (only reliable until it changes meaning)
     local who = guid or ("token:" .. tostring(tok))
     store:Set(who .. ":" .. rec.spellID, {
-        spellID = rec.spellID, name = rec.name, icon = rec.icon, guid = guid, token = tok, shield = shield,
+        key = who .. ":" .. rec.spellID, spellID = rec.spellID, name = rec.name, icon = rec.icon, guid = guid, token = tok, shield = shield,
         applied = applied, expires = applied + over, over = over, interval = ns.Priors:TickInterval(rec.spellID),
     })
     ns.Log:Debug("ownhot", "applied", rec.name, rec.spellID, "on", tostring(tok), tostring(guid), "for", over)

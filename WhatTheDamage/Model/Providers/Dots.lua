@@ -39,6 +39,13 @@ ns.Estimator:Register({
                     local perTick, conf = ns.Samples:Expected(ns.Samples:Key("dot", d.spellId), prior)
                     local stacks = (d.applications and d.applications > 0) and d.applications or 1
                     local amount = perTick * ticks * stacks
+                    -- ramping DoT (Agony): aura points = the CURRENT tick, x every tick left collapsed
+                    -- (70 -> 35, 12-08): use the tooltip total x the share still to come
+                    local parts = ns.Priors:IsRamping(d.spellId) and ns.Priors:DotParts(d.spellId)
+                    if parts and parts.dot and parts.dot > 0 then
+                        local n = math.max(1, math.floor(d.duration / interval + 0.5))
+                        amount = parts.dot * ns.Priors:RemainingShare(d.spellId, ticks, n) * stacks
+                    end
                     if unit == "player" then amount = amount * ctx.factor end
                     local r, g, b, a, icon = ns.Colors:ForDot(d)
                     local seg = ns.Estimator:Segment(out, amount, conf, "dot:" .. tostring(d.origin), d.name, r, g, b, a, icon,

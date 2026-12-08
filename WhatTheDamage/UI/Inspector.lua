@@ -970,7 +970,7 @@ function Inspector:Build()
     mb:SetScript("OnClick", function() Inspector.showModel = not Inspector.showModel; Inspector:Refresh() end)
     mb:SetScript("OnEnter", function(b)
         GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Spec, talents, gear and spell power of this player.", 1, 1, 1, 1, true)
+        GameTooltip:SetText("Stats, spec, gear and talents of this player.", 1, 1, 1, 1, true)
         GameTooltip:Show()
     end)
     mb:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1003,12 +1003,13 @@ function Inspector:Build()
     local mc = CreateFrame("Frame", nil, ms)
     mc:SetSize(400, 10)
     ms:SetScrollChild(mc)
-    local mt = mc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    mt:SetPoint("TOPLEFT", 4, -2)
-    mt:SetJustifyH("LEFT"); mt:SetJustifyV("TOP"); mt:SetSpacing(3)
-    ms:SetScript("OnSizeChanged", function(_, w) mc:SetWidth(w); mt:SetWidth(w - 12) end)
+    ms:SetScript("OnSizeChanged", function(_, w)
+        mc:SetWidth(w)
+        if Inspector.modelPage and ms:IsShown() then Inspector:DrawModel() end
+    end)
     ms:Hide()
-    self.modelScroll, self.modelChild, self.modelText = ms, mc, mt
+    self.modelScroll, self.modelChild = ms, mc
+    self.modelRows, self.modelHeads = {}, {}
 
     -- Alt switches the hovered ability's tooltip between short and detailed
     f:RegisterEvent("MODIFIER_STATE_CHANGED")
@@ -1193,6 +1194,115 @@ function Inspector.ModelText(s, mode)
     return table.concat(out, "\n")
 end
 
+-- Player model page drawn like the game's character stats pane: a gold category title on a dark band, then
+-- label / value rows on alternating stripes; details of a value in its tooltip.
+local MODEL_ROW_H, MODEL_HEAD_H, MODEL_GAP = 16, 22, 16
+
+local function atlasOr(tex, atlas, r, g, b, a)
+    if tex.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        tex:SetAtlas(atlas)
+        tex:SetVertexColor(1, 1, 1, a)
+    else
+        tex:SetColorTexture(r, g, b, a)
+    end
+end
+
+function Inspector:ModelHead(i)
+    local h = self.modelHeads[i]
+    if h then return h end
+    h = CreateFrame("Frame", nil, self.modelChild)
+    h.bg = h:CreateTexture(nil, "BACKGROUND")
+    h.bg:SetAllPoints()
+    atlasOr(h.bg, "UI-Character-Info-Title", 0, 0, 0, 0.6)
+    h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h.text:SetPoint("CENTER", 0, 0)
+    self.modelHeads[i] = h
+    return h
+end
+
+function Inspector:ModelRow(i)
+    local r = self.modelRows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, self.modelChild)
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.label = r:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    r.label:SetPoint("LEFT", 8, 0)
+    r.label:SetJustifyH("LEFT")
+    r.value = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r:SetScript("OnEnter", function(b)
+        if not (b.tip and #b.tip > 0) then return end
+        GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+        GameTooltip:SetText(b.label:GetText() .. "  " .. (b.value:GetText() or ""), 1, 1, 1)
+        for _, l in ipairs(b.tip) do GameTooltip:AddLine(l, 1, 0.82, 0, true) end
+        GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    self.modelRows[i] = r
+    return r
+end
+
+--- Lays out PlayerModel:Page sections: "full" ones across, column 1 / 2 ones side by side between them.
+function Inspector:DrawModel(page)
+    page = page or self.modelPage
+    self.modelPage = page
+    if not page then return end
+    for _, r in ipairs(self.modelRows) do r:Hide() end
+    for _, h in ipairs(self.modelHeads) do h:Hide() end
+    local width = self.modelChild:GetWidth()
+    if not width or width < 200 then width = 600 end
+    local colW = (width - MODEL_GAP) / 2
+    local nr, nh = 0, 0
+    local function place(sec, x, w, top)
+        nh = nh + 1
+        local h = self:ModelHead(nh)
+        h:ClearAllPoints()
+        h:SetPoint("TOPLEFT", x, -top)
+        h:SetSize(w, MODEL_HEAD_H)
+        h.text:SetText(sec.title)
+        h:Show()
+        top = top + MODEL_HEAD_H + 2
+        for k, row in ipairs(sec.rows) do
+            nr = nr + 1
+            local r = self:ModelRow(nr)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", x, -top)
+            r:SetSize(w, MODEL_ROW_H)
+            atlasOr(r.bg, "UI-Character-Info-Line-Bounce", 1, 1, 1, k % 2 == 1 and 0.06 or 0)
+            if k % 2 == 0 then r.bg:Hide() else r.bg:Show() end
+            r.label:SetText(row.label)
+            r.value:ClearAllPoints()
+            if sec.col == "full" then
+                -- long values (talent effects): left-aligned after a fixed label column
+                r.value:SetPoint("LEFT", math.min(240, w * 0.4), 0)
+                r.value:SetPoint("RIGHT", -8, 0)
+                r.value:SetJustifyH("LEFT")
+            else
+                r.value:SetPoint("RIGHT", -8, 0)
+                r.value:SetJustifyH("RIGHT")
+            end
+            r.value:SetText(row.value)
+            r.value:SetTextColor(row.color[1], row.color[2], row.color[3])
+            r.tip = row.tip
+            r:Show()
+            top = top + MODEL_ROW_H
+        end
+        return top + 10
+    end
+    local top, i = 4, 1
+    while page[i] and page[i].col == "full" do top = place(page[i], 0, width, top); i = i + 1 end
+    local t1, t2, rest = top, top, {}
+    for j = i, #page do
+        local s = page[j]
+        if s.col == 1 then t1 = place(s, 0, colW, t1)
+        elseif s.col == 2 then t2 = place(s, colW + MODEL_GAP, colW, t2)
+        else rest[#rest + 1] = s end
+    end
+    top = math.max(t1, t2)
+    for _, s in ipairs(rest) do top = place(s, 0, width, top) end
+    self.modelChild:SetHeight(top + 10)
+end
+
 function Inspector:Refresh()
     local f = self.frame
     if not f or not f:IsShown() then return end
@@ -1238,14 +1348,13 @@ function Inspector:Refresh()
     -- player model page: people only
     local canModel = mode.people and cur ~= nil and cur.class ~= nil
     self.modelBtn:SetShown(canModel)
-    self.modelBtn:SetText(self.showModel and "Back to abilities" or "Player model (spec, gear)")
+    self.modelBtn:SetText(self.showModel and "Back to abilities" or "Stats and talents")
     local showModel = canModel and self.showModel
     self.modelScroll:SetShown(showModel and true or false)
     self.spellBox:SetShown(not showModel); self.colRow:SetShown(not showModel); self.detail:SetShown(not showModel)
     if showModel then
-        local lines = Inspector.ModelText(cur, mode)
-        self.modelText:SetText(lines)
-        self.modelChild:SetHeight(self.modelText:GetStringHeight() + 10)
+        self:DrawModel(ns.PlayerModel:Page(cur.savedName or cur.name, cur.class, cur.level,
+            mode.id == "allies" and "ally" or "enemy"))
     end
     if not self.spell then
         self.detail:SetText(#items > 0 and ("|cff888888Hover an ability to see how it's made up (hold Alt for details); "

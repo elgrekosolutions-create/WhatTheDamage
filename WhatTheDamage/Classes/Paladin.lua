@@ -18,6 +18,21 @@ local _, ns = ...
 local P = {}
 ns.Paladin = P
 
+-- What we assume about any player of this class (enemies, allies, us) when nothing better is known.
+-- Base stats are Classic, race-averaged, UNCONFIRMED on Forever.
+P.PROFILE = {
+    armor = "plate",           -- armor type (enemy player armor by group)
+    spellPower = 0.5,         -- share of a pure caster's gear spell power their gear carries (0 = none)
+    attackPower = 0.9,        -- share of a melee class's attack power
+    busy = 0.18,               -- share of a fight spent casting (tools/sim/backtest.lua, 12-04)
+    base60 = { str = 105, agi = 65, sta = 100, int = 70, spi = 75 },
+    -- deep talents only one tree gets (spec detection): { spec, role, spell names... }
+    signature = {
+        { "Holy", "healer", "Holy Shock" }, { "Protection", "tank", "Holy Shield", "Avenger's Shield" },
+        { "Retribution", "melee", "Repentance", "Crusader Strike", "Seal of Command" },
+    },
+}
+
 local JUDGE_NAMES = { ["Judgement"] = true, ["Swift Judgement"] = true }
 local CRUSADER_TIME, SEAL_TIME = 40, 30
 -- judgements that stay on the target (a new one replaces the old); the others are instant damage
@@ -195,6 +210,89 @@ function P:LearnMeter(sname, id, amount)
     end
     return false
 end
+
+-- BEGIN GENERATED talent trees (tools/spec/talenttrees.lua from reference/forever, don't hand-edit)
+-- luacheck: push ignore 631
+-- Talent trees in the game's order: { name, role, nodes = { nodeID... }, talents = { [name] = { node, max,
+--   level } } }. Classes:Talent(name) reads our rank from these.
+ns.Classes:SetData("PALADIN", "talentTrees", {
+    { name = "Holy", role = "healer", nodes = { 105335, 113630, 105333, 110871, 105334, 105327, 105325, 105329, 105704, 105324, 110873, 105330, 110872, 105323, 113631, 105321, 105320 }, talents = {
+        ["Spiritual Focus"] = { node = 105335, max = 5, level = 10 },
+        ["Divine Strength"] = { node = 113630, max = 5, level = 10 },
+        ["Healing Light"] = { node = 105333, max = 3, level = 15 },
+        ["Reverence"] = { node = 110871, max = 2, level = 15 },
+        ["Improved Seals"] = { node = 105334, max = 5, level = 15 },
+        ["Purifying Power"] = { node = 105327, max = 2, level = 15 },
+        ["Divine Favor"] = { node = 105325, max = 1, level = 20 },
+        ["Illumination"] = { node = 105329, max = 5, level = 20 },
+        ["Holy Conduit"] = { node = 105704, max = 2, level = 20 },
+        ["Divine Precision"] = { node = 105324, max = 2, level = 25 },
+        ["Infusion of Light"] = { node = 110873, max = 2, level = 25 },
+        ["Oath of Light"] = { node = 105330, max = 1, level = 25 },
+        ["Consecrated Ground"] = { node = 110872, max = 2, level = 30 },
+        ["Holy Shock"] = { node = 105323, max = 1, level = 30 },
+        ["Boundless Light"] = { node = 113631, max = 2, level = 30 },
+        ["Holy Power"] = { node = 105321, max = 5, level = 35 },
+        ["Light's Vigil"] = { node = 105320, max = 1, level = 40 },
+    } },
+    { name = "Protection", role = "tank", nodes = { 105332, 105626, 105638, 105637, 105632, 105625, 105633, 110874, 105630, 110878, 105634, 105636, 105639, 105628, 105627, 110879, 110875 }, talents = {
+        ["Divine Intellect"] = { node = 105332, max = 5, level = 10 },
+        ["Redoubt"] = { node = 105626, max = 5, level = 10 },
+        ["Precision"] = { node = 105638, max = 3, level = 15 },
+        ["Guardian's Favor"] = { node = 105637, max = 2, level = 15 },
+        ["Sacred Duty"] = { node = 105632, max = 2, level = 15 },
+        ["Templar's Bulwark"] = { node = 105625, max = 1, level = 20 },
+        ["Improved Hammer of Justice"] = { node = 105633, max = 3, level = 20 },
+        ["Shield Specialization"] = { node = 110874, max = 2, level = 20 },
+        ["Toughness"] = { node = 105630, max = 5, level = 20 },
+        ["Swift Judgement"] = { node = 110878, max = 1, level = 25 },
+        ["Improved Righteous Fury"] = { node = 105634, max = 3, level = 25 },
+        ["Anticipation"] = { node = 105636, max = 5, level = 25 },
+        ["Stoicism"] = { node = 105639, max = 2, level = 30 },
+        ["Holy Shield"] = { node = 105628, max = 1, level = 30 },
+        ["Reckoning"] = { node = 105627, max = 5, level = 30 },
+        ["Iron Creed"] = { node = 110879, max = 3, level = 35 },
+        ["Shieldsworn"] = { node = 110875, max = 1, level = 40 },
+    } },
+    { name = "Retribution", role = "damage", nodes = { 105707, 105706, 105705, 105703, 105701, 105702, 105331, 105696, 105699, 105698, 105700, 105697, 113629, 105694, 105693, 110882, 105692 }, talents = {
+        ["Deflection"] = { node = 105707, max = 5, level = 10 },
+        ["Benediction"] = { node = 105706, max = 5, level = 10 },
+        ["Improved Judgement"] = { node = 105705, max = 2, level = 15 },
+        ["Conviction"] = { node = 105703, max = 3, level = 15 },
+        ["Sanctified Judgement"] = { node = 105701, max = 3, level = 15 },
+        ["Vindication"] = { node = 105702, max = 3, level = 20 },
+        ["Unyielding Faith"] = { node = 105331, max = 2, level = 20 },
+        ["Seal of Command"] = { node = 105696, max = 1, level = 20 },
+        ["Pursuit of Justice"] = { node = 105699, max = 2, level = 20 },
+        ["Eye for an Eye"] = { node = 105698, max = 2, level = 25 },
+        ["Sacred Arbiter"] = { node = 105700, max = 1, level = 25 },
+        ["Two-Handed Weapon Specialization"] = { node = 105697, max = 3, level = 25 },
+        ["Turn Evil"] = { node = 113629, max = 2, level = 30 },
+        ["Repentance"] = { node = 105694, max = 1, level = 30 },
+        ["Vengeance"] = { node = 105693, max = 3, level = 30 },
+        ["Champion of the Light"] = { node = 110882, max = 5, level = 35 },
+        ["Unsealed Wrath"] = { node = 105692, max = 1, level = 40 },
+    } },
+})
+-- luacheck: pop
+-- END GENERATED talent trees
+
+-- BEGIN GENERATED talent effects (tools/spec/talentmods.lua from reference/forever, don't hand-edit)
+-- luacheck: push ignore 631
+-- Talent effects (what PlayerModel applies for this class): { talent, node, tree (talent tree order), level, max,
+--   mods = { { k = dmg|crit|heal|periodic|critbonus, pct (at max rank), spells = {names} | schools | all | instant }
+--   | { k = dur, sec, spells } | { k = stat, stat, pct } | { k = power, power = sp|heal|ap, from = int|spi|level, pct,
+--   cond = form|pet } } }
+ns.Classes:SetData("PALADIN", "talentMods", {
+    { talent = "Divine Strength", node = 113630, tree = 1, level = 10, max = 5, mods = { { k = "stat", stat = "str", pct = 10 } } },
+    { talent = "Healing Light", node = 105333, tree = 1, level = 15, max = 3, mods = { { k = "heal", pct = 12, spells = { "Holy Light", "Flash of Light", "Holy Shock" } } } },
+    { talent = "Improved Seals", node = 105334, tree = 1, level = 15, max = 5, mods = { { k = "dmg", pct = 15, spells = { "Seals", "Judgements" } } } },
+    { talent = "Divine Intellect", node = 105332, tree = 2, level = 10, max = 5, mods = { { k = "stat", stat = "int", pct = 10 } } },
+    { talent = "Sacred Arbiter", node = 105700, tree = 3, level = 25, max = 1, mods = { { k = "dmg", pct = 20, spells = { "Holy Strike" } } } },
+    { talent = "Champion of the Light", node = 110882, tree = 3, level = 35, max = 5, mods = { { k = "power", power = "sp", from = "int", pct = 60 } } },
+})
+-- luacheck: pop
+-- END GENERATED talent effects
 
 ns.Classes:Define("PALADIN", P)
 

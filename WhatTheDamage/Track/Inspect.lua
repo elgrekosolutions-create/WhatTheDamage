@@ -1,5 +1,5 @@
 -- Inspect: other players' gear, read out of combat with the client's inspect (like clicking "Inspect").
--- Their equipped items' stats are summed into players/allies[name].gear = { sp, heal, ap, mhdps, rdps, ilvl,
+-- Their equipped items' stats are summed into players/allies[name].gear = { sp, heal, ap, str, agi, sta, int, spi, mhdps, rdps, ilvl,
 -- items, t }, which PlayerModel uses as the starting point for their spell power / healing / weapon hit.
 -- Who: groupmates, our target and mouseover, when CanInspect says yes (in range, not hostile - enemy players
 -- can't be inspected). One request at a time, every few seconds, each person at most every 30 minutes.
@@ -13,6 +13,9 @@ local REFRESH = 30 * 60
 local GAP = 3
 local SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 } -- not shirt (4) / tabard (19)
 local queue, queued = {}, {}
+-- primary stats (PlayerModel: talents like "spell damage = 60% of your Intellect" need them)
+local PRIMARY = { ITEM_MOD_STRENGTH_SHORT = "str", ITEM_MOD_AGILITY_SHORT = "agi", ITEM_MOD_STAMINA_SHORT = "sta",
+    ITEM_MOD_INTELLECT_SHORT = "int", ITEM_MOD_SPIRIT_SHORT = "spi" }
 local busy -- { unit, guid, name, t }
 local lastAsk = 0
 
@@ -76,6 +79,8 @@ local function readItem(link, slot, acc)
             if k:find("SPELL_POWER") or k:find("SPELL_DAMAGE") then acc.sp = acc.sp + v end
             if k:find("SPELL_POWER") or k:find("HEALING") then acc.heal = acc.heal + v end
             if k:find("ATTACK_POWER") then acc.ap = acc.ap + v end
+            local st = PRIMARY[k]
+            if st then acc[st] = (acc[st] or 0) + v end
             if k == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then
                 if slot == 16 then acc.mhdps = v elseif slot == 18 then acc.rdps = v end
             end
@@ -104,6 +109,7 @@ local function read(unit, done)
         if acc.items == 0 then done(nil); return end
         -- the stat table and the equip-effect text can both carry the same bonus: take the larger, never the sum
         done({ sp = math.max(acc.sp, acc.tsp), heal = math.max(acc.heal, acc.theal), ap = math.max(acc.ap, acc.tap),
+            str = acc.str or 0, agi = acc.agi or 0, sta = acc.sta or 0, int = acc.int or 0, spi = acc.spi or 0,
             mhdps = acc.mhdps, rdps = acc.rdps, ilvl = math.floor(acc.ilvl / acc.items + 0.5), items = acc.items,
             t = time() })
     end)
@@ -153,10 +159,17 @@ local function readMine()
     if not me or not chars then return end
     pcall(read, "player", function(gear)
         if not gear then return end
+        -- our character sheet's stats (talent % already in them): PlayerModel shows these for us, not an estimate
+        if UnitStat then
+            local sheet = {}
+            for i, k in ipairs({ "str", "agi", "sta", "int", "spi" }) do sheet[k] = ns.Secret.Num(select(2, UnitStat("player", i))) end
+            if sheet.int then gear.sheet = sheet end
+        end
         chars[me] = chars[me] or {}
         local old = chars[me].gear
         chars[me].gear = gear
-        if not old or old.sp ~= gear.sp or old.heal ~= gear.heal or old.ap ~= gear.ap or old.ilvl ~= gear.ilvl then
+        if not old or old.sp ~= gear.sp or old.heal ~= gear.heal or old.ap ~= gear.ap or old.ilvl ~= gear.ilvl
+            or old.int ~= gear.int then
             ns.Log:Info("learn", "own gear", me, "items=" .. gear.items, "sp=" .. gear.sp, "heal=" .. gear.heal,
                 "ap=" .. gear.ap, "mhdps=" .. tostring(gear.mhdps), "rdps=" .. tostring(gear.rdps), "ilvl=" .. gear.ilvl)
         end

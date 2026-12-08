@@ -1,6 +1,6 @@
 -- Exceptions: talents/procs that add an effect the normal providers don't know about (Bloom heals for
--- the caster's spirit when a HoT ends, Ignite puts a DoT on crits...). Each one lives in its own file in
--- Model/Exceptions/ and calls Exceptions:Define{...}. A detector decides whether it applies to this
+-- the caster's spirit when a HoT ends, Ignite puts a DoT on crits...). Each one lives in its class's file
+-- (Classes/<Class>.lua) and calls Exceptions:Define{...}. A detector decides whether it applies to this
 -- character; only active ones predict. One estimator provider ("exceptions") collects them all.
 --
 --   Exceptions:Define{

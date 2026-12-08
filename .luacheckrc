@@ -1,4 +1,4 @@
-﻿std = "lua51"
+std = "lua51"
 max_line_length = 140
 codes = true
 exclude_files = { "tools/bin/**", "**/Libs/**" }
@@ -16,7 +16,7 @@ files["WhatTheDamage/**"] = {
         "CheckInteractDistance", "ClearInspectPlayer", "InspectFrame", "C_Timer", "C_AddOns", "C_Spell", "TooltipDataProcessor", "UnitPower", "UnitPowerMax", "GetManaRegen", "GetComboPoints", "C_UnitAuras", "C_DamageMeter", "Enum",
         "GetTime", "time", "date", "debugstack", "strsplit", "wipe", "tinsert", "bit", "issecretvalue",
         "UnitHealth", "UnitHealthMax", "UnitName", "UnitFullName", "GetNormalizedRealmName", "UnitGUID", "UnitLevel", "UnitPowerType", "GetInventoryItemID", "UnitClassification", "UnitIsPlayer",
-        "UnitClass", "GetNumGuildMembers", "GetGuildRosterInfo", "C_FriendList", "UnitInParty", "UnitInRaid", "UNKNOWNOBJECT", "UNKNOWN", "GetNumSpecGroups", "GetSpellBaseCooldown", "C_Traits", "C_ClassTalents", "UnitStat", "UnitIsCharmed", "IsSpellKnownOrOverridesKnown", "C_SpellBook", "GetMacroSpell", "hooksecurefunc", "GetActionInfo", "UnitFactionGroup", "GetSpellCritChance", "IsPlayerSpell", "GetSpecialization", "GetSpecializationInfo", "C_SpecializationInfo", "GetNumTalentTabs", "GetTalentTabInfo", "UnitCanAttack", "UnitCanAssist", "IsModifiedClick", "GetCVarBool", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",
+        "UnitClass", "GetNumGuildMembers", "GetGuildRosterInfo", "C_FriendList", "UnitInParty", "UnitInRaid", "UNKNOWNOBJECT", "UNKNOWN", "GetNumSpecGroups", "GetSpellBaseCooldown", "C_Traits", "C_ClassTalents", "UnitStat", "UnitIsCharmed", "IsSpellKnownOrOverridesKnown", "C_SpellBook", "GetMacroSpell", "hooksecurefunc", "GetActionInfo", "UnitFactionGroup", "GetSpellCritChance", "GetCritChance", "GetWeaponEnchantInfo", "UnitHealthMax", "UnitAttackPower", "C_Texture", "IsPlayerSpell", "GetSpecialization", "GetSpecializationInfo", "C_SpecializationInfo", "GetNumTalentTabs", "GetTalentTabInfo", "UnitCanAttack", "UnitCanAssist", "IsModifiedClick", "GetCVarBool", "UnitIsUnit", "UnitIsFriend", "UnitThreatSituation", "UnitExists", "UnitArmor", "GetDodgeChance", "GetParryChance", "GetBlockChance", "GetShieldBlock", "UnitDefense",
         "GetInventoryItemID", "GetShapeshiftFormID", "GetShapeshiftForm", "IsEquippedItemType", "GetShapeshiftFormInfo",
         "GetNumShapeshiftForms", "C_Item", "UnitResistance", "PetFrame",
         "UnitGetIncomingHeals", "UnitIsDeadOrGhost", "UnitAffectingCombat", "UnitAttackSpeed", "UnitGetTotalAbsorbs", "UnitCastingInfo", "UnitChannelInfo",

@@ -5,9 +5,44 @@
 local _, ns = ...
 
 local SWING = 2.0
-local CASTER_GRACE = 6 -- a mob that cast within this many seconds is casting, not meleeing
 
 local plates = {} -- reused: nameplate tokens in a stable order (pairs order shuffles segments)
+
+-- Caster mobs (user 12-09; Deadmines log: a Defias Evoker casting every ~10 s from range showed melee between its
+-- casts). A mob that HARDCASTS (cast bar or channel: UNIT_SPELLCAST_START) is a caster for the rest of the fight:
+-- its melee shows only while it is within 10 yd of us (CheckInteractDistance; unreadable = assumed at range), and
+-- never while it casts or for half a swing after (a hardcast restarts the swing timer). Instant casts change nothing.
+local hardcaster, castStop = {}, {} -- [nameplate token] = true / last cast end time
+local function isPlate(unit) return type(unit) == "string" and unit:find("^nameplate") ~= nil end
+for _, ev in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START" }) do
+    ns:On(ev, function(unit) if isPlate(unit) then hardcaster[unit], castStop[unit] = true, nil end end)
+end
+for _, ev in ipairs({ "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_INTERRUPTED" }) do
+    ns:On(ev, function(unit) if isPlate(unit) then castStop[unit] = GetTime() end end)
+end
+-- a cast bar's end even if STOP doesn't come (instants: only when a hardcast was running)
+ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit)
+    if isPlate(unit) and hardcaster[unit] and not castStop[unit] then castStop[unit] = GetTime() end
+end)
+ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) hardcaster[unit], castStop[unit] = nil, nil end)
+ns:On("PLAYER_REGEN_ENABLED", function() wipe(hardcaster); wipe(castStop) end)
+
+--- Within 10 yd of us? true / false / nil (can't tell: refused in combat). UNCONFIRMED readable on Forever.
+local function near(unit)
+    if not CheckInteractDistance then return nil end
+    local ok, v = pcall(CheckInteractDistance, unit, 3)
+    if not ok then return nil end
+    return ns.Secret.Bool(v)
+end
+
+--- Is mob `unit` busy casting rather than swinging (now)?
+local function casterBusy(unit, casting)
+    if casting[unit] then return true end
+    if not hardcaster[unit] then return false end
+    local stop = castStop[unit]
+    if stop and GetTime() - stop < SWING / 2 then return true end
+    return near(unit) ~= true
+end
 
 --- Is mob `unit` meleeing `victim` (player or a pet)?
 local function attacks(unit, victim)
@@ -32,8 +67,7 @@ ns.Estimator:Register({
         for np in pairs(ns.Units:Nameplates()) do plates[#plates + 1] = np end
         table.sort(plates)
         for _, np in ipairs(plates) do
-            local since = ns.Casts:SinceLastCast(np)
-            local caster = casting[np] or (since and since < CASTER_GRACE)
+            local caster = casterBusy(np, casting)
             local src = not caster and ns.Units:IsEnemySource(np) and attacks(np, unit) and ns.Units:Describe(np)
             -- enemy players with learned data: their next hit comes from Providers/Players (not mob melee)
             if src and src.isPlayer and ns.Show("enemies", "casts") and ns.PlayerHits

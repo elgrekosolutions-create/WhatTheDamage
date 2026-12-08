@@ -24,6 +24,9 @@ local function setup(opts)
         classification = "elite", health = 8000, max = 8000, hostile = true })
     M.descriptions[9613] = "Sends a shadowy bolt at the enemy, causing 48 to 56 Shadow damage."
     local ns = M.loadAddon("WhatTheDamage", "WhatTheDamage")
+    -- scenarios describe Moonfire 8921 with the 12 s ranks' duration (real rank 1: 9 s / 3 ticks): give it
+    -- those ranks' 4 ticks so its tick interval (tooltip duration / rank ticks) stays the real 3 s
+    if ns.SpellRanks and ns.SpellRanks.byId[8921] then ns.SpellRanks.byId[8921] = ns.SpellRanks.byId[8924] end
     M.boot("WhatTheDamage")
     WhatTheDamageDB.profile.debug = true
     WhatTheDamageDB.profile.devMode = not (opts and opts.user)
@@ -182,7 +185,7 @@ scenarios["player model: default talents per spell, spell power from fight time 
     check(EP:SpellPower("Frosty-Mage", "MAGE", 40) == 222, "inspected gear spell power replaces the class guess")
     local text = ns.Inspector.ModelText({ name = "Frosty Mage", savedName = "Frosty-Mage", class = "MAGE", level = 40 },
         { id = "allies" })
-    check(text:find("Improved Cone of Cold 3/3") and text:find("inspected") and text:find("Spell power 222"),
+    check(text:find("Improved Cone of Cold 3/3") and text:find("Inspected") and text:find("Spell power 222"),
         "player model page lists talents, gear and power")
     check(text:find("Crit %d+%%") and not text:find("Attack power"), "mage: crit, no attack power")
     WhatTheDamageDB.allies["Hunty-Hunt"] = { class = "HUNTER", level = 40, seen = time() }
@@ -190,8 +193,228 @@ scenarios["player model: default talents per spell, spell power from fight time 
     check(not ht:find("Spell power") and ht:find("Attack power") and ht:find("Ranged weapon hit"), "hunter: attack power, no spell power")
     WhatTheDamageDB.allies["Pala-Din"] = { class = "PALADIN", level = 40, seen = time() }
     local pt = ns.Inspector.ModelText({ name = "Pala Din", savedName = "Pala-Din", class = "PALADIN", level = 40 }, { id = "allies" })
-    check(pt:find("Spell power") and pt:find("Attack power") and pt:find("melee, %d+%% spell"), "paladin: both spell and attack power")
+    check(pt:find("Spell power") and pt:find("Attack power") and select(2, pt:gsub("Crit %d+%%", "")) == 2, "paladin: both spell and attack power, spell and melee crit")
     finish("playermodel", M)
+end
+
+scenarios["talents: stat talents add power (model page), duration talents lengthen DoTs, Death Mark bursts (user 12-08)"] = function()
+    local M, ns = setup()
+    local PM, P, EP = ns.PlayerModel, ns.Priors, ns.EnemyPower
+    local near = function(a, b) return a and b and math.abs(a - b) < 0.01 end
+    M.spellNames[8921] = "Moonfire"
+    -- 1. our Nature's Splendor (read from the talent node): Moonfire 12 s -> 15 s, same 3 s ticks, 5 ticks of damage
+    M.units.player.class = "DRUID"
+    M.descriptions[8921] = "Burns the enemy for 9 to 12 Arcane damage and then an additional 12 Arcane damage over 12 sec."
+    local me = ns.Util.FullName("player")
+    ns.store.chars[me] = { talents = { [104928] = 1 } }
+    PM.ClearCaches(); M.advance(1.1)
+    local d = P.ParseDescription(8921)
+    check(d and d.over == 15 and near(d.dot, 15) and d.baseOver == 12 and d.baseDot == 12,
+        "Nature's Splendor: 12 over 12 s -> 15 over 15 s, got " .. tostring(d and d.dot) .. " over " .. tostring(d and d.over))
+    check(near(P:TickInterval(8921), 3), "lengthened Moonfire still ticks every 3 s, got " .. tostring(P:TickInterval(8921)))
+    -- a tooltip that already shows the talent (15 s = no whole tick count of 4): not extended twice
+    M.descriptions[8921] = "Burns the enemy for 9 to 12 Arcane damage and then an additional 15 Arcane damage over 15 sec."
+    M.advance(1.1)
+    d = P.ParseDescription(8921)
+    check(d and d.over == 15 and near(d.dot, 15) and d.baseOver == 12, "tooltip already lengthened: kept at 15 s, base 12 s")
+    -- 2. an ally Balance druid (spec only): their Moonfire's periodic part gets the 3 s too
+    ns.store.chars[me] = nil
+    M.descriptions[8921] = "Burns the enemy for 9 to 12 Arcane damage and then an additional 12 Arcane damage over 12 sec."
+    PM.ClearCaches(); M.advance(1.1)
+    WhatTheDamageDB.allies["Moon-Kin"] = { class = "DRUID", level = 40, seen = time(), spec = "r1" }
+    local _, mo, applied = PM:TalentMult(8921, { name = "Moon-Kin", class = "DRUID", level = 40 })
+    local dur
+    for _, a in ipairs(applied or {}) do if a.k == "dur" then dur = a end end
+    check(dur and dur.talent == "Nature's Splendor" and dur.sec == 3 and mo >= 1.25,
+        "ally balance druid: Moonfire periodic x 15/12 from Nature's Splendor, got " .. string.format("%.2f", mo or 0))
+    -- 3. a Retribution paladin with inspected gear: Champion of the Light = 60% of Intellect as spell power
+    WhatTheDamageDB.allies["Ret-Pal"] = { class = "PALADIN", level = 60, seen = time(), spec = "r3",
+        gear = { sp = 100, heal = 100, ap = 300, int = 80, items = 16, ilvl = 55, t = time() } }
+    local tp = PM:TalentPower("Ret-Pal", "PALADIN", 60)
+    local cotl
+    for _, r in ipairs(tp.rows) do if r.talent == "Champion of the Light" then cotl = r end end
+    check(cotl and cotl.power == "sp" and near(cotl.amount, PM:Stats("Ret-Pal", "PALADIN", 60).int.value * cotl.pct / 100),
+        "Champion of the Light: spell power from their Intellect (class base + items)")
+    check(near(EP:SpellPower("Ret-Pal", "PALADIN", 60), 100 + tp.sp), "inspected spell power + the talents' share")
+    local page = PM:Page("Ret-Pal", "PALADIN", 60, "ally")
+    local titles, gearSp = {}, nil
+    for _, s in ipairs(page) do
+        titles[#titles + 1] = s.title
+        if s.title == "Gear" then for _, r in ipairs(s.rows) do if r.label == "Spell power" then gearSp = r.value end end end
+    end
+    check(table.concat(titles, ","):find("Spec,Attributes,Spell,Melee,Gear,Talents"), "page sections like the stats pane: " .. table.concat(titles, ","))
+    check(gearSp and gearSp:find("^100 |cff20ff20%+%d+|r$"), "gear spell power shows the talents' + in green, got " .. tostring(gearSp))
+    ns.Inspector:Build()
+    ns.Inspector:DrawModel(page)
+    local shown = 0
+    for _, r in ipairs(ns.Inspector.modelRows) do if r:IsShown() then shown = shown + 1 end end
+    check(shown >= 15, "model page drawn as stat rows, got " .. shown)
+    -- 4. Death Mark: stores 36% (3 points) of our hits on the marked target for 6 s, bursts up to the cap
+    M.units.player.class = "ROGUE"
+    M.spellNames[1316709] = "Death Mark"
+    M.descriptions[1316709] = "Finishing move that marks the target, storing a portion of the damage dealt by your attacks per Combo Point. "
+        .. "1 point : 12% stored, 170 damage cap 2 points: 24% stored, 340 damage cap 3 points: 36% stored, 510 damage cap "
+        .. "4 points: 48% stored, 680 damage cap 5 points: 60% stored, 850 damage cap"
+    M.descriptions[9001] = "A strike that causes 200 Physical damage."
+    check(not ns.Rogue:IsFinisher(1316709), "Death Mark's rows are not a hit at cast")
+    local cp = 3
+    UnitPower = function(u) return u == "player" and cp or 0 end
+    ns.Rogue:Reset()
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 1316709); M.advance(0.1)
+    local hit = ns.OwnSpellEstimate(9001, "target")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 9001); M.advance(0.1)
+    local function dm()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Death Mark" then return s.amount end end
+    end
+    check(hit and hit > 0 and dm() == math.floor(hit * 0.36 + 0.5), "one hit stored at 36%: " .. tostring(dm()) .. " of " .. tostring(hit))
+    for _ = 1, 20 do M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 9001) end
+    M.advance(0.1)
+    check(dm() == 510, "capped at the 3-point cap 510, got " .. tostring(dm()))
+    M.advance(6)
+    check(dm() == nil, "burst after 6 s: gone")
+    ns.Classes:Get("ROGUE"):LearnMeter("Death Mark", 1316709, 459)
+    local e = WhatTheDamageDB.samples["mydm"]
+    check(e and e.n == 1 and math.abs(e.ring[1] - 90) < 1, "meter total learned as 90% of the predicted burst")
+    finish("talents", M)
+end
+
+scenarios["own melee: hidden while hardcasting, half a swing after, auto-attack off, swings stopped (log 12-09)"] = function()
+    local M, ns = setup()
+    local S = ns.Swing
+    M.units.player.swing = 2.0
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    M.fire("PLAYER_ENTER_COMBAT")
+    M.advance(0.1)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 40, 1) -- opening swing
+    check(S:NextMelee() ~= nil, "in melee, auto-attack on: next swing shown")
+    -- a 1.7 s hardcast (Wrath): no swing during it
+    M.fire("UNIT_SPELLCAST_START", "player", "c1", 6780); M.advance(0.5)
+    check(S:NextMelee() == nil, "hardcasting: no swing shown")
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 40, 1) -- a groupmate's hit while we cast
+    M.advance(1.2); M.fire("UNIT_SPELLCAST_STOP", "player", "c1", 6780)
+    local stopT = GetTime()
+    M.advance(0.5)
+    check(S:NextMelee() == nil, "half a swing after the cast: still hidden")
+    M.advance(0.6)
+    local due = S:NextMelee()
+    check(due and math.abs(due - (stopT + 2.0)) < 0.05, "then the swing restarted at the cast's end: due " .. tostring(due and due - stopT))
+    -- standing at range casting: no swing lands for a whole swing past due -> hidden
+    M.advance(3.5)
+    check(S:NextMelee() == nil, "no swing landed for a whole swing past due: hidden (out of range)")
+    -- auto-attack switched off (readable for us)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 40, 1)
+    check(S:NextMelee() ~= nil, "a swing seen again: shown")
+    M.currentSpells[6603] = false
+    check(S:NextMelee() == nil, "auto-attack off: hidden")
+    M.currentSpells[6603] = nil
+    finish("ownmelee", M)
+end
+
+scenarios["class modules: Execute rage, Swiftmend, Conflagrate, Stings, imbues, SW:D backlash, Winter's Chill (user 12-08)"] = function()
+    local M, ns = setup()
+    local function hotsOn(u) return #ns.OwnHots:On(u) end
+    local function dotsOn(u) return #ns.OwnDots:On(u) end
+    local power = {}
+    UnitPower = function(u, t) return u == "player" and (power[t] or 0) or 0 end
+    C_Spell.GetSpellPowerCost = function(id) if id == 20662 then return { { type = 1, cost = 15 } } end end
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    -- Warrior: Execute = 600 + 15 per rage above its 15 cost, rage read before the cast spent it
+    M.units.player.class = "WARRIOR"
+    M.spellNames[20662] = "Execute"
+    M.descriptions[20662] = "Attempt to finish off a wounded foe, causing 600 damage and converting each extra point of rage into 15 additional damage. Only usable on enemies that have 20% or less health."
+    ns.Finishers:Reset()
+    power[1] = 45; M.fire("UNIT_POWER_UPDATE", "player", "RAGE")
+    check(ns.OwnSpellEstimate(20662, "player") == 600 + 30 * 15, "Execute at 45 rage = 1050, got " .. tostring(ns.OwnSpellEstimate(20662, "player")))
+    power[1] = 0; M.fire("UNIT_POWER_UPDATE", "player", "RAGE")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20662); M.advance(0.1)
+    ns.Classes:Call("LearnMeter", "Execute", 20662, 945)
+    local e = WhatTheDamageDB.samples["myfin:20662"]
+    check(e and e.n == 1 and math.abs(e.ring[1] - 90) < 1, "Execute learned against the rage it spent: 90%")
+    -- Warlock: Conflagrate eats our Immolate (talents read: Shadow and Flame not taken)
+    M.units.player.class = "WARLOCK"
+    ns.store.chars[ns.Util.FullName("player")] = { talents = {} }
+    M.spellNames[348] = "Immolate"; M.spellNames[17962] = "Conflagrate"
+    M.descriptions[348] = "Burns the enemy for 25 Fire damage and then an additional 40 Fire damage over 15 sec."
+    M.descriptions[17962] = "Ignites a target that is already afflicted by your Immolate spell, dealing 113 to 142 Fire damage and consuming your Immolate effect."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 348); M.advance(1)
+    check(dotsOn("target") == 1, "Immolate ticking")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 17962); M.advance(1)
+    check(dotsOn("target") == 0, "Conflagrate consumed Immolate")
+    -- Shadow and Flame (read from our talents): Conflagrate leaves Immolate on
+    local me = ns.Util.FullName("player")
+    ns.store.chars[me] = { talents = { [select(3, ns.Classes.FindTalent("WARLOCK", "Shadow and Flame")).node] = 1 } }
+    check(ns.Classes:Talent("Shadow and Flame") == 1, "talent rank by name from the saved node ranks")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 348); M.advance(1)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 17962); M.advance(1)
+    check(dotsOn("target") == 1, "Shadow and Flame: Conflagrate keeps Immolate")
+    for _, d in ipairs(ns.OwnDots:On("target")) do ns.OwnDots:Remove(d.key, "test") end
+    ns.store.chars[me] = nil
+    for _, cls in ipairs({ "DRUID", "HUNTER", "MAGE", "PALADIN", "PRIEST", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR" }) do
+        local mod = ns.Classes:Get(cls)
+        check(mod and mod.PROFILE and ns.EnemyPower.ROLE_SP[cls] and ns.Mitigation.CLASS_GROUP[cls] and ns.PlayerModel.BASE60[cls]
+            and ns.Spec.SIGNATURE[cls] and #(ns.TalentTrees[cls] or {}) == 3 and #(ns.TalentMods[cls] or {}) > 0,
+            cls .. ": class file supplies its profile, talent trees and talent effects")
+    end
+    local missing = ns.Classes:CheckTalents()
+    check(#missing == 0, "every talent a class module lists exists in TalentTrees: " .. table.concat(missing, ", "))
+    -- Hunter: a new Sting replaces Serpent Sting
+    M.units.player.class = "HUNTER"
+    M.spellNames[1978] = "Serpent Sting"; M.spellNames[3043] = "Scorpid Sting"
+    M.descriptions[1978] = "Stings the target, causing 20 Nature damage over 15 sec. Only one Sting per Hunter can be active on any one target."
+    M.descriptions[3043] = "Stings the target, reducing chance to hit with melee and ranged attacks by 2% for 20 sec. Only one Sting per Hunter can be active on any one target."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 1978); M.advance(1)
+    check(dotsOn("target") == 1, "Serpent Sting ticking")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 3043); M.advance(1)
+    check(dotsOn("target") == 0, "Scorpid Sting replaced Serpent Sting")
+    -- Druid: Swiftmend heals for our Rejuvenation's whole HoT; the HoT stays
+    M.units.player.class = "DRUID"
+    M.setTarget(nil); M.units.player.target = nil
+    M.spellNames[774] = "Rejuvenation"; M.spellNames[18562] = "Swiftmend"
+    M.helpfulSpells[774] = true; M.helpfulSpells[18562] = true
+    M.descriptions[774] = "Heals the target for 32 over 12 sec."
+    M.descriptions[18562] = "Instantly heals a target with your active Rejuvenation or Regrowth effect for an amount equal to the full duration of the periodic effect of the consumed spell."
+    check(ns.AbilityTooltip:Heal(18562, "player") == nil, "Swiftmend without a HoT to consume: nothing")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 774); M.advance(0.5)
+    check(hotsOn("player") == 1, "Rejuvenation on us")
+    check(ns.AbilityTooltip:Heal(18562, "player") == 32, "Swiftmend heals for Rejuvenation's 32, got " .. tostring(ns.AbilityTooltip:Heal(18562, "player")))
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 18562); M.advance(0.5)
+    check(hotsOn("player") == 1, "Swiftmend leaves Rejuvenation ticking (Forever, user 12-08)")
+    -- Shaman: Flametongue Weapon adds its fire damage to each melee hit
+    M.units.player.class = "SHAMAN"
+    M.spellNames[8024] = "Flametongue Weapon"
+    M.descriptions[8024] = "Imbue the Shaman's weapon with fire. Each hit causes 6 to 18 additional Fire damage, based on the speed of the weapon."
+    ns.Shaman:Reset()
+    check(ns.Classes:MeleeBonus("player") == 0, "no imbue: nothing added")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8024); M.advance(0.5)
+    check(ns.Shaman:Imbue() == "Flametongue" and ns.Classes:MeleeBonus("player") == 12, "Flametongue: +12 per melee hit")
+    -- Priest: Shadow Word: Death's backlash on our own bar while hovering it
+    M.units.player.class = "PRIEST"
+    M.spellNames[32379] = "Shadow Word: Death"
+    M.descriptions[32379] = "A word of dark binding that inflicts 447 to 474 Shadow damage to the target. If your target is not killed by Shadow Word: Death, you take backlash damage equal to 30% of your maximum health."
+    M.units.player.max = 2000
+    ns.AbilityTooltip:SetHover(32379); M.advance(0.3)
+    local bl
+    for _, s in ipairs(ns.Estimator:Predict("player")) do if s.label == "Shadow Word: Death backlash" then bl = s end end
+    check(bl and bl.amount == 600, "SW:D backlash 30% of 2000 on our bar, got " .. tostring(bl and bl.amount))
+    ns.AbilityTooltip:SetHover(nil)
+    -- Mage: two Frostbolts (Winter's Chill) raise the next Cone of Cold; Cone of Cold uses them up
+    M.units.player.class = "MAGE"
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"
+    M.spellNames[116] = "Frostbolt"; M.spellNames[120] = "Cone of Cold"
+    M.descriptions[116] = "Launches a bolt of frost at the enemy, causing 18 to 20 Frost damage and slowing movement speed by 40% for 5 sec."
+    M.descriptions[120] = "Targets in a cone in front of the caster take 96 to 105 Frost damage and are slowed by 50% for 8 sec."
+    local oldRank = ns.Exceptions.NodeRank
+    ns.Exceptions.NodeRank = function(n) return n == 105763 and 5 or nil end
+    local plain = ns.OwnSpellEstimate(120, "target")
+    for _ = 1, 2 do M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 116); M.advance(3) end
+    check(ns.Mage:Stacks("target") == 2, "two Frostbolts: 2 Winter's Chill stacks, got " .. ns.Mage:Stacks("target"))
+    local chilled = ns.OwnSpellEstimate(120, "target")
+    check(plain and chilled and chilled > plain * 1.35, string.format("Cone of Cold +40%% on 2 stacks: %s -> %s", tostring(plain), tostring(chilled)))
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 120); M.advance(1)
+    check(ns.Mage:Stacks("target") == 0, "Cone of Cold used the stacks up")
+    ns.Exceptions.NodeRank = oldRank
+    finish("classmods", M)
 end
 
 scenarios["players: ally next hit on their mob, enemy player next hit on the groupmate they target"] = function()
@@ -314,6 +537,84 @@ scenarios["auras blocked in instance combat show nothing, no errors"] = function
     M.aurasBlocked = false
     M.setCombat(false); M.advance(6)
     finish("aurasBlocked", M)
+end
+
+scenarios["ally DoT on target kept on its timer when aura reads get refused (dungeon 12-08)"] = function()
+    local M, ns = setup({ secret = true })
+    M.setTarget("nameplate1")
+    M.units.nameplate1.auras = M.units.nameplate1.auras or { harmful = {}, helpful = {} }
+    M.units.nameplate1.auras.harmful[1] = { spellId = 589, name = "Shadow Word: Pain", icon = 1, duration = 18,
+        expirationTime = M.now + 18, sourceUnit = "party1", isFromPlayerOrPlayerPet = true, points = { 20 } }
+    M.setCombat(true)
+    M.fire("UNIT_AURA", "target")
+    local function allyDots()
+        local n = 0
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:ally" then n = n + 1 end end
+        return n
+    end
+    check(allyDots() == 1, "ally dot shown while readable, got " .. allyDots())
+    M.aurasBlocked = true
+    M.fire("UNIT_AURA", "player") -- the refusal (player scan) blocks every unit for the fight
+    M.advance(1)
+    check(allyDots() == 1, "ally dot kept after aura reads are refused, got " .. allyDots())
+    M.setTarget("nameplate2"); M.advance(0.6)
+    check(allyDots() == 0, "new target does not inherit the old target's dots, got " .. allyDots())
+    M.setTarget("nameplate1"); M.advance(18)
+    check(allyDots() == 0, "nothing re-invented after switching back")
+    M.aurasBlocked = false
+    M.setCombat(false); M.advance(6)
+    finish("allyDotsBlocked", M)
+end
+
+scenarios["ally Bane of Agony: 2 s ticks from SpellRanks, ramping total from the tooltip (dungeon 12-08)"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[980] = "Afflicts the target with agony, causing 72 Shadow damage over 24 sec. This damage is dealt "
+        .. "slowly at first, and builds up as the Bane reaches its full duration."
+    check(ns.Priors:TickInterval(980) == 2, "agony ticks every 2 s, got " .. tostring(ns.Priors:TickInterval(980)))
+    M.setTarget("nameplate1")
+    M.units.nameplate1.auras = M.units.nameplate1.auras or { harmful = {}, helpful = {} }
+    -- points = the CURRENT (small, early) tick: x every tick left made 70 -> 35 -> 30 in game
+    M.units.nameplate1.auras.harmful[1] = { spellId = 980, name = "Bane of Agony", icon = 1, duration = 24,
+        expirationTime = M.now + 24, sourceUnit = "party1", isFromPlayerOrPlayerPet = true, points = { 3 } }
+    M.fire("UNIT_AURA", "target")
+    local function agony()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:ally" then return s.amount end end
+    end
+    M.advance(1)
+    local a1 = agony()
+    check(a1 and math.abs(a1 - 69) < 0.01, "11 of 12 ticks left = 69 of 72, got " .. tostring(a1))
+    M.advance(4)
+    local a2 = agony()
+    check(a2 and math.abs(a2 - 63) < 0.01, "9 ticks left (late, bigger ones) = 63, got " .. tostring(a2))
+    M.advance(16)
+    local a3 = agony()
+    check(a3 and math.abs(a3 - 9) < 0.01, "last tick of 1.5x avg left = 9, got " .. tostring(a3))
+    finish("agony", M)
+end
+
+scenarios["own Bane of Agony: same tick shape as auras (one Priors model), 2 s ticks"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[980] = "Afflicts the target with agony, causing 72 Shadow damage over 24 sec. This damage is dealt "
+        .. "slowly at first, and builds up as the Bane reaches its full duration."
+    M.setTarget("nameplate1")
+    M.units.player.target = "nameplate1"
+    M.aurasBlocked = true
+    M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 980)
+    local function agony()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" then return s.amount end end
+    end
+    M.advance(0.5)
+    local a0 = agony()
+    check(a0 and math.abs(a0 - 72) < 0.01, "all 12 ticks = 72, got " .. tostring(a0))
+    M.advance(2)
+    local a1 = agony()
+    check(a1 and math.abs(a1 - 69) < 0.01, "first (half) tick gone = 69, got " .. tostring(a1))
+    M.advance(20)
+    local a2 = agony()
+    check(a2 and math.abs(a2 - 9) < 0.01, "last tick (1.5x avg) = 9, got " .. tostring(a2))
+    M.aurasBlocked = false
+    finish("ownAgony", M)
 end
 
 scenarios["two mobs auto-attacking -> two melee segments, learned from meter"] = function()
@@ -1213,14 +1514,27 @@ scenarios["caster mob: no melee segment between casts, melee again after it stop
         for _, s in ipairs(ns.Estimator:Predict("player")) do if s.kind == "melee" then return true end end
         return false
     end
+    local dist = nil -- CheckInteractDistance answer: nil = refused (unknown), false = beyond 10 yd, true = close
+    CheckInteractDistance = function() return dist end
     for _ = 1, 3 do
         M.startCast("nameplate1", M.secret(), M.secret(), 3.0, "player"); M.advance(3); M.finishCast("nameplate1")
         M.advance(1.0)
         check(not melee(), "no melee guess between fireballs")
     end
-    M.advance(6) -- out of mana: stops casting, walks in and melees
-    check(melee(), "melee shown once it stopped casting")
+    -- the Evoker case (Deadmines 12-09): casts every ~10 s from range -> no melee in the long gaps either
+    M.advance(8)
+    check(not melee(), "hardcaster, distance unknown: still no melee 9 s after its last cast")
+    dist = false
+    check(not melee(), "hardcaster beyond 10 yd: no melee")
+    dist = true -- out of mana: walks in and melees
+    check(melee(), "hardcaster within 10 yd: melee shown")
+    M.startCast("nameplate1", M.secret(), M.secret(), 2.0, "player"); M.advance(2); M.finishCast("nameplate1")
+    M.advance(0.5)
+    check(not melee(), "half a swing after its cast: hidden (swing timer restarted)")
+    M.advance(0.6)
+    check(melee(), "then its melee again")
     M.setCombat(false); M.advance(7)
+    CheckInteractDistance = nil
     finish("caster", M)
 end
 
@@ -1349,16 +1663,17 @@ end
 
 scenarios["DoT silence (dev switch): 2 due ticks with no health event drop it, off by default"] = function()
     local M, ns = setup({})
-    M.descriptions[5570] = "Swarms the target, causing 108 Nature damage over 12 sec."
+    -- a real 3 s ticker (Insect Swarm ticks every 2 s on Forever)
+    M.descriptions[172] = "Corrupts the target, causing 108 Shadow damage over 12 sec."
     M.setTarget("nameplate1")
     M.units.player.target = "nameplate1"
-    local function find() for _, d in ipairs(ns.OwnDots:OnTarget()) do if d.spellID == 5570 then return d end end end
+    local function find() for _, d in ipairs(ns.OwnDots:OnTarget()) do if d.spellID == 172 then return d end end end
     check(ns.db.dotSilence == false, "off by default")
-    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5570)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 172)
     M.advance(9.5)
     check(find() ~= nil, "switch off: silent DoT kept")
     ns.db.dotSilence = true
-    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5570)   -- recast, ticks at +3.1, +6.1 ...
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 172)   -- recast, ticks at +3.1, +6.1 ...
     local d = find()
     check(d and d.guid, "DoT tied to the mob")
     M.advance(3.1); M.fire("UNIT_HEALTH", "target")
@@ -1376,7 +1691,8 @@ end
 scenarios["DoT tick re-sync is tight: small, capped, unambiguous"] = function()
     local M, ns = setup({ secret = true })
     M.descriptions[8921] = "Burns the enemy for 25 to 31 Arcane damage and then an additional 52 Arcane damage over 12 sec."
-    M.descriptions[5570] = "Swarms the target, causing 108 Nature damage over 12 sec."
+    -- a real 3 s ticker (Insect Swarm ticks every 2 s on Forever)
+    M.descriptions[172] = "Corrupts the target, causing 108 Shadow damage over 12 sec."
     M.setTarget("nameplate1")
     M.units.player.target = "nameplate1"
     local function find(id) for _, d in ipairs(ns.OwnDots:OnTarget()) do if d.spellID == id then return d end end end
@@ -1399,8 +1715,8 @@ scenarios["DoT tick re-sync is tight: small, capped, unambiguous"] = function()
     M.setTarget(nil); M.setTarget("nameplate1")
     M.units.player.target = "nameplate1"
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8921)
-    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 5570)
-    local m, i = find(8921), find(5570)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 172)
+    local m, i = find(8921), find(172)
     local am, ai = m.applied, i.applied
     M.advance(3.2); M.fire("UNIT_HEALTH", "target")
     check(m.applied == am and i.applied == ai, "ambiguous tick: nobody shifted")
@@ -1929,6 +2245,19 @@ scenarios["caster mob's melee is not learned from a mixed fight (log14)"] = func
     M.setCombat(false); M.advance(6)
     check(not WhatTheDamageDB.samples["melee:name:Dark Caster"], "no melee sample for a mob that cast")
     finish("caster melee", M)
+end
+
+scenarios["caster mob seen only on the meter (name secret in combat) is not learned as melee (Deadmines 12-09)"] = function()
+    local M = setup({ secret = true })
+    M.setCombat(true)
+    M.advance(21) -- no readable cast: the name was secret
+    M.meterSpells = {
+        { spellID = 11829, totalAmount = 471, combatSpellDetails = { unitName = "Test Evoker", amount = 471 } },
+        { spellID = 6603, totalAmount = 187, amountPerSecond = 187 / 20,
+            combatSpellDetails = { unitName = "Test Evoker", classification = "elite", amount = 187 } } }
+    M.setCombat(false); M.advance(6)
+    check(not WhatTheDamageDB.samples["melee:name:Test Evoker"], "Flamestrike on the meter: its melee hits aren't countable, not learned")
+    finish("caster meter", M)
 end
 
 scenarios["damage schools: hunter shots physical (armor), spells by school (resistance)"] = function()
@@ -3532,6 +3861,16 @@ scenarios["mana: Evocation / Innervate regen, potions and gems on hover, hovered
     -- Innervate on myself (no friendly target): 10/s x 5 x 20 s
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 29166); M.advance(0.1)
     check(math.abs(gains() - 10 * 5 * 19.9) < 10, "Innervate on me: ~995, got " .. gains())
+    -- log 12-09: the client's regen includes the buff once it is on us (50/s): not multiplied by 5 again
+    GetManaRegen = function() return 50, 50 end
+    M.advance(0.1)
+    check(math.abs(gains() - 10 * 5 * 19.8) < 10, "boosted GetManaRegen is not multiplied again: ~990, got " .. gains())
+    GetManaRegen = function() return 10, 0 end
+    -- out of combat we regenerate the base rate anyway: Innervate adds 4x of it, not 5x
+    M.advance(21); M.setCombat(false)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 29166); M.advance(0.1)
+    check(math.abs(gains() - 10 * 4 * 19.9) < 10, "Innervate out of combat: only what it adds, ~796, got " .. gains())
+    M.setCombat(true)
     M.advance(21)
     check(gains() == 0, "Innervate over")
     -- hover: mana potion (item), Life Tap (spell), a spell's mana cost

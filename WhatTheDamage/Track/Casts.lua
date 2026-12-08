@@ -248,7 +248,6 @@ function Casts:OwnDotCoverage(spellID)
     local interval = P:TickInterval(spellID)
     local total = math.max(1, math.floor(d.over / interval))
     local direct = d.direct or 0
-    local agony = (d.name or ""):find("Agony") ~= nil
     local endT = fightEndT or GetTime()
     local casts = {}
     for _, c in ipairs(ownLanded) do if c.id == spellID then casts[#casts + 1] = c.t end end
@@ -257,10 +256,8 @@ function Casts:OwnDotCoverage(spellID)
     for i, t in ipairs(casts) do
         local stop = math.min(casts[i + 1] or endT, endT)
         local k = math.max(0, math.min(total, math.floor((stop - t) / interval + 0.05)))
-        local w = 0
-        for j = 1, k do w = w + (agony and ns.Util.AgonyWeight(j, total) or 1) end
         full = full + direct + d.dot
-        got = got + direct + d.dot * w / total
+        got = got + direct + d.dot * (1 - P:RemainingShare(spellID, total - k, total))
     end
     return full > 0 and got / full or 1
 end

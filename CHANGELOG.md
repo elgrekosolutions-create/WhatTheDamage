@@ -3,6 +3,8 @@
 Newest first. Changes go under `## Unreleased` as they are made. Every deploy builds `releases/next/` from it;
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
+## Unreleased
+
 ## 1.11.0
 - Fixed: Innervate (and Evocation) showed far too much mana on your mana bar. Your regen was read again after the buff was already on you and multiplied a second time. The bar now shows only the mana the effect adds on top of your normal regen.
 - Fixed: caster mobs that cast only now and then (Defias Evoker) showed their melee on you between casts while standing at range, and their melee was learned wrong after the fight. A mob that hardcasts now only shows melee when it is within 10 yards of you, never while casting or for half a swing after.

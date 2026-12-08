@@ -82,7 +82,8 @@ local function parseDescriptionRaw(spellID)
         text = text:match("^(.-)%s*Unleashing this Seal's energy") or text
         local dotAmt, over = text:match("(%d+)%s+[%a ]-damage over (%d+%.?%d*) sec")
         -- "Heals the target of 370 damage over 15 sec." (Renew): a HoT worded like a DoT
-        local healOf = text:find("[Hh]eals? [%a ]-of %d+ damage") ~= nil
+        -- "Heals 144 damage over 6 sec." (bandages, First Aid; log 12-07: read as a DoT, no heal drawn)
+        local healOf = text:find("[Hh]eals? [%a ]-of %d+ damage") ~= nil or text:find("[Hh]eals? %d+ damage") ~= nil
         if healOf then dotAmt, over = nil, nil end
         -- Consecration: "16 Holy damage over 8 sec ... The first 4 enemies ... take an additional 32 damage over
         -- 8 sec" = 48 per target (read as 16 before 12-03, so real hits were rejected as 5-12x the tooltip)
@@ -104,6 +105,8 @@ local function parseDescriptionRaw(spellID)
         local isHeal = text:find("[Hh]eal") ~= nil and not dotAmt and not text:find("[Tt]ransfers %d+ health")
         local hotAmt, hotOver
         if isHeal then hotAmt, hotOver = text:match("(%d+)%s+[%a ]-over (%d+%.?%d*) sec") end
+        -- "Heals 144 damage over 6 sec.": that number is the HoT, not also a direct heal
+        if hotAmt and not lo and direct == tonumber(hotAmt) then direct = nil end
         -- shields: "Draws on the soul ... absorbing 48 damage. Lasts 30 sec."
         local shieldAmt = text:match("[Aa]bsorb%a*%s+(%d+)%s+[%a ]-damage")
         local shieldOver = shieldAmt and text:match("[Ll]asts (%d+%.?%d*) sec")
@@ -114,8 +117,9 @@ local function parseDescriptionRaw(spellID)
         local school = ns.Priors.ParseSchool(text) or (drainAmt and "Shadow" or nil)
         if direct or dotAmt or hotAmt or shieldAmt or school then
             -- weapon-based: the number is a bonus on top of a weapon hit ("increases ranged damage by 70")
+            -- ("increased by your Attack Power" is NOT a weapon hit: Garrote, Rupture, Eviscerate, Rip; user 12-07)
             local weapon = text:find("[Rr]anged damage") or text:find("[Ww]eapon damage") or text:find("[Mm]elee damage")
-                or text:find("[Nn]ormal damage") or text:find("[Aa]ttack [Pp]ower")
+                or text:find("[Nn]ormal damage")
             if weapon and not direct then
                 direct = tonumber(text:match("by (%d+)") or text:match("plus (%d+)") or text:match("additional (%d+)"))
             end

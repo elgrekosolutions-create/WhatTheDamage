@@ -16,6 +16,23 @@ function Units:GroupOf(unit)
     if unit:find("^nameplate%d") then return "nameplates" end
 end
 
+--- Grid row (ns.Show) of a unit as a damage/healing SOURCE: player, pet, party, raid, allies, enemies.
+function Units:SourceRow(unit)
+    if not unit then return "enemies" end
+    if unit == "player" then return "player" end
+    if unit == "pet" then return "pet" end
+    if unit:find("^party%d") or unit:find("^partypet%d") then return "party" end
+    if unit:find("^raid%d") or unit:find("^raidpet%d") then return "raid" end
+    local S = ns.Secret
+    if UnitExists(unit) and S.Bool(UnitCanAttack("player", unit)) == false then
+        if S.Bool(UnitIsUnit(unit, "player")) == true then return "player" end
+        if S.Bool(UnitInRaid and UnitInRaid(unit)) and IsInRaid() then return "raid" end
+        if UnitInParty and S.Bool(UnitInParty(unit)) == true then return "party" end
+        return "allies"
+    end
+    return "enemies"
+end
+
 function Units:IsWatched(unit)
     if not ns.db or not ns.db.enabled or not unit then return false end
     local g = self:GroupOf(unit)
@@ -110,6 +127,14 @@ local function rememberPlayer(unit)
     if hostile == nil then return end
     -- a groupmate is an ally even while attackable (log 12-03: party member saved as an enemy player)
     if hostile and inGroup(unit) then hostile = false end
+    -- mind controlled / charmed (ours or an enemy's), or same faction (duel, MC): attackable for now, but
+    -- not an enemy player (user 12-08: allies saved as enemy players while mind controlled). Not noted at all.
+    if hostile then
+        local charmed = UnitIsCharmed and S.Bool(UnitIsCharmed(unit))
+        local theirs = UnitFactionGroup and S.Str((UnitFactionGroup(unit)))
+        local ours = UnitFactionGroup and S.Str((UnitFactionGroup("player")))
+        if charmed or (theirs and ours and theirs == ours) then return end
+    end
     local name, realm = UnitName(unit)
     name, realm = S.Str(name), S.Str(realm)
     if not name or Units.IsUnknownName(name) then return end
@@ -311,7 +336,8 @@ ns:On("ID_LOGIN", function()
     -- groupmates (they have a meter standing) also saved as enemy players without any enemy data: allies only
     local withData = Units.PlayerDataNames()
     for k, a in pairs(ns.store.allies or {}) do
-        if a.standing and ns.store.players and ns.store.players[k] and not Units.HasPlayerData(k, withData) then
+        -- (any ally, not only groupmates: a mind-controlled ally was saved as an enemy too, user 12-08)
+        if ns.store.players and ns.store.players[k] and not Units.HasPlayerData(k, withData) then
             ns.store.players[k] = nil; unknown = unknown + 1
         end
     end

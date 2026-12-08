@@ -216,6 +216,11 @@ end
 
 local function syncValues(o, unit)
     if not unit or not UnitExists(unit) then return end
+    if o.power then
+        o.ghost:SetMinMaxValues(0, UnitPowerMax(unit, 0))
+        o.ghost:SetValue(UnitPower(unit, 0))
+        return
+    end
     o.ghost:SetMinMaxValues(0, UnitHealthMax(unit))
     o.ghost:SetValue(UnitHealth(unit))
 end
@@ -327,6 +332,7 @@ function Overlay:Update(key)
     local fill = o.ghost:GetStatusBarTexture()
     local width = ns.Secret.Num(o.ghost:GetWidth())
     if not fill or not width or width <= 0 then return hideAll(o) end
+    if o.power then return Overlay:UpdatePower(o, unit, fill, width) end
     local maxHP = UnitHealthMax(unit) -- may be secret: passed straight to the widget
 
     local segs = tickCache[unit]
@@ -517,6 +523,61 @@ function Overlay:Update(key)
     end
 end
 
+--- Our mana bar (key "power:player", Model/Mana): gains grow RIGHT from the mana edge (like heals), the
+--- hovered spell's cost grows LEFT from it (like damage). Same secret-safe StatusBar trick with max mana.
+function Overlay:UpdatePower(o, unit, fill, width)
+    if not ns.Mana:Uses() then return hideAll(o) end
+    local maxMana = UnitPowerMax(unit, 0)
+    local list = ns.Mana:Predict()
+    local c = ns.db.colors
+    local shown, gainShown, anchor, gainAnchor = 0, 0, fill, fill
+    local gainTotal, costTotal = 0, 0
+    for _, s in ipairs(list) do
+        if s.gain then
+            gainShown = gainShown + 1
+            local hb = o.healSegs[gainShown] or newHealSegment(o)
+            hb:ClearAllPoints()
+            hb:SetPoint("TOPLEFT", gainAnchor, "TOPRIGHT", 0, 0)
+            hb:SetPoint("BOTTOMLEFT", gainAnchor, "BOTTOMRIGHT", 0, 0)
+            hb:SetWidth(width)
+            hb:SetMinMaxValues(0, maxMana)
+            hb:SetValue(s.amount)
+            local g = c.manaGain
+            hb:SetStatusBarColor(g.r, g.g, g.b, g.a)
+            hb:Show()
+            gainAnchor = hb:GetStatusBarTexture()
+            gainTotal = gainTotal + s.amount
+        else
+            shown = shown + 1
+            local bar = o.segs[shown] or newSegment(o)
+            bar:ClearAllPoints()
+            bar:SetPoint("TOPRIGHT", anchor, shown == 1 and "TOPRIGHT" or "TOPLEFT", 0, 0)
+            bar:SetPoint("BOTTOMRIGHT", anchor, shown == 1 and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, 0)
+            bar:SetWidth(width)
+            bar:SetMinMaxValues(0, maxMana)
+            bar:SetValue(s.amount)
+            local k = c.manaCost
+            bar:SetStatusBarColor(k.r, k.g, k.b, k.a)
+            bar.iconTex:Hide()
+            bar.sep:SetShown(ns.db.separators)
+            bar:Show()
+            anchor = bar:GetStatusBarTexture()
+            costTotal = costTotal + s.amount
+        end
+    end
+    for i = shown + 1, #o.segs do o.segs[i]:Hide() end
+    for i = gainShown + 1, #o.healSegs do o.healSegs[i]:Hide() end
+    o.netText:SetText("")
+    if ns.db.showText and (gainTotal > 0 or costTotal > 0) then
+        local parts = {}
+        if costTotal > 0 then parts[#parts + 1] = "|cff6080ff-" .. ns.Util.Short(costTotal) .. "|r" end
+        if gainTotal > 0 then parts[#parts + 1] = "|cff60c0ff+" .. ns.Util.Short(gainTotal) .. "|r" end
+        o.text:SetText(table.concat(parts, "  "))
+    else
+        o.text:SetText("")
+    end
+end
+
 --- Log what the bar shows whenever its composition changes, so a stuck or wrong segment can be
 --- traced to its provider from a pasted log.
 function Overlay:LogChange(unit, o, segs, total)
@@ -591,6 +652,20 @@ local function healthBarOf(frame, contentKey)
             and content[contentKey .. "Main"].HealthBarsContainer.HealthBar,
         frame.healthbar,
         frame.HealthBar,
+    }
+    for _, b in ipairs(candidates) do
+        if b and b.GetStatusBarTexture then return b end
+    end
+end
+
+local function manaBarOf(frame)
+    if not frame then return _G.PlayerFrameManaBar end
+    local content = frame.PlayerFrameContent
+    local main = content and content.PlayerFrameContentMain
+    local candidates = {
+        main and main.ManaBarArea and main.ManaBarArea.ManaBar,
+        frame.manabar,
+        _G.PlayerFrameManaBar,
     }
     for _, b in ipairs(candidates) do
         if b and b.GetStatusBarTexture then return b end
@@ -692,7 +767,7 @@ local function ensureFriendlyPlates()
     for np in pairs(ns.Units:Nameplates()) do
         local key = "plate:" .. np
         local o = attached[key]
-        local hots = ns.db.showHots and ns.OwnHots:Has(np)
+        local hots = ns.Show("player", "hots") and ns.OwnHots:Has(np)
         -- damage of ours on this plate: our DoTs, or a cast heading to it (mouseover / focus)
         local dots = ns.OwnDots:Has(np) or ns.Casts:OwnHeadingTo(np)
         if not o and (hots or dots) then
@@ -719,6 +794,14 @@ ns:On("ID_LOGIN", function()
         end
     end
     Overlay:Attach("target", nil, newPlateGhost(), "plate:target", true)
+    -- our mana bar (Model/Mana): mirrored like the health bar; no standalone fallback
+    local manaBar = manaBarOf(PlayerFrame)
+    if manaBar then
+        Overlay:Attach("player", manaBar, nil, "power:player")
+        attached["power:player"].power = true
+    else
+        ns.Log:Info("overlay", "player mana bar not found: no mana prediction bar")
+    end
     attached["plate:target"].noHeals = true -- HoTs on the target's plate come from its plate:nameplateN overlay
     -- group/pet frames are optional: a failure there must never stop the ticker below (log19: a pet frame
     -- without a unit errored here and no bar updated at all)

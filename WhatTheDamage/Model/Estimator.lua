@@ -32,6 +32,7 @@ function Estimator:Predict(unit)
         now = GetTime(),
         factor = ns.Mitigation:Factor(unit),
     }
+    local onRow = ns.Units:SourceRow(unit) -- receiver row of the incoming grid (ns.ShowOn)
     for _, p in ipairs(providers) do
         -- one broken provider must not freeze the bar or hide the others
         local before = #segs
@@ -41,6 +42,13 @@ function Estimator:Predict(unit)
             ns.Log:ErrorOnce("estimator", p.name .. ": " .. tostring(err))
         end
     end
+    -- incoming grid: drop what this receiver shouldn't show (in place, no new table per tick)
+    local n = 0
+    for i = 1, #segs do
+        local s = segs[i]
+        if ns.ShowOn(onRow, ns.Config.SegmentCol(s)) then n = n + 1; segs[n] = s end
+    end
+    for i = #segs, n + 1, -1 do segs[i] = nil end
     return segs
 end
 

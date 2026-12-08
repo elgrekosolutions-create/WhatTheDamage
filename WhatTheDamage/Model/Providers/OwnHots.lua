@@ -7,7 +7,7 @@ local _, ns = ...
 ns.Estimator:Register({
     name = "ownhots",
     Collect = function(_, unit, ctx, out)
-        if not ns.db.showHots then return end
+        if not ns.Show("player", "hots") then return end
         for _, h in ipairs(ns.OwnHots:On(unit)) do
             if h.shield then
                 -- not drawn; only counts toward the net HP number

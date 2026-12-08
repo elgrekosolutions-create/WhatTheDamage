@@ -8,7 +8,7 @@ ns.Estimator:Register({
     Collect = function(_, unit, ctx, out)
         local plate = unit:find("^nameplate%d") ~= nil
         if unit ~= "target" and not plate then return end
-        if not ns.db.showMyDots then return end
+        if not ns.Show("player", "dots") then return end
         -- the target's nameplate already shows them through the target overlay
         -- (plate frames, not UnitIsUnit: that one is secret in instance combat)
         if plate and ns.Units:PlateIsTarget(unit) ~= false then return end
@@ -18,9 +18,12 @@ ns.Estimator:Register({
             local tooltipTotal = ns.Priors:ForOwnSpell(d.spellID) or 0
             local perCast, conf = ns.Samples:Expected("my:" .. d.spellID, tooltipTotal)
             local dotShare = 1 - ns.Priors:DirectShare(d.spellID)
+            -- class-computed total (finisher DoT at its combo points, learned % applied): all of it is DoT
+            if d.total then perCast, dotShare = d.total, 1 end
             local perTick = perCast * dotShare / totalTicks
             -- best: learned per tick (out-of-combat ticks, killing tick excluded; Track/Ticks.lua)
-            local tick, tn = ns.Ticks:PerTick(d.spellID)
+            local tick, tn
+            if not d.total then tick, tn = ns.Ticks:PerTick(d.spellID) end
             if tick then perTick, conf = tick, math.max(conf, tn / (tn + ns.db.priorWeight)) end
             -- all whole ticks still to come (ticks at applied + k*interval): shrinks one tick at a time
             local ticks = ns.Util.RemainingTicks(d.applied, interval, totalTicks, ctx.now)

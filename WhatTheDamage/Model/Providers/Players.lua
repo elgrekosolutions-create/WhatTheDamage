@@ -182,7 +182,8 @@ ns.Estimator:Register({
             if S.Bool(UnitCanAttack("player", unit)) == false then return end
             for _, g in ipairs(groupUnits()) do
                 local name = ns.Util.FullName(g)
-                if name and not casting[g] and UnitExists(g .. "target") and S.Bool(UnitIsUnit(g, "player")) ~= true
+                if name and ns.Show(ns.Units:SourceRow(g), "casts")
+                    and not casting[g] and UnitExists(g .. "target") and S.Bool(UnitIsUnit(g, "player")) ~= true
                     and same(g .. "target", unit) then
                     local _, class = UnitClass(g)
                     local amount, label, interval = Players:Next("ally", name, S.Str(class), S.Num(UnitLevel(g)))
@@ -193,7 +194,7 @@ ns.Estimator:Register({
                     end
                 end
             end
-        elseif isGroupVictim(unit) and ns.db.showEnemyPlayerHits then
+        elseif isGroupVictim(unit) and ns.Show("enemies", "casts") then
             for np in pairs(ns.Units:Nameplates()) do
                 if not casting[np] and S.Bool(UnitIsPlayer(np)) == true and S.Bool(UnitCanAttack("player", np)) == true
                     and S.Bool(UnitIsUnit(np .. "target", unit)) == true

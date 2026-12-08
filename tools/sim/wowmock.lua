@@ -427,6 +427,7 @@ C_Spell = {
     IsCurrentSpell = function(id) return M.currentSpells[id] == true end,
     GetSpellDescription = function(id) return M.descriptions[id] or "" end,
     IsSpellHarmful = function(id) return not M.helpfulSpells[id] end,
+    IsSpellHelpful = function(id) return M.helpfulSpells[id] == true end,
 }
 M.plates = {}
 C_NamePlate = {

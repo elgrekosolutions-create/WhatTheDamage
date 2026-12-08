@@ -6,7 +6,7 @@ ns.Config = Config
 
 -- Bump when adding a migration. Fresh installs start here, so migrations only touch existing installs
 -- (otherwise e.g. v6 would turn devMode on for every new user).
-local SCHEMA = 13
+local SCHEMA = 15
 
 local function migrate(db)
     db.schema = db.schema or 1
@@ -106,6 +106,75 @@ local function migrate(db)
         end
         db.schema = 13
     end
+    if db.schema < 14 then
+        -- v14: the separate "what to predict" switches became one source x type grid (profile.show).
+        -- Settings only, no learned data touched.
+        local p = db.profile
+        if p then
+            p.show = p.show or {}
+            local function put(row, col, v)
+                if v == nil then return end
+                p.show[row] = p.show[row] or {}
+                p.show[row][col] = v and true or false
+            end
+            put("player", "casts", p.showMyCasts); put("player", "dots", p.showMyDots)
+            put("player", "autos", p.showMyAutos); put("player", "hots", p.showHots)
+            put("pet", "autos", p.showPetAutos)
+            put("enemies", "casts", p.showEnemyCasts); put("enemies", "autos", p.includeMelee)
+            put("enemies", "dots", p.showEnemyDots)
+            for _, k in ipairs({ "showMyCasts", "showMyDots", "showMyAutos", "showHots", "showPetAutos",
+                "showEnemyCasts", "includeMelee", "showEnemyDots", "showEnemyPlayerHits" }) do p[k] = nil end
+        end
+        db.schema = 14
+    end
+    if db.schema < 15 then
+        -- v15 (user 12-08): Arcane Missiles (8419) flights over 0.8 s are provably wrong: an Arcane Wrath and a
+        -- missile landing in ONE health change put the missile queue one hit behind (log 12-08 07:35), which
+        -- learned 0.9-1.75 s flights (real ones 0.1-0.4 s). Drop them, recompute the band medians/averages.
+        local BAD = 0.8
+        local function clean(r)
+            if type(r) ~= "table" then return r end
+            local out = {}
+            for _, v in ipairs(r) do if type(v) == "number" and v <= BAD then out[#out + 1] = v end end
+            return out
+        end
+        local function stats(r)
+            local c = {}
+            for i, v in ipairs(r) do c[i] = v end
+            table.sort(c)
+            local sum = 0
+            for _, v in ipairs(c) do sum = sum + v end
+            if #c == 0 then return nil, nil end
+            local mid = math.floor((#c + 1) / 2)
+            local med = (#c % 2 == 1) and c[mid] or (c[mid] + c[mid + 1]) / 2
+            return med, sum / #c
+        end
+        local id = 8419
+        local fe = db.flightExt and db.flightExt[id]
+        if fe and fe.r then fe.r = clean(fe.r) end
+        local all = {}
+        local per = db.travelBand and db.travelBand[id]
+        if per then
+            for band, bt in pairs(per) do
+                if type(bt) == "table" and bt.r then
+                    bt.r = clean(bt.r)
+                    local med, avg = stats(bt.r)
+                    if med then
+                        bt.med, bt.avg, bt.n = med, avg, #bt.r
+                        for _, v in ipairs(bt.r) do all[#all + 1] = v end
+                    else
+                        per[band] = nil
+                    end
+                end
+            end
+        end
+        if db.travel and db.travel[id] then
+            local _, avg = stats(all)
+            if avg then db.travel[id].avg, db.travel[id].n = avg, #all end
+        end
+        if db.speed then db.speed[id] = nil end -- refit from the clean flights
+        db.schema = 15
+    end
 end
 
 --- Shipped starter data (Data/Seed.lua): fills in keys this user hasn't learned yet. Never overwrites
@@ -197,6 +266,54 @@ ns:On("ADDON_LOADED", function(name)
         "build=" .. ns.Secret.DescribeReturns(GetBuildInfo))
     ns:Fire("ID_READY")
 end)
+
+--- Prediction grid: rows = whose damage/healing, columns = what kind (Options grid, profile.show).
+Config.SHOW_ROWS = { "player", "pet", "party", "raid", "allies", "enemies" }
+Config.SHOW_COLS = { "casts", "autos", "dots", "hots" }
+--- Cells the model predicts today; the rest are greyed in Options (kept in the grid for later).
+Config.SHOW_DONE = {
+    player = { casts = true, autos = true, dots = true, hots = true },
+    pet = { autos = true },
+    party = { casts = true, dots = true },
+    raid = { casts = true, dots = true },
+    allies = { casts = true, dots = true },
+    enemies = { casts = true, autos = true, dots = true, hots = true },
+}
+
+--- Receiver cells predicted today (incoming grid; mob/enemy-player autos only hit us and our pets).
+Config.SHOW_ON_DONE = {
+    player = { casts = true, autos = true, dots = true, hots = true },
+    pet = { casts = true, autos = true, dots = true, hots = true },
+    party = { casts = true, dots = true, hots = true },
+    raid = { casts = true, dots = true, hots = true },
+    allies = { casts = true, dots = true, hots = true },
+    enemies = { casts = true, autos = true, dots = true, hots = true },
+}
+
+--- Is `col` drawn on a unit of receiver `row`? Unknown row/col = on.
+function ns.ShowOn(row, col)
+    local s = ns.db and ns.db.showOn
+    local r = s and s[row or "enemies"]
+    if not r then return true end
+    return r[col] ~= false
+end
+
+--- Grid column of a drawn segment: casts / autos / dots / hots.
+function Config.SegmentCol(seg)
+    if seg.col then return seg.col end
+    if seg.heal or seg.kind == "hot" or seg.kind == "shield" then return "hots" end
+    if seg.kind == "melee" then return "autos" end
+    if seg.kind:sub(1, 3) == "dot" then return "dots" end
+    return "casts"
+end
+
+--- Is prediction of `col` from source `row` on? Unknown row/col = on.
+function ns.Show(row, col)
+    local s = ns.db and ns.db.show
+    local r = s and s[row or "enemies"]
+    if not r then return true end
+    return r[col] ~= false
+end
 
 function Config:Set(path, value)
     local t = ns.db

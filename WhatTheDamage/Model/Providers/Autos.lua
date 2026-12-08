@@ -15,27 +15,30 @@ local function segment(out, amount, conf, label, id)
     if not amount or amount <= 0 then return end
     fake.spellID = id
     local r, g, b, a, icon = ns.Colors:ForCast(fake)
-    return ns.Estimator:Segment(out, amount, conf, "outgoing", label, r, g, b, a, icon)
+    local seg = ns.Estimator:Segment(out, amount, conf, "outgoing", label, r, g, b, a, icon)
+    if seg then seg.col = "autos" end
+    return seg
 end
 
 ns.Estimator:Register({
     name = "autos",
     Collect = function(_, unit, _, out)
-        if unit ~= "target" or not ns.db.showMyCasts then return end
+        if unit ~= "target" then return end
         if not UnitExists("target") or ns.Secret.Bool(UnitCanAttack("player", "target")) == false then return end
         local S = ns.Swing
         -- ranged: not while the previous shot is still in the air (its own segment shows it)
         local due, _, id = S:NextRanged()
-        if due and inRange(id) ~= false and not ns.Casts:OwnInFlight(id) then
+        if ns.Show("player", "autos") and due and inRange(id) ~= false and not ns.Casts:OwnInFlight(id) then
             local amount, conf = ns.OwnSpellEstimate(id, "target")
             local info = C_Spell.GetSpellInfo(id)
             segment(out, amount, conf, info and ns.Secret.Str(info.name) or "Auto Shot", id)
         end
         -- our pet's next hit (no swing timer for it: shown while it fights)
-        if ns.db.showMyCasts and UnitExists("pet") and ns.Secret.Bool(UnitAffectingCombat("pet")) == true then
+        if ns.Show("pet", "autos") and UnitExists("pet") and ns.Secret.Bool(UnitAffectingCombat("pet")) == true then
             local hit, n = ns.Samples:Mean("mypet:melee", ns.db.sampleWindow)
             if hit and n > 0 then segment(out, hit * ns.Mitigation:OwnHitFactor(6603, "target"), n / (n + 1), "Pet attack", 6603) end
         end
+        if not ns.Show("player", "autos") then return end
         due = S:NextMelee()
         if due then
             local q, qname = S:Queued()

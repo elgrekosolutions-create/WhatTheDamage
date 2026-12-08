@@ -49,7 +49,8 @@ end
 -- Info categories kept at the default level too, so a log from a released install can be debugged:
 -- the meter's per-fight spell list, what was learned (and why not), own casts with their tooltip value, spec, sharing, pruning.
 -- All are a few lines per cast/fight, not per frame.
-local KEEP = { learn = true, fight = true, cast = true, spec = true, share = true, prune = true, exception = true, core = true }
+local KEEP = { timing = true,
+    learn = true, fight = true, cast = true, spec = true, share = true, prune = true, exception = true, core = true }
 Log.KEEP = KEEP
 
 function Log:Info(cat, ...)

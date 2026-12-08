@@ -10,7 +10,6 @@ local MISS = {
     DEFLECT = true, REFLECT = true, BLOCK = false, ABSORB = false,
 }
 local PHYSICAL_ONLY = { DODGE = true, PARRY = true, BLOCK = true, DEFLECT = true }
-local MATCH_WINDOW = 0.8 -- s between our cast finishing and the miss report
 local loggedFirst = false
 
 -- Hits landed on the player this fight (action is readable in combat, amount is not). The damage
@@ -49,11 +48,11 @@ local function onCombat(unit, action, flagText, amount)
         -- dodge/parry/block only happen to physical attacks: usually our pet's or a groupmate's melee
         -- (log 12-06: a pet parry cancelled our Immolate). Spells and their missiles can't be dodged.
         if PHYSICAL_ONLY[action] then
-            local id = ns.OwnDots:Recent(MATCH_WINDOW)
+            local id = ns.OwnDots:Recent()
             if id and ns.OwnDots:IsPhysical(id) then ns.OwnDots:Cancel(id) end
             return
         end
-        local id = ns.OwnDots:Recent(MATCH_WINDOW)
+        local id = ns.OwnDots:Recent()
         if id then ns.OwnDots:Cancel(id) end
         ns.Casts:DropInFlight("target")
     elseif unit == "player" then

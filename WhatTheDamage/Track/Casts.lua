@@ -193,7 +193,21 @@ local tails = {}
 -- HITSCAN = no travel time: the hit lands the moment the cast ends (Immolate, Corruption, Moonfire, melee).
 -- Not about cast time: hitscan spells may have a cast bar. "instant" stays reserved for 0 cast time
 -- (rec.instant = a cast with no START event). Data/SpellSpeed.lua lists them as `hitscan[id]` (user 12-07).
+local SAME_FRAME_SLACK = 0.25 -- a missile this close to its expected landing shares a cast's health change
 local ownHitscan = {} -- our harmful hitscan spells on the target (hit at cast end): { t, name }
+
+-- does our spell deal damage at all? Counterspell / Polymorph / Fear are harmful but change no health:
+-- claiming a target health change for them stole Arcane Wrath's landing (log 12-08)
+local function dealsDamage(id)
+    local d = id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    if not d or d == "" then return true end -- unknown: keep the old behaviour
+    return d:find("[Dd]amage") ~= nil
+end
+local function noteHitscan(rec)
+    if not dealsDamage(rec.spellID) then return end
+    ownHitscan[#ownHitscan + 1] = { t = rec.landedT, name = rec.name }
+    if #ownHitscan > 8 then table.remove(ownHitscan, 1) end
+end
 local HITSCAN_WINDOW = 0.3
 
 local function channelChild(childID, parentID)
@@ -367,20 +381,14 @@ local function finish(unit, landed, eventSpellID)
         local maxRange = info and ns.Secret.Num(info.maxRange)
         if waits and (nextSwing or (maxRange and maxRange <= 5)) then
             waits = false
-            if not ns.Swing:IsNextSwing(rec.spellID) then
-                ownHitscan[#ownHitscan + 1] = { t = rec.landedT, name = rec.name }
-                if #ownHitscan > 8 then table.remove(ownHitscan, 1) end
-            end
+            if not ns.Swing:IsNextSwing(rec.spellID) then noteHitscan(rec) end
         end
         if waits and harmful then
             ns.Range:Note(rec.spellID)
             rec.band = ns.Range:Band()
         end
     end
-    if unit == "player" and hitscan and waits then
-        ownHitscan[#ownHitscan + 1] = { t = rec.landedT, name = rec.name }
-        if #ownHitscan > 8 then table.remove(ownHitscan, 1) end
-    end
+    if unit == "player" and hitscan and waits then noteHitscan(rec) end
     if cap > 0 and not hitscan and waits then
         rec.flightUntil = rec.landedT + cap
         rec.victim = rec.friendly and "target" or "player"
@@ -722,6 +730,25 @@ local function onHealth(unit)
                 if not (rec.band and learnedExp and learnedExp >= 0.2 and now - rec.landedT < learnedExp * 0.4) then
                     offer("cast", rec, math.abs(now - rec.landedT - exp))
                 end
+            end
+        end
+    end
+    -- two of our hits in the same frame make ONE health change (log 12-08: Arcane Wrath and the first missile
+    -- landed together; the missile queue then ran one hit behind and learned ~1.4 s flights). When a cast or
+    -- instant takes this change and the oldest missile was due now too, it landed in it: count it, learn nothing.
+    if (bestKind == "cast" or bestKind == "hitscan") and m and plausibleHit(m, now) then
+        local exp = (m.rec and m.rec.flyObs) or Casts:TravelOf(m.id, m.band) or 0.5
+        if math.abs(now - m.t - exp) <= SAME_FRAME_SLACK then
+            table.remove(missiles, 1)
+            local r = m.rec
+            if r then
+                r.hitsSeen = (r.hitsSeen or 0) + 1
+                r.hitTimes = r.hitTimes or {}
+                r.hitTimes[#r.hitTimes + 1] = now
+                r.lastHitT = now
+            end
+            if ns.db.devMode then
+                ns.Log:Info("hit", "same health change also lands", m.name or "?", string.format("age=%.2fs", now - m.t))
             end
         end
     end

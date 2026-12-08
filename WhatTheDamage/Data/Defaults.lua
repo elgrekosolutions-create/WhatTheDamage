@@ -3,7 +3,7 @@
 local _, ns = ...
 
 ns.Defaults = {
-    schema = 7,
+    schema = 7, -- (unused: Config.lua SCHEMA)
     profile = {
         enabled = true,
         devMode = false,        -- log button, auto probes, bar/perf log lines (Options > Developer)
@@ -37,16 +37,34 @@ ns.Defaults = {
         separators = true,            -- thin dark line between segments
         detectMisses = true,          -- UNIT_COMBAT miss/resist/immune removes the cast + DoT (reload)
         showGuesses = false,          -- casts with no learned data and no readable rank: level-based guess
-        includeMelee = true,          -- auto-attack segments from mobs on you
         dotSilence = false,           -- drop my DoT after 2 due ticks with no target health event (heuristic)
         pvpArmor = false,             -- my physical hits on enemy players scaled by armor group, learned per group
         armorModel = true,            -- rescale melee by armor (Classic formula, unconfirmed for Forever)
-        showMyCasts = true,           -- my casts on my target
-        showMyDots = true,            -- my DoTs (remaining ticks)
-        showAllyHits = false,         -- groupmates' next hit on the mob they target (Providers/Players; off by default, user 12-04)
-        showEnemyPlayerHits = true,   -- enemy players' next hit on me / the groupmate they target: only my target/focus...
+        -- what to predict, by SOURCE (row) x TYPE (column); read with ns.Show(row, col) (Options grid, user 12-07).
+        -- party/raid/allies = groupmates and ungrouped friendly players; pet = my pet. Cells the model can't
+        -- predict yet are greyed in Options (ns.Config.SHOW_DONE).
+        show = {
+            player = { casts = true, autos = true, dots = true, hots = true },
+            pet = { casts = true, autos = true, dots = true, hots = true },
+            party = { casts = true, autos = true, dots = true, hots = true },
+            raid = { casts = true, autos = true, dots = true, hots = true },
+            allies = { casts = true, autos = true, dots = true, hots = true },
+            enemies = { casts = true, autos = true, dots = true, hots = true },
+        },
+        -- ...and by RECEIVER (who takes it): ns.ShowOn(row, col), same rows/cols. A segment is drawn only when
+        -- both its source cell and its receiver cell are on (Estimator:Predict filters by receiver).
+        showOn = {
+            player = { casts = true, autos = true, dots = true, hots = true },
+            pet = { casts = true, autos = true, dots = true, hots = true },
+            party = { casts = true, autos = true, dots = true, hots = true },
+            raid = { casts = true, autos = true, dots = true, hots = true },
+            allies = { casts = true, autos = true, dots = true, hots = true },
+            enemies = { casts = true, autos = true, dots = true, hots = true },
+        },
+        abilityTooltip = true,        -- hovering my ability: its damage/healing drawn on the target\'s bars
+        manaPrediction = true,        -- mana bar: potions/gems/Life Tap on hover, Evocation/Innervate, hovered spell's cost
+        showAllyHits = false,         -- + groupmates' guessed next hit (Providers/Players; off by default, user 12-04)
         enemyHitsAll = false,         -- ...unless this is on: every enemy player with a nameplate
-        showHots = true,              -- green segments for our HoTs (like Blizzard heal prediction)
         exceptions = {},              -- [exception id] = "on" | "off" (default auto: detected per character, Model/Exceptions.lua)
         assumeMobsAttackMe = true,    -- when target/threat is unreadable, count in-combat hostile mobs
         standaloneBar = false,  -- force our own bar even if a player frame is found
@@ -59,6 +77,8 @@ ns.Defaults = {
             myDot = { r = 1.00, g = 0.60, b = 0.10, a = 0.75 },
             allyDot = { r = 0.30, g = 0.55, b = 0.95, a = 0.70 },
             hot = { r = 0.15, g = 0.85, b = 0.30, a = 0.65 },
+            manaGain = { r = 0.45, g = 0.75, b = 1.00, a = 0.70 }, -- mana bar: predicted gain
+            manaCost = { r = 0.05, g = 0.10, b = 0.35, a = 0.85 }, -- mana bar: hovered spell's cost
             useClassColor = true,   -- player attackers use their class color
             spellColor = true,      -- each of our/allies' spells its own shade (with class color) or hue
             useDebuffColor = true,  -- enemy DoTs without icon use the debuff type color

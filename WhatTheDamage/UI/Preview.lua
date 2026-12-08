@@ -39,18 +39,26 @@ function Preview:Segments(unit)
     myClass = ns.Secret.Str(myClass)
     if unit == "player" then
         local r, g, b, a, icon = C:ForCast({ friendly = false, src = {}, spellID = 686, icon = ICON.shadowBolt })
-        add(0.16, 1, "cast", "Preview: enemy cast", r, g, b, a, icon)
+        if ns.Show("enemies", "casts") then add(0.16, 1, "cast", "Preview: enemy cast", r, g, b, a, icon) end
         r, g, b, a, icon = C:ForDot({ origin = "enemy", icon = ICON.corruption, dispelName = "Magic" })
-        add(0.09, 0.6, "dot", "Preview: enemy DoT", r, g, b, a, icon, hp * 0.09 / 12)
-        if ns.db.includeMelee then
+        if ns.Show("enemies", "dots") then add(0.09, 0.6, "dot", "Preview: enemy DoT", r, g, b, a, icon, hp * 0.09 / 12) end
+        if ns.Show("enemies", "autos") then
             r, g, b, a = C:ForMelee()
             add(0.06, 0.8, "melee", "Preview: auto-attack", r, g, b, a, nil, hp * 0.06 / 2)
         end
     else
         local r, g, b, a, icon = C:ForCast({ friendly = true, unit = "player", spellID = 133, icon = ICON.fireball,
             src = { class = myClass, isPlayer = true } })
-        if ns.db.showMyCasts then add(0.22, 1, "mycast", "Preview: my cast", r, g, b, a, icon) end
-        if ns.db.showMyDots then
+        if ns.Show("player", "casts") then add(0.22, 1, "mycast", "Preview: my cast", r, g, b, a, icon) end
+        if ns.Show("player", "autos") then
+            r, g, b, a, icon = C:ForCast({ friendly = true, unit = "player", spellID = 6603, src = { class = myClass, isPlayer = true } })
+            add(0.05, 0.8, "outgoing", "Preview: my auto-attack", r, g, b, a, icon)
+        end
+        if ns.Show("pet", "autos") then
+            r, g, b, a, icon = C:ForCast({ friendly = true, unit = "player", spellID = 6603, src = { class = myClass, isPlayer = true } })
+            add(0.04, 0.6, "outgoing", "Preview: pet attack", r, g, b, a, icon)
+        end
+        if ns.Show("player", "dots") then
             r, g, b, a, icon = C:ForDot({ origin = "mine", icon = ICON.corruption })
             add(0.10, 0.7, "dotmine", "Preview: my DoT", r, g, b, a, icon, hp * 0.10 / 12)
         end
@@ -58,7 +66,7 @@ function Preview:Segments(unit)
             src = { class = "PRIEST", isPlayer = true } })
         add(0.08, 0.5, "allycast", "Preview: ally cast", r, g, b, a, icon)
     end
-    if ns.db.showHots then
+    if ns.Show("player", "hots") then
         local c = ns.db.colors.hot
         local seg = add(0.12, 1, "hot", "Preview: my HoT", c.r, c.g, c.b, c.a, nil, hp * 0.12 / 12)
         if seg then seg.heal = true end

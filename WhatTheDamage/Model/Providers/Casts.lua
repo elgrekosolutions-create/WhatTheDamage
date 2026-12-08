@@ -41,6 +41,9 @@ end
 local function hits(rec, unit)
     -- an enemy's heal is never damage to us ("Heals ... for 93 to 107" was read as a 100 hit)
     if not rec.friendly and rec.spellID and ns.Priors:DirectHeal(rec.spellID) then return false end
+    if not ns.Show(rec.unit == "player" and "player" or rec.friendly and ns.Units:SourceRow(rec.unit) or "enemies", "casts") then
+        return false
+    end
     if unit == "player" then return ns.Casts:TargetsMe(rec) end
     if unit:find("^nameplate%d") then
         -- our cast at a mob that is NOT our target (mouseover / focus): on that mob's plate. The target's
@@ -53,7 +56,7 @@ local function hits(rec, unit)
     if ns.Units:IsPet(unit) then return ns.Casts:TargetsUnit(rec, unit) end
     -- party/raid frames: enemy casts aimed at that groupmate
     if unit:find("^party%d$") or unit:find("^raid%d+$") then
-        return ns.db.showEnemyPlayerHits and ns.Casts:TargetsUnit(rec, unit) or false
+        return ns.Casts:TargetsUnit(rec, unit)
     end
     if unit == "target" then
         if not (rec.friendly and rec.targetsTarget == true) then return false end
@@ -268,14 +271,28 @@ ns.Estimator:Register({
     name = "casts",
     Collect = function(_, unit, ctx, out)
         for _, rec in ns.Casts:Pending() do
-            if unit == "player" and rec.unit == "player" and rec.channel and rec.spellID and ns.db.showHots
+            if unit == "player" and rec.unit == "player" and rec.channel and rec.spellID and ns.Show("player", "hots")
                 and ns.Casts:IsCasting(rec) and ns.Priors:IsDrain(rec.spellID) then
                 local heal, hconf, rate = drainHeal(rec)
                 local c = ns.db.colors.hot
                 local hseg = heal > 0 and ns.Estimator:Segment(out, heal, hconf, "hot", rec.name, c.r, c.g, c.b, c.a, nil, rate)
                 if hseg then hseg.heal = true end
             end
-            local eheal = ns.db.showHots and enemyHeal(rec, unit)
+            -- our channeled heal (bandage "Heals 144 damage over 6 sec."): what is left of it, on whoever it goes to
+            -- (log 12-07: nothing was drawn). Breaks with the channel (damage interrupts bandages).
+            if rec.unit == "player" and rec.channel and rec.spellID and ns.Show("player", "hots")
+                and ns.Casts:IsCasting(rec) and (rec.destTok or "player") == unit then
+                local total, over = ns.Priors:OwnHot(rec.spellID)
+                local dur = rec.startDur or (rec.endT and rec.endT - rec.startT) or over
+                if total and dur and dur > 0 and rec.endT then
+                    local left = math.max(0, rec.endT - GetTime())
+                    local c = ns.db.colors.hot
+                    local hseg = ns.Estimator:Segment(out, total * left / dur, 0.5, "hot", rec.name, c.r, c.g, c.b, c.a,
+                        nil, total / dur)
+                    if hseg then hseg.heal = true end
+                end
+            end
+            local eheal = ns.Show("enemies", "hots") and enemyHeal(rec, unit)
             if eheal then
                 local c = ns.db.colors.hot
                 local hseg = ns.Estimator:Segment(out, eheal, 0.5, "hot", rec.name, c.r, c.g, c.b, c.a)
@@ -286,7 +303,7 @@ ns.Estimator:Register({
             -- (log 12-07 10:43:22: Shadow Bolt landed, a DoT tick 0.12s later re-snapshotted, bolt still shown)
             local since = ns.Overlay and ns.Overlay.lockSince[unit]
             local inHP = rec.hitT and not rec.channel and (not since or since >= rec.hitT)
-            if not inHP and hits(rec, unit) and not (rec.unit == "player" and rec.friendly and not ns.db.showMyCasts) then
+            if not inHP and hits(rec, unit) then
                 local amount, conf, air, spacer, airFade = estimate(rec, unit)
                 if unit == "player" or ns.Units:IsPet(unit) then amount = amount * ctx.factor end
                 local label = rec.name or (rec.friendly and "Cast" or "Enemy cast")

@@ -78,14 +78,63 @@ local function setIn(path, key, v)
     ns.Config:Set(path, t)
 end
 
+local ROW_NAMES = { player = "Me", pet = "My pet", party = "Party", raid = "Raid",
+    allies = "Other friendlies", enemies = "Enemies" }
+local ROW_DESC = {
+    player = "Your own casts on your target, your auto-attacks, DoTs and HoTs.",
+    pet = "Your pet's attacks on your target.",
+    party = "Your party members' casts and DoTs on your target.",
+    raid = "Your raid members' casts and DoTs on your target.",
+    allies = "Friendly players not in your group.",
+    enemies = "Mobs and enemy players: their casts, auto-attacks and DoTs on you and your group, and mob heals.",
+}
+local COL_NAMES = { casts = "Casts", autos = "Auto-attacks", dots = "DoTs", hots = "HoTs / heals" }
+local LABEL_W, CELL_W = 0.75, 0.6
+
+--- Source x type grid of toggles (profile.show). AceConfig has no table widget: one row of fixed-width
+--- cells per source, a full-width empty line ending each row. Cells not predicted yet are greyed.
+local ON_DESC = {
+    player = "Shown on your own health bar.",
+    pet = "Shown on your pet's and groupmates' pets' bars.",
+    party = "Shown on party frames.",
+    raid = "Shown on raid frames.",
+    allies = "Friendly players and NPCs outside your group (target bar, friendly nameplates).",
+    enemies = "Your hostile target and enemy nameplates.",
+}
+
+function Options:GridGroup(title, path, done, descs, verb)
+    local args = {}
+    local function cell(key, w, name)
+        args[key] = { type = "description", name = name or "", order = nextOrder(), width = w, fontSize = "medium" }
+    end
+    cell("h_", LABEL_W)
+    for _, col in ipairs(ns.Config.SHOW_COLS) do cell("h" .. col, CELL_W, "|cffffd100" .. COL_NAMES[col] .. "|r") end
+    cell("hbr", "full")
+    for _, row in ipairs(ns.Config.SHOW_ROWS) do
+        cell(row .. "_", LABEL_W, ROW_NAMES[row])
+        for _, col in ipairs(ns.Config.SHOW_COLS) do
+            local ok = done[row] and done[row][col]
+            args[row .. col] = { type = "toggle", order = nextOrder(), width = CELL_W,
+                name = ok and "" or "|cff666666n/a|r",
+                desc = ok and (COL_NAMES[col] .. " " .. verb .. " " .. ROW_NAMES[row] .. ". " .. descs[row])
+                    or "Not predicted yet.",
+                disabled = not ok,
+                get = function() local r = ns.db[path][row]; return ok and (r == nil or r[col] ~= false) or false end,
+                set = function(_, v) ns.Config:Set({ path, row, col }, v and true or false) end }
+        end
+        cell(row .. "br", "full")
+    end
+    return { type = "group", inline = true, name = title, order = nextOrder(), args = args }
+end
+
 function Options:GeneralTable()
     order = 0
     local share = ns.db.share
     return {
         type = "group", name = "WhatTheDamage? " .. tostring(ns.version),
         args = {
-            intro = note("Shows predicted damage on health bars: enemy casts, DoTs and auto-attacks on you, "
-                .. "and your own damage on your target."),
+            intro = note("Shows predicted damage and healing on health bars: enemy casts, DoTs and auto-attacks on "
+                .. "you, your own casts, DoTs, auto-attacks and HoTs on your target, and in your ability tooltips."),
             window = { type = "execute", name = "Movable window", order = nextOrder(),
                 desc = "Open these options in a window you can drag aside, to watch the preview on your bars.",
                 hidden = function() return ns.Preview:WindowOpen() end,
@@ -103,16 +152,17 @@ function Options:GeneralTable()
             pets = check("Pets (incoming damage + my HoTs)", { "units", "pets" }),
             raid = check("Raid frames (my HoTs)", { "units", "raid" }),
             hWhat = header("What to predict"),
-            melee = check("Enemy auto-attacks", { "includeMelee" }, "Next auto-attack of each mob hitting you."),
-            myCasts = check("My casts", { "showMyCasts" }, "Your own casts on your target."),
-            myDots = check("My DoTs", { "showMyDots" }, "Remaining ticks of your DoTs."),
-            allyHits = check("Groupmates' next hit", { "showAllyHits" },
-                "One hit of each groupmate's main damage ability, on the mob they target. Estimated from what they did in earlier fights."),
-            enemyHits = check("Enemy players' next hit", { "showEnemyPlayerHits" },
-                "One hit of an enemy player's main damage ability, on you or the groupmate they target "
-                    .. "(when the game tells who they target). Also enemy casts at groupmates on party frames."),
-            enemyAll = check("  ...from every enemy player, not only my target / focus", { "enemyHitsAll" }),
-            hots = check("My HoTs (green, like heal prediction)", { "showHots" }),
+            grid = Options:GridGroup("Outgoing: damage and healing FROM", "show", ns.Config.SHOW_DONE, ROW_DESC, "from"),
+            gridOn = Options:GridGroup("Incoming: damage and healing ON", "showOn", ns.Config.SHOW_ON_DONE, ON_DESC, "on"),
+            allyHits = check("Groupmates: also guess their next hit from earlier fights", { "showAllyHits" },
+                "One hit of each groupmate's main damage ability on the mob they target, even when no cast is seen."),
+            enemyAll = check("Enemy players: every one with a nameplate, not only my target / focus", { "enemyHitsAll" }),
+            abilityTip = check("Preview an ability on hover", { "abilityTooltip" },
+                "Hovering one of your abilities shows what one cast would do on your target's health bar"
+                    .. " (on yours for heals without a friendly target)."),
+            mana = check("Mana prediction on my mana bar", { "manaPrediction" },
+                "Evocation / Innervate regeneration still to come, and on hover: mana potions, mana gems, Life Tap and"
+                    .. " the hovered spell's mana cost."),
             hDisplay = header("Display"),
             text = check("Show amount next to the bar", { "showText" }, "\"-447  38/s\": predicted loss and damage per second."),
             textX = range("Amount offset right of bar (px)", { "textOffsetX" }, -200, 200, 1),

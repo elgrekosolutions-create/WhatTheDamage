@@ -12,7 +12,7 @@ ns.Exceptions:Define({
     node = 104918, maxRank = 1, tree = "Restoration", level = 20,
     spells = { 1328621, "Bloom" },
     Collect = function(_, unit, _, out)
-        if not ns.db.showHots then return end
+        if not ns.Show("player", "hots") then return end
         local spirit = ns.Exceptions:Stat("spirit", function() return UnitStat("player", 5) end)
         if not spirit or spirit <= 0 then return end
         local c = ns.db.colors.hot

@@ -28,7 +28,9 @@ ns.Estimator:Register({
             local prior, isDot = tickValue(d)
             -- our DoTs on the target come from Track/OwnDots (works in combat); don't double count
             local ownOnTarget = (unit == "target" or unit:find("^nameplate%d") ~= nil) and d.origin == "mine"
-            if isDot and d.spellId and not ownOnTarget and not (d.origin == "mine" and not ns.db.showMyDots) then
+            local row = d.origin == "mine" and "player"
+                or d.origin == "ally" and ns.Units:SourceRow(d.sourceUnit or "party1") or "enemies"
+            if isDot and d.spellId and not ownOnTarget and ns.Show(row, "dots") then
                 -- all remaining ticks (unknown expiry: assume one more tick)
                 local interval = ns.Priors:TickInterval(d.spellId)
                 local remaining = d.expirationTime and (d.expirationTime - ctx.now) or interval

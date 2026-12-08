@@ -45,6 +45,9 @@ ns:On("ID_CAST_LANDED", function(rec)
     -- on whoever the cast went to (mouseover / focus DoTs too), else our target
     if not rec.destGUID and not rec.destPlate and rec.targetsTarget ~= true then return end
     local parts = ns.Priors:OwnSpellParts(rec.spellID)
+    -- class quirks: a finisher DoT's amount and length depend on the combo points spent (Classes/Rogue)
+    local cTotal, cOver = ns.Classes:Call("DotParts", rec.spellID)
+    if cTotal then parts = { dot = cTotal, over = cOver } end
     if not (parts and parts.dot and parts.over) then return end
     local applied = GetTime() + ns.Util.Latency()
     -- Early reapplication (classic-style): the DoT restarts with full duration and a new tick
@@ -61,7 +64,9 @@ ns:On("ID_CAST_LANDED", function(rec)
         key = key,
         spellID = rec.spellID, name = rec.name, icon = rec.icon, origin = "mine",
         castT = GetTime(), applied = applied, applied0 = applied, expires = applied + parts.over,
-        over = parts.over, interval = ns.Priors:TickInterval(rec.spellID), guid = guid, plate = plate,
+        over = parts.over, total = cTotal, melee = ns.Timing:IsMeleeSpell(rec.spellID),
+        landAt = GetTime() + ns.Timing:Flight(rec), resultKind = ns.Timing:ResultKind(rec.spellID),
+        interval = ns.Priors:TickInterval(rec.spellID), guid = guid, plate = plate,
         prev = old,
     }
     if old then ns.Log:Debug("owndot", "refreshed", rec.name, string.format("%.1fs early", old.expires - GetTime())) end
@@ -132,11 +137,51 @@ ns:On("UNIT_HEALTH", function(unit)
     d.expires = d.expires + shift
 end)
 
+-- Melee DoTs (Garrote, Rend): our auto-attack swings in the same moment, so a MISS can't be timed apart from
+-- the DoT's own. The target's aura list is secret in combat (log 12-07), but UNIT_AURA still fires with an
+-- addition: an aura added on that unit within the measured delay (Track/Timing "melee:aura") = the DoT landed,
+-- misses around it were the swing. A miss with no addition yet: decided when that window ends.
+local function auraWait() return (ns.Timing:Window("melee:aura")) end
+local auraAdded = ns.Timing.AuraAdded
+
+ns:On("UNIT_AURA", function(unit, info)
+    if unit ~= "target" and not unit:find("^nameplate%d") then return end
+    if not auraAdded(info) then return end
+    local now = GetTime()
+    local tguid = unit == "target" and targetGUID() or nil
+    for _, d in pairs(dots) do
+        if d.melee and not d.auraSeen and now - d.castT <= auraWait() and isOn(d, unit, tguid) then
+            d.auraSeen = true
+            ns.Log:Debug("owndot", "aura added on", unit, "->", d.name, "landed")
+        end
+    end
+end)
+
 --- A cast of ours missed / was resisted / target immune: that DoT never got applied.
 --- `key` comes from Recent().
-function OwnDots:Cancel(key)
+function OwnDots:Cancel(key, decided)
     local d = dots[key]
     if not d then return end
+    if d.melee and not decided then
+        if d.auraSeen then
+            ns.Log:Info("owndot", "miss ignored: aura added after", d.name, "(our swing missed)")
+            return
+        end
+        -- wait for the aura: a swing miss can come before the client adds the debuff
+        if d.missWait then return end
+        d.missWait = true
+        local wait = math.max(0, d.castT + auraWait() - GetTime())
+        C_Timer.After(wait, function()
+            if dots[key] ~= d then return end
+            d.missWait = nil
+            if d.auraSeen then
+                ns.Log:Info("owndot", "miss ignored: aura added after", d.name, "(our swing missed)")
+            else
+                OwnDots:Cancel(key, true)
+            end
+        end)
+        return
+    end
     -- ground effects (Consecration) can't miss as a whole: a miss next to the cast was another attack
     if ns.Priors:IsArea(d.spellID) then return end
     -- a resisted REFRESH: the previous application is still ticking -> restore it
@@ -189,11 +234,15 @@ function OwnDots:IsPhysical(key)
     return d ~= nil and ns.Priors:SchoolOf(d.spellID) == "Physical"
 end
 
-function OwnDots:Recent(window)
+-- A miss report belongs to our DoT when it comes between the cast and its expected landing (flight, learned per
+-- distance: Track/Timing:Flight) + the measured server reply window (Timing "melee:result" / "spell:result").
+-- Replaces one fixed 0.8 s for every spell (too long point blank, too short for long flights; user 12-07).
+function OwnDots:Recent()
     local best
     local now = GetTime()
     for key, d in pairs(dots) do
-        if now - d.castT <= window and (not best or d.castT > dots[best].castT) then best = key end
+        local untilT = (d.landAt or d.castT) + ns.Timing:Window(d.resultKind or "spell:result")
+        if now >= d.castT and now <= untilT and (not best or d.castT > dots[best].castT) then best = key end
     end
     return best
 end

@@ -26,7 +26,7 @@ ns.Estimator:Register({
     name = "melee",
     Collect = function(_, unit, ctx, out)
         local isPet = ns.Units:IsPet(unit)
-        if (unit ~= "player" and not isPet) or not ns.db.includeMelee then return end
+        if (unit ~= "player" and not isPet) or not ns.Show("enemies", "autos") then return end
         local casting = ns.Casts:Active()
         wipe(plates)
         for np in pairs(ns.Units:Nameplates()) do plates[#plates + 1] = np end
@@ -36,7 +36,7 @@ ns.Estimator:Register({
             local caster = casting[np] or (since and since < CASTER_GRACE)
             local src = not caster and ns.Units:IsEnemySource(np) and attacks(np, unit) and ns.Units:Describe(np)
             -- enemy players with learned data: their next hit comes from Providers/Players (not mob melee)
-            if src and src.isPlayer and ns.db.showEnemyPlayerHits and ns.PlayerHits
+            if src and src.isPlayer and ns.Show("enemies", "casts") and ns.PlayerHits
                 and ns.PlayerHits:Next("enemy", ns.Util.FullName(np) or src.name, src.class, src.level) then
                 src = nil
             end

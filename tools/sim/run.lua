@@ -125,8 +125,14 @@ scenarios["ui builds and commands run"] = function()
         check(ok, app .. " options table valid: " .. tostring(err))
     end
     local t = ns.Options:GeneralTable()
-    t.args.melee.set(nil, false)
-    check(ns.db.includeMelee == false and t.args.melee.get() == false, "toggle writes the config path")
+    local grid = t.args.grid.args
+    grid.enemiesautos.set(nil, false)
+    check(ns.db.show.enemies.autos == false and grid.enemiesautos.get() == false and not ns.Show("enemies", "autos"),
+        "grid cell writes the config path")
+    check(grid.pethots.disabled == true and grid.pethots.get() == false, "cell not predicted yet: greyed")
+    grid.enemiesautos.set(nil, true)
+    local on = t.args.gridOn.args
+    check(on.partyautos.disabled == true and on.playerdots.disabled == false, "incoming grid: autos on party n/a")
     t.args.cNpc.set(nil, 0.1, 0.2, 0.3, 0.4)
     check(select(4, t.args.cNpc.get()) == 0.4, "color writes the config path")
     check(ns.MinimapButton ~= nil and ns.MinimapButton:IsShown(), "minimap button built")
@@ -740,6 +746,82 @@ scenarios["our Fire Blast landing while missiles fly: its health change is not a
     check(rec and rec.hitsSeen == 1, "the missile's own hit still matched")
     M.advance(5)
     finish("fire blast", M)
+end
+
+scenarios["Counterspell (no damage) never takes our bolt's landing (log 12-08 Arcane Wrath stayed)"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[686] = { n = 10, avg = 0.8 } -- landed early, as Arcane Wrath did (0.8 expected)
+    M.descriptions[686] = "Causes 89 to 105 Shadow damage to the target."
+    M.descriptions[2139] = "Counters the enemy's spellcast, preventing any spell from that school of magic from being cast for 10 sec."
+    M.spellNames[2139] = "Counterspell"
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local function seg()
+        for _, x in ipairs(ns.Estimator:Predict("target")) do if x.label == "Shadow Bolt" then return x end end
+    end
+    M.startCast("player", 686, "Shadow Bolt", 2.0, "nameplate1")
+    M.advance(2.0); M.finishCast("player"); M.advance(0.1)
+    check(seg() ~= nil, "bolt in flight")
+    M.fire("UNIT_SPELLCAST_SENT", "player", UnitName("target"), "cs", 2139)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cs", 2139)
+    local rec
+    for _, p in ns.Casts:Pending() do if p.spellID == 686 then rec = p end end
+    M.advance(0.25); M.fire("UNIT_HEALTH", "target") -- the bolt lands
+    check(rec and rec.hitT ~= nil, "bolt's landing went to the bolt, not to Counterspell, hitT="
+        .. tostring(rec and rec.hitT))
+    M.advance(5)
+    finish("counterspell", M)
+end
+
+scenarios["Arcane Wrath + a missile in ONE health change: the missile counts, the queue stays in step (log 12-08)"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[8419] = { n = 20, avg = 0.4 }
+    WhatTheDamageDB.travelBand[8419], WhatTheDamageDB.flightExt[8419] = nil, nil
+    WhatTheDamageDB.travel[686] = { n = 10, avg = 1.0 }
+    M.descriptions[686] = "Causes 89 to 105 Shadow damage to the target."
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.setTarget("nameplate1"); M.setCombat(true)
+    M.startCast("player", 686, "Shadow Bolt", 1.0, "nameplate1")
+    M.advance(1.0); M.finishCast("player")
+    local x = M.units.player
+    x.target = "nameplate1"
+    M.advance(0.6)
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    local rec
+    for _, p in ns.Casts:Pending() do if p.childID == 8419 then rec = p end end
+    M.advance(0.4); M.fire("UNIT_HEALTH", "target") -- bolt (1.0 s) and missile 1 (0.4 s) together
+    check(rec and rec.hitsSeen == 1, "missile 1 counted in the bolt's health change, hits=" .. tostring(rec and rec.hitsSeen))
+    M.advance(0.1); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419)
+    M.advance(0.4); M.fire("UNIT_HEALTH", "target") -- missile 2, on time
+    check(rec and rec.hitsSeen == 2 and rec.flyObs and rec.flyObs < 0.6,
+        "missile 2 matched with its own 0.4 s flight, flyObs=" .. tostring(rec and rec.flyObs))
+    x.cast = nil
+    M.advance(5)
+    finish("same frame", M)
+end
+
+scenarios["v15: Arcane Missiles flights learned one hit late (> 0.8 s) are dropped (user 12-08)"] = function()
+    for m in pairs(package.loaded) do if m == "wowmock" then package.loaded[m] = nil end end
+    local M2 = require("wowmock")
+    M2.unit("player", { name = "Me", guid = "Player-1-0001", level = 60, health = 5000, max = 5000, isPlayer = true })
+    WhatTheDamageDB = { schema = 14,
+        flightExt = { [8419] = { r = { 1.3, 0.1, 0.2, 1.7, 0.3 } } },
+        travelBand = { [8419] = { ["30"] = { med = 1.3, avg = 1.0, n = 5, r = { 0.1, 1.3, 0.3, 1.4, 1.7 } },
+            ["20"] = { med = 1.0, n = 2, r = { 1.0, 0.9 } } } },
+        travel = { [8419] = { n = 7, avg = 1.0 } }, speed = { [8419] = { start = 0, speed = 9 } } }
+    WhatTheDamageCharDB = {}
+    M2.loadAddon("WhatTheDamage", "WhatTheDamage")
+    M2.boot("WhatTheDamage")
+    local db = WhatTheDamageDB
+    check(#db.flightExt[8419].r == 3, "flightExt: 3 good flights kept")
+    local b = db.travelBand[8419]["30"]
+    check(#b.r == 2 and math.abs(b.med - 0.2) < 1e-6, "band 30: 0.1 + 0.3 kept, median 0.2")
+    check(db.travelBand[8419]["20"] == nil, "band 20 had only bad flights: gone")
+    check(math.abs(db.travel[8419].avg - 0.2) < 1e-6 and db.speed[8419] == nil, "average recomputed, fit reset")
+    check(db.schema >= 15, "schema 15")
 end
 
 scenarios["cast segment is pinned only while in flight"] = function()
@@ -2522,11 +2604,11 @@ scenarios["options: preview follows settings, share targets, dev-only items move
     local kinds = {}
     for _, s in ipairs(segs) do kinds[s.kind] = true end
     check(kinds.cast and kinds.dot and kinds.melee, "preview shows cast, DoT, auto-attack")
-    ns.Config:Set({ "includeMelee" }, false)
+    ns.Config:Set({ "show", "enemies", "autos" }, false)
     kinds = {}
     for _, s in ipairs(ns.Estimator:Predict("player")) do kinds[s.kind] = true end
     check(not kinds.melee, "turning auto-attacks off removes them from the preview")
-    check(ns.Options:GeneralTable().args.myCasts and ns.Options:GeneralTable().args.myDots, "my casts / my DoTs toggles")
+    check(ns.Options:GeneralTable().args.grid.args.playercasts and ns.Options:GeneralTable().args.grid.args.playerdots, "my casts / my DoTs toggles")
     M.setCombat(true)
     check(not ns.Preview:Active("player"), "no preview in combat")
     M.setCombat(false)
@@ -2658,6 +2740,15 @@ scenarios["own autos: next Auto Shot from weapon speed, melee swing timer, Rapto
     local f30 = ns.Mitigation:MobArmorFactor(30)
     check(f30 < 0.9 and f30 > 0.6, "level 30 mob armor prior takes a share off, got " .. f30)
     check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * f30), "Raptor = 20 bonus + 40 weapon after mob armor prior")
+    ns.db.show.player.autos = false
+    check(count("Auto Attack") == 0 and count("Raptor Strike") == 0, "my auto-attacks toggle off: none drawn")
+    ns.db.show.player.autos = true
+    ns.db.showOn.enemies.autos = false
+    check(count("Auto Attack") == 0 and count("Raptor Strike") == 0, "incoming grid: autos ON enemies off, none drawn")
+    ns.db.showOn.enemies.autos = true
+    ns.db.showOn.player.autos = false
+    check(count("Auto Attack") == 1, "incoming grid: autos on ME off does not hide autos on my target")
+    ns.db.showOn.player.autos = true
     -- real hits on level-30 mobs did 20 of a 40 sheet: 50%, blended with one prior sample
     ns.DamageMeter:LearnWeapon(false, 20, 30, "test")
     check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * (50 + 100 * f30) / 200), "learned 50% blends with the prior")
@@ -2680,6 +2771,70 @@ scenarios["own autos: next Auto Shot from weapon speed, melee swing timer, Rapto
     check(count("Auto Attack") == 0, "auto-attack off")
     UnitDamage = nil
     finish("autos", M)
+end
+
+scenarios["hover preview: hovering my spell draws its damage / healing on the target's bars (user 12-07)"] = function()
+    local M, ns = setup()
+    ns:Fire("ID_READY")
+    M.spellNames[686] = "Shadow Bolt"
+    M.descriptions[686] = "Sends a shadowy bolt at the enemy, causing 100 to 120 Shadow damage."
+    M.spellNames[2050] = "Lesser Heal"
+    M.descriptions[2050] = "Heal your target for 200 to 220."
+    M.helpfulSpells[2050] = true
+    local Tip = ns.AbilityTooltip
+    local function prev(unit)
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.preview then return s end end
+    end
+    M.unit("target", { name = "Mob", guid = "Creature-1", level = 30, health = 1000, max = 1000, hostile = true })
+    M.advance(1)
+    check(not prev("target"), "nothing hovered: no preview")
+    Tip:SetHover(686); M.advance(0.3)
+    local s = prev("target")
+    check(s and s.kind == "outgoing" and s.amount > 0 and s.label == "Shadow Bolt", "hovered Shadow Bolt drawn on the hostile target")
+    check(not prev("player"), "not on my own bar")
+    Tip:SetHover(2050); M.advance(0.3)
+    s = prev("player")
+    check(s and s.heal and s.amount == 210, "heal with a hostile target: on me (self-cast), got " .. tostring(s and s.amount))
+    check(not prev("target"), "heal not drawn on the enemy")
+    M.units.target = nil
+    M.unit("target", { name = "Friend", guid = "Player-1", level = 30, health = 500, max = 1000 })
+    M.advance(1)
+    s = prev("target")
+    check(s and s.heal and s.amount == 210, "heal drawn on the friendly target")
+    Tip:SetHover(686); M.advance(0.3)
+    check(not prev("target"), "harmful spell on a friend: nothing")
+    Tip:SetHover(nil); M.advance(0.3)
+    check(not prev("target") and not prev("player"), "hover ended: preview gone")
+    -- items: a bandage on the friendly target, a potion on me; mana potions are not heals
+    local P = Tip.ParseItemHeal
+    check(P("Use: Heals 66 damage over 6 sec.") == 66, "bandage text")
+    check(P("Use: Restores 70 to 90 health.") == 80, "potion text")
+    check(P("Use: Instantly restores 100 life.") == 100, "healthstone text")
+    check(P("Use: Restores 140 to 180 mana.") == nil, "mana potion: no heal")
+    Tip:SetItemHover(1251, 66, true); M.advance(0.3)
+    s = prev("target")
+    check(s and s.heal and s.amount == 66, "bandage drawn on the friendly target")
+    Tip:SetItemHover(118, 80, false); M.advance(0.3)
+    check(not prev("target") and prev("player") and prev("player").amount == 80, "potion drawn on me")
+    Tip:SetItemHover(nil); M.advance(0.3)
+    -- talent / override spells: IsPlayerSpell says no, but we know them (log 12-08: Arcane Blast never previewed)
+    local oldIPS, oldKnown = IsPlayerSpell, IsSpellKnownOrOverridesKnown
+    IsPlayerSpell = function() return false end
+    IsSpellKnownOrOverridesKnown = function(id) return id == 1239696 end
+    check(Tip.IsOurSpell(1239696), "override-known spell counts as ours")
+    check(not Tip.IsOurSpell(99999), "unknown spell is not ours")
+    IsPlayerSpell, IsSpellKnownOrOverridesKnown = oldIPS, oldKnown
+    -- #showtooltip macro: the tooltip is a macro's, the spell comes from it (user 12-08)
+    local oldGMS = GetMacroSpell
+    GetMacroSpell = function(i) return i == 5 and 8412 or nil end
+    check(Tip.MacroSpell({ id = 5, lines = {} }) == 8412, "macro 5 -> Fire Blast")
+    local oldGAI = GetActionInfo
+    GetActionInfo = function(slot) if slot == 7 then return "macro", 5 elseif slot == 8 then return "spell", 133 end end
+    check(Tip.ActionSpell(7) == 8412, "macro on slot 7 -> Fire Blast")
+    check(Tip.ActionSpell(8) == 133, "spell on slot 8")
+    GetActionInfo = oldGAI
+    GetMacroSpell = oldGMS
+    finish("hoverpreview", M)
 end
 
 scenarios["own casts go where SENT says: mouseover enemy, target switch mid-cast (Regrowth)"] = function()
@@ -2815,6 +2970,13 @@ scenarios["battleground: enemy players from the meter, allies learned"] = functi
     M.fire("GROUP_ROSTER_UPDATE")
     check(WhatTheDamageDB.allies["Buddy-Ally"] and WhatTheDamageDB.allies["Buddy-Ally"].class == "MAGE", "ally remembered")
     check(WhatTheDamageDB.players["Buddy-Ally"] == nil, "ally is not an enemy")
+    -- mind controlled ally (user 12-08): attackable for now, never saved as an enemy player
+    UnitIsCharmed = function(u) return u == "nameplate3" end
+    M.unit("nameplate3", { name = "Piteke", realm = "Mortalha", guid = "Player-6948-0010", level = 60, isPlayer = true,
+        class = "HUNTER", hostile = true })
+    M.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    check(WhatTheDamageDB.players["Piteke-Mortalha"] == nil, "mind-controlled ally not saved as an enemy")
+    UnitIsCharmed = nil
     M.setCombat(true)
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "c1", 133)
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "party1", "c2", 133)
@@ -3216,6 +3378,224 @@ scenarios["dual wield: off-hand timer and hit, hits split between the hands (use
     ns.Swing:_Reset()
     UnitDamage = nil
     finish("dual wield", M)
+end
+
+scenarios["rogue: Garrote is a plain DoT, finishers follow combo points (Rogue module)"] = function()
+    local M, ns = setup({ secret = true })
+    M.units.player.class = "ROGUE"
+    M.descriptions[703] = "Garrote the enemy, causing 144 damage over 18 sec, increased by your Attack Power. Must be stealthed and behind the target. Awards 1 combo point."
+    M.descriptions[2098] = "Finishing move that causes damage per combo point, increased by Attack Power: 1 point : 6-10 damage 2 points: 11-15 damage 3 points: 16-20 damage 4 points: 21-25 damage 5 points: 26-30 damage"
+    M.descriptions[1943] = "Finishing move that causes damage over time, increased by your Attack Power. Lasts longer per combo point: 1 point : 40 damage over 8 secs 2 points: 60 damage over 10 secs 3 points: 84 damage over 12 secs 4 points: 112 damage over 14 secs 5 points: 144 damage over 16 secs"
+    local g = ns.Priors.ParseDescription(703)
+    check(g and not g.weaponBased and g.dot == 144 and not g.direct, "Garrote: DoT 144, not a weapon strike")
+    check(not ns.Priors:IsWeaponBased(2098), "Eviscerate is not a weapon strike")
+    local cp = 3
+    UnitPower = function(u, t) return u == "player" and cp or 0 end
+    ns.Rogue:Reset()
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 703); M.advance(0.2)
+    local function seg(kind, label)
+        for _, s in ipairs(ns.Estimator:Predict("target")) do
+            if s.kind == kind and (not label or s.label == label) then return s end
+        end
+    end
+    local gs = seg("dot:mine")
+    check(gs and gs.amount == 144, "Garrote DoT 144 on the target, got " .. tostring(gs and gs.amount))
+    -- our opening auto-attack misses 0.3 s after Garrote (log 12-07): Garrote stays
+    M.spellRanges[703] = 5
+    M.advance(20); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 703); M.advance(0.3)
+    -- the swing misses in the same frame, before the client adds the debuff; then the aura add arrives
+    M.advance(20); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 703); M.advance(0.05)
+    M.fire("UNIT_COMBAT", "target", "MISS", "", 0)
+    M.fire("UNIT_AURA", "target", { addedAuras = M.secret() }); M.advance(0.6)
+    check(seg("dot:mine"), "a swing miss with Garrote, debuff added (secret list): Garrote stays")
+    -- Garrote itself missed: a miss and no aura added -> dropped once the wait is over
+    M.advance(20); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 703); M.advance(0.05)
+    M.fire("UNIT_COMBAT", "target", "MISS", "", 0)
+    check(seg("dot:mine"), "no decision before the aura wait")
+    M.advance(0.6)
+    check(not seg("dot:mine"), "a miss and no aura added: Garrote dropped")
+    local ev = ns.OwnSpellEstimate(2098, "player")
+    check(ev == 18, "Eviscerate at 3 points = 18 (16-20), got " .. tostring(ev))
+    ns.AbilityTooltip:SetHover(2098); M.advance(0.3)
+    local hp
+    for _, x in ipairs(ns.Estimator:Predict("target")) do if x.preview then hp = x end end
+    check(hp and hp.amount == 18, "hovering Eviscerate previews it at 3 combo points, got " .. tostring(hp and hp.amount))
+    ns.AbilityTooltip:SetHover(nil)
+    -- Rupture with 5 points, the power drop arrives before the cast event
+    cp = 5; M.fire("UNIT_POWER_UPDATE", "player", "COMBO_POINTS")
+    cp = 0; M.fire("UNIT_POWER_UPDATE", "player", "COMBO_POINTS")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 1943); M.advance(0.2)
+    local rs
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" and s.label == "Spell1943" then rs = s end end
+    check(rs and rs.amount == 144, "Rupture at 5 points: 144 over 16 s, got " .. tostring(rs and rs.amount))
+    -- meter: one Eviscerate at 3 points did 27 -> 150% of its row
+    cp = 3; M.fire("UNIT_POWER_UPDATE", "player", "COMBO_POINTS")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 2098)
+    check(ns.Rogue:LearnMeter("Eviscerate", 2098, 27), "finisher learned by the Rogue module")
+    local pct = ns.Rogue:Ratio(2098)
+    check(math.abs(pct - 125) < 0.01, "150% learned, blended with the 100% prior = 125, got " .. tostring(pct))
+    UnitPower = nil
+    M.setCombat(false)
+    finish("rogue", M)
+end
+
+scenarios["timing: result delays of our instant melee casts are measured and set the windows"] = function()
+    local M, ns = setup()
+    M.spellRanges[703] = 0 -- melee range reads 0 in game (log 12-07)
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    local prior = ns.Timing:Window("melee:aura")
+    check(math.abs(prior - 0.2) < 0.001, "prior = 200 ms, got " .. prior)
+    for _ = 1, 6 do
+        M.fire("UNIT_SPELLCAST_SENT", "player", "Dark Caster", "g", 703); M.advance(0.1)
+        M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 703); M.advance(0.04)
+        M.fire("UNIT_AURA", "target", { addedAuras = M.secret() })
+        M.fire("UNIT_COMBAT", "target", "WOUND", "", 1)
+        M.advance(2)
+    end
+    local med = ns.Timing:Expected("melee:aura")
+    check(med and math.abs(med - 0.04) < 0.02, "debuff ~40 ms after the cast, got " .. tostring(med))
+    local w = ns.Timing:Window("melee:aura")
+    check(math.abs(w - math.max(0.05, ns.Util.Latency() + 0.04)) < 0.01, "window = ping + worst measured, got " .. w)
+    check(ns.Timing:Expected("sent:success") ~= nil, "round trip measured")
+    ns.Timing:Note("melee:aura", 0.9) -- one stray late reading
+    w = ns.Timing:Window("melee:aura")
+    check(math.abs(w - math.max(0.05, ns.Util.Latency() + 0.06)) < 0.01, "worst case capped at 1.5x the median, got " .. w)
+    -- mostly on-time results (stored as 0) + a few late ones: typical = median of the LATE ones (log 12-08:
+    -- the median was 0 and the window sat at its 50 ms floor while misses came 140-445 ms late)
+    for _, v in ipairs({ 0, 0, 0, 0, 0, 0, 0.14, 0.25, 0.45 }) do ns.Timing:Note("spell:result", v) end
+    w = ns.Timing:Window("spell:result")
+    check(math.abs(w - (ns.Util.Latency() + 0.375)) < 0.01, "late-only median 250 ms x1.5 = 375 ms cap, got " .. w)
+    M.setCombat(false); M.advance(1)
+    local logged = false
+    for _, l in ipairs(WhatTheDamageDB.log) do if l:find("timing .*melee:aura fight=7") then logged = true end end
+    check(logged, "per-fight timing summary logged")
+    finish("timing", M)
+end
+
+scenarios["timing: a ranged DoT's miss is matched over its flight + the reply window, not a fixed 0.8 s"] = function()
+    local M, ns = setup()
+    M.descriptions[172] = "Corrupts the target, causing 40 damage over 12 sec."
+    M.descriptions[9999] = "Hurls a slow bolt that causes 30 Shadow damage over 12 sec."
+    M.spellRanges[172], M.spellRanges[9999] = 30, 30
+    ns.SpellSpeed.hitscan[172] = true
+    ns.store.travel[9999] = { n = 5, avg = 1.0 } -- learned: a 1 s flight
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    local function has(label)
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.kind == "dot:mine" and s.label == label then return true end end
+    end
+    -- slow bolt: resisted on landing 1.1 s later (past the old 0.8 s) -> cancelled
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 9999); M.advance(1.1)
+    M.fire("UNIT_COMBAT", "target", "RESIST", "", 0)
+    check(not has("Spell9999"), "a resist at the long flight's landing cancels the DoT")
+    -- hitscan Corruption: a groupmate's miss 0.5 s later is not ours (window = 200 ms prior)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 172); M.advance(0.5)
+    M.fire("UNIT_COMBAT", "target", "MISS", "", 0)
+    check(has("Spell172"), "a miss 0.5 s after an instant-hit DoT is someone else's")
+    M.setCombat(false)
+    finish("ranged timing", M)
+end
+
+scenarios["mana: Evocation / Innervate regen, potions and gems on hover, hovered spell's cost (user 12-07)"] = function()
+    local M, ns = setup()
+    local Mana, Tip = ns.Mana, ns.AbilityTooltip
+    GetManaRegen = function() return 10, 0 end
+    M.spellNames[12051] = "Evocation"
+    M.descriptions[12051] = "While channeling this spell, your mana regeneration is active and increased by 1500%. Lasts 8 sec."
+    M.spellNames[29166] = "Innervate"
+    M.descriptions[29166] = "Increases the target's Mana regeneration by 400% and allows 100% of the target's Mana regeneration to continue while casting. Lasts 20 sec."
+    M.spellNames[1454] = "Life Tap"
+    M.descriptions[1454] = "Converts 165 Health into 165 Mana for you. Spirit increases the amount converted."
+    local mult, secs = Mana.RegenEffect(M.descriptions[12051])
+    check(mult == 16 and secs == 8, "Evocation: x16 for 8 s")
+    check(Mana.ParseGain("Use: Restores 140 to 180 mana.") == 160, "mana potion 160")
+    check(Mana.ParseGain(M.descriptions[1454]) == 165, "Life Tap 165")
+    check(Mana.ParseGain("Use: Restores 70 to 90 health.") == nil, "healing potion: no mana")
+    check(Mana.ParseGain("Use: Restores 1344.6 mana over 27 sec.  Must remain seated while drinking.") == 1344,
+        "drink with decimals 1344")
+    check(Mana.ParseGain("Use: Restores 2148 health and 4410 mana over 30 sec.") == 4410, "food+drink mana 4410")
+    check(Mana.ParseGain("your mana regeneration is active and increased by 1500%") == nil, "regen text: no flat gain")
+    local function gains()
+        local t = 0
+        for _, x in ipairs(Mana:Predict()) do if x.gain then t = t + x.amount end end
+        return t
+    end
+    -- Evocation channel: 10/s x 16 x 8 s, shrinking as it goes
+    M.setCombat(true)
+    M.startCast("player", 12051, "Evocation", 8.0); ns.Casts:Active() -- casting
+    for _, rec in ns.Casts:Pending() do if rec.unit == "player" then rec.channel = true end end
+    M.advance(0.1)
+    check(math.abs(gains() - 10 * 16 * 7.9) < 20, "Evocation: ~1264 still to come, got " .. gains())
+    M.advance(4)
+    check(math.abs(gains() - 10 * 16 * 3.9) < 20, "Evocation halfway: ~624, got " .. gains())
+    M.finishCast("player"); M.advance(5)
+    -- Innervate on myself (no friendly target): 10/s x 5 x 20 s
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 29166); M.advance(0.1)
+    check(math.abs(gains() - 10 * 5 * 19.9) < 10, "Innervate on me: ~995, got " .. gains())
+    M.advance(21)
+    check(gains() == 0, "Innervate over")
+    -- hover: mana potion (item), Life Tap (spell), a spell's mana cost
+    Tip:SetItemHover(3385, nil, nil, 160)
+    check(gains() == 160, "hovered mana potion +160")
+    Tip:SetHover(1454)
+    check(gains() == 165, "hovered Life Tap +165")
+    C_Spell.GetSpellPowerCost = function(id) return id == 686 and { { type = 0, cost = 110 } } or {} end
+    Tip:SetHover(686)
+    local cost
+    for _, x in ipairs(Mana:Predict()) do if not x.gain then cost = x.amount end end
+    check(cost == 110, "hovered Shadow Bolt costs 110 mana, got " .. tostring(cost))
+    -- Evocation's real description has no duration (log 12-08): taken from the tooltip's "8 sec cast"
+    M.descriptions[12051] = "While channeling this spell, your mana regeneration is active and increased by 1500%."
+    C_TooltipInfo = { GetSpellByID = function(id)
+        return id == 12051 and { lines = { { leftText = "Evocation" }, { leftText = "Channeled (8 sec cast)" } } } or nil
+    end }
+    Tip:SetHover(12051)
+    check(math.abs(gains() - 10 * 16 * 8) < 1, "hovered Evocation +1280, got " .. gains())
+    Tip:SetHover(nil); C_TooltipInfo = nil
+    -- wording variants: "Mana regen", commas
+    check(Mana.RegenEffect("Increases your Mana regen by 1,500% for 8 sec.") == 16, "Evocation variant wording x16")
+    check(Mana.RegenEffect("Increases armor. Also allows 30% of your Mana regeneration to continue while casting."
+        .. " Lasts 30 min.") == nil, "Mage Armor is not a regen boost")
+    -- drinking: what is still to come, gone when the drink aura is gone
+    M.spellNames[432] = "Drink"
+    M.descriptions[432] = "Restores 1344.6 mana over 27 sec. Must remain seated while drinking."
+    M.setCombat(false)
+    for k in pairs(ns.Mana) do if k == "_Reset" then ns.Mana:_Reset() end end
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 432); M.advance(0.1)
+    check(math.abs(gains() - 1344) < 10, "drinking: ~1344 to come, got " .. gains())
+    M.advance(13.5)
+    check(math.abs(gains() - 672) < 15, "drinking halfway: ~672, got " .. gains())
+    M.fire("UNIT_AURA", "player"); M.advance(0.1)
+    check(gains() == 0, "stood up (no Drink aura): gone, got " .. gains())
+    Tip:SetHover(nil); C_Spell.GetSpellPowerCost = nil; GetManaRegen = nil
+    M.setCombat(false)
+    finish("mana", M)
+end
+
+scenarios["bandage: the channel's heal is drawn on whoever it goes to, gone when it breaks (log 12-07)"] = function()
+    local M, ns = setup()
+    M.spellNames[1159] = "First Aid"
+    M.descriptions[1159] = "Heals 144 damage over 6 sec."
+    local d = ns.Priors.ParseDescription(1159)
+    check(d and d.heal and d.hot == 144 and d.hotOver == 6 and not d.dot and not d.direct, "bandage = a 144 heal over 6 s")
+    local function heal(unit)
+        for _, s in ipairs(ns.Estimator:Predict(unit)) do if s.heal and s.label == "First Aid" then return s.amount end end
+    end
+    M.setCombat(true)
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Me", "g", 1159)
+    M.startCast("player", 1159, "First Aid", 6.0)
+    for _, rec in ns.Casts:Pending() do if rec.unit == "player" then rec.channel = true end end
+    M.advance(0.1)
+    local h = heal("player")
+    check(h and math.abs(h - 144 * 5.9 / 6) < 3, "bandage on me: ~142 to come, got " .. tostring(h))
+    M.advance(3)
+    h = heal("player")
+    check(h and math.abs(h - 144 * 2.9 / 6) < 3, "halfway: ~70 left, got " .. tostring(h))
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 1159); M.fire("UNIT_SPELLCAST_INTERRUPTED", "player", "g", 1159)
+    M.advance(0.2)
+    check(not heal("player"), "broken by damage: heal gone")
+    M.setCombat(false)
+    finish("bandage", M)
 end
 
 local names = {}

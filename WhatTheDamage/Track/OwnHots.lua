@@ -52,6 +52,8 @@ end)
 
 ns:On("ID_CAST_LANDED", function(rec)
     if rec.unit ~= "player" or not rec.spellID then return end
+    -- channeled heals (bandages): drawn while channeling by Providers/Casts; they stop when the channel breaks
+    if rec.channel then return end
     local total, over = ns.Priors:OwnHot(rec.spellID)
     local shield
     if not total then

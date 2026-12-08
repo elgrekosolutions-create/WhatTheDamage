@@ -9,7 +9,8 @@
 --   SpellBonus(id, unit)    -> amount                extra damage on our spell `id` hitting `unit`
 --   OnMeleeHit()                                     one of our melee hits landed
 --   LearnMeter(name, id, amount) -> true if handled  a post-fight meter DamageDone entry of ours
---   Refresh()                                        out of combat: re-read state (buffs) while readable
+--   DotParts(id) -> total, over                      our DoT `id` just landed: its total + length (Rogue: combo points)
+--   Refresh()                                      out of combat: re-read state (buffs) while readable
 --   Reset()                                          tests
 local _, ns = ...
 

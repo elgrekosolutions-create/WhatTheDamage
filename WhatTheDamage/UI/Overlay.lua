@@ -619,13 +619,20 @@ end
 
 local followed = {} -- [overlay] = true: plate ghosts currently anchored to a plate (for the taint log)
 
+--- Drop the anchor too, not just hide: a hidden ghost still anchored to a plate Blizzard recycles kept
+--- the plate's layout tied to our frame (user 12-09: lag when turning away from a plate we drew on).
+local function detachPlate(o)
+    if o.source then o.ghost:ClearAllPoints() end
+    o.source = nil
+    followed[o] = nil
+    o.ghost:Hide()
+end
+
 function Overlay:SyncPlate(o)
     local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(o.unit)
     local hb = plateHealthBar(plate)
     if not hb or not (hb.IsVisible and hb:IsVisible()) then
-        o.source = nil
-        followed[o] = nil
-        o.ghost:Hide()
+        detachPlate(o)
         return false
     end
     if hb ~= o.source then
@@ -783,6 +790,13 @@ local function ensureFriendlyPlates()
         if o then o.healOnly = not dots end
     end
 end
+
+-- Detach at once, before Blizzard reuses the plate (the next tick would re-anchor a still-valid one).
+ns:On("NAME_PLATE_UNIT_REMOVED", function(unit)
+    for _, o in pairs(attached) do
+        if o.plate and (o.unit == unit or o.unit == "target") then detachPlate(o) end
+    end
+end)
 
 local function resyncAll()
     for _, o in pairs(attached) do if not o.plate then syncRect(o) end end

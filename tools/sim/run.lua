@@ -2358,6 +2358,7 @@ end
 
 scenarios["overlay never touches protected Blizzard frames"] = function()
     local M, ns = setup({ blizzardFrame = true, secret = true })
+    M.setTarget("nameplate1") -- plate:target overlay too: never parented/anchored to the plate (log 12-09)
     M.setCombat(true)
     M.startCast("nameplate1", 9613, "Shadow Bolt", 2.0, "player")
     M.advance(1.5) -- overlay ticks while casting in combat
@@ -4226,6 +4227,26 @@ scenarios["bandage: the channel's heal is drawn on whoever it goes to, gone when
     check(not heal("player"), "broken by damage: heal gone")
     M.setCombat(false)
     finish("bandage", M)
+end
+
+scenarios["pull with a 3 s cast out of combat: the cast stays on the target until it hits (log 12-09 Starfire)"] = function()
+    local M, ns = setup({ secret = true })
+    M.descriptions[8951] = "Causes 412 to 466 Arcane damage to the target."
+    M.spellNames[8951] = "Starfire"
+    M.setTarget("nameplate1"); M.setCombat(false)
+    local function sf()
+        for _, x in ipairs(ns.Estimator:Predict("target")) do if x.label == "Starfire" then return x.amount end end
+    end
+    M.startCast("player", 8951, "Starfire", 3.0, "nameplate1")
+    M.advance(0.5)
+    check(sf() ~= nil, "Starfire on the target 0.5 s in")
+    M.advance(2.1)
+    for _, r in ns.Casts:Pending() do if r.spellID == 8951 then r.castGUID = nil end end -- castGUID unreadable
+    M.fire("UNIT_SPELLCAST_SENT", "player", UnitName("target"), "mf", 8929) -- Moonfire pressed in the last 0.5 s
+    M.fire("UNIT_SPELLCAST_FAILED", "player", "mf", 8929)
+    check(sf() ~= nil, "Starfire still on the target 2.6 s in")
+    M.advance(0.4); M.finishCast("player"); M.advance(1)
+    finish("pull cast", M)
 end
 
 local names = {}

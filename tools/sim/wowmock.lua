@@ -202,6 +202,12 @@ local function isProtected(f)
     return false
 end
 M.isProtected = isProtected
+function Frame:SetParent(p)
+    if isProtected(p) or (type(p) == "table" and rawget(p, "_noChildren")) then
+        M.errors[#M.errors + 1] = "TAINT: parented " .. tostring(self._kind) .. " to protected frame"
+    end
+    rawset(self, "_parent", p)
+end
 function Frame:SetPoint(point, rel, ...)
     if type(rel) == "table" then
         rawset(self, "_anchoredTo", rel)
@@ -441,6 +447,7 @@ C_NamePlate = {
             if v == x and k:find("^nameplate") then
                 if not M.plates[k] then
                     local plate = CreateFrame("Frame", nil, UIParent)
+                    plate._noChildren = true -- nameplates: our frames parented to them taint Blizzard's code (log 12-09)
                     plate.UnitFrame = CreateFrame("Button", nil, plate)
                     plate.UnitFrame.healthBar = CreateFrame("StatusBar", nil, plate.UnitFrame)
                     M.plates[k] = plate

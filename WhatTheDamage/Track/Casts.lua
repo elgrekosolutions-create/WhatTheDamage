@@ -447,19 +447,33 @@ ns:On("UNIT_SPELLCAST_CHANNEL_UPDATE", function(unit) pushback(unit, true) end)
 
 -- FAILED/INTERRUPTED also fire for a key pressed DURING a cast ("another action is in progress"):
 -- only end the cast they belong to. A channel ends with CHANNEL_STOP, never with FAILED.
-local function failedIsOurs(unit, guid, isFailed)
+-- The spell ID is compared too: with an unreadable castGUID a queued Moonfire's FAILED ended a Starfire
+-- 0.5 s before it landed (log 12-09, UNCONFIRMED that this was the cause: see the devMode line).
+local function failedIsOurs(unit, guid, isFailed, spellID)
     local rec = active[unit]
     if not rec then return false end
     if rec.channel and isFailed then return false end
     guid = ns.Secret.Str(guid)
     if rec.castGUID and guid and guid ~= "" and rec.castGUID ~= "" and guid ~= rec.castGUID then return false end
+    spellID = ns.Secret.Num(spellID)
+    if spellID and rec.spellID and spellID ~= rec.spellID then return false end
     return true
 end
-ns:On("UNIT_SPELLCAST_FAILED", function(unit, guid)
-    if failedIsOurs(unit, guid, true) then finish(unit, false) end
+local function endedBy(kind, unit, guid, spellID)
+    local rec = active[unit]
+    if unit == "player" and ns.db.devMode and rec then
+        ns.Log:Info("cast", "own", rec.name, "ended by", kind, "spell=" .. tostring(ns.Secret.Num(spellID)),
+            "guid " .. (ns.Secret.Str(guid) and "readable" or "secret/nil"),
+            "ourGuid " .. (rec.castGUID and "readable" or "secret/nil"),
+            rec.endT and string.format("%.2fs before its end", rec.endT - GetTime()) or "")
+    end
+    finish(unit, false)
+end
+ns:On("UNIT_SPELLCAST_FAILED", function(unit, guid, spellID)
+    if failedIsOurs(unit, guid, true, spellID) then endedBy("FAILED", unit, guid, spellID) end
 end)
-ns:On("UNIT_SPELLCAST_INTERRUPTED", function(unit, guid)
-    if failedIsOurs(unit, guid, false) then finish(unit, false) end
+ns:On("UNIT_SPELLCAST_INTERRUPTED", function(unit, guid, spellID)
+    if failedIsOurs(unit, guid, false, spellID) then endedBy("INTERRUPTED", unit, guid, spellID) end
 end)
 ns:On("UNIT_SPELLCAST_CHANNEL_STOP", function(unit) finish(unit, false) end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) active[unit] = nil; lastCast[unit] = nil end)

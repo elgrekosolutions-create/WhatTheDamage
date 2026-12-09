@@ -607,31 +607,36 @@ function Overlay:SafeUpdate(key)
     end
 end
 
---- Nameplate overlay: our ghost is parented to the target's nameplate (moves/scales/hides with it)
---- and anchored to its health bar. Nameplate base frames are what Plater & co. build on; if the
---- client ever blocks this, ADDON_ACTION_BLOCKED gets logged and the option can be turned off.
+--- Nameplate overlay: our ghost stays a child of UIParent and is ANCHORED to the plate's health bar.
+--- Log 12-09: parented to the plate (SetParent) -> Blizzard's nameplate code ran tainted in combat,
+--- ADDON_ACTION_BLOCKED UNKNOWN() ~15/s. Following by coordinates is impossible: nameplate geometry is
+--- restricted ("Can't measure restricted regions" from GetLeft). Anchoring needs no measuring.
 local function plateHealthBar(plate)
     local uf = plate and plate.UnitFrame
     if not uf then return nil end
     return uf.healthBar or uf.HealthBar or (uf.HealthBarsContainer and uf.HealthBarsContainer.healthBar)
 end
 
+local followed = {} -- [overlay] = true: plate ghosts currently anchored to a plate (for the taint log)
+
 function Overlay:SyncPlate(o)
     local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(o.unit)
     local hb = plateHealthBar(plate)
-    if not hb then
+    if not hb or not (hb.IsVisible and hb:IsVisible()) then
         o.source = nil
+        followed[o] = nil
         o.ghost:Hide()
         return false
     end
     if hb ~= o.source then
-        o.ghost:SetParent(plate)
         o.ghost:ClearAllPoints()
         o.ghost:SetAllPoints(hb)
-        o.ghost:SetFrameLevel((hb:GetFrameLevel() or 1) + 5)
+        local strata = plate.GetFrameStrata and plate:GetFrameStrata()
+        if strata then o.ghost:SetFrameStrata(strata) end
         o.source = hb
     end
     o.ghost:Show()
+    followed[o] = true
     return true
 end
 
@@ -861,10 +866,23 @@ ns:On("PLAYER_TARGET_CHANGED", function()
 end)
 
 -- If a blocked action ever happens again, log exactly which call it was.
+-- (our handler's own stack says nothing: log what was blocked, combat state, and count repeats per combat)
+local blockedCount, blockedLogged = 0, false
 local function blocked(kind)
     return function(addon, fn)
-        if addon == ns.name then ns.Log:Error("taint", kind, tostring(fn), debugstack and debugstack(3, 4, 0) or "") end
+        if addon ~= ns.name then return end
+        blockedCount = blockedCount + 1
+        if blockedLogged then return end
+        blockedLogged = true
+        local plates = 0
+        for _ in pairs(followed) do plates = plates + 1 end
+        ns.Log:Error("taint", kind, tostring(fn), "combat=" .. tostring(InCombatLockdown() and true or false),
+            "plateGhosts=" .. plates, "(repeats are counted, summary at combat end)")
     end
 end
+ns:On("PLAYER_REGEN_ENABLED", function()
+    if blockedCount > 1 then ns.Log:Error("taint", "blocked actions this combat:", blockedCount) end
+    blockedCount, blockedLogged = 0, false
+end)
 ns:On("ADDON_ACTION_BLOCKED", blocked("ADDON_ACTION_BLOCKED"))
 ns:On("ADDON_ACTION_FORBIDDEN", blocked("ADDON_ACTION_FORBIDDEN"))

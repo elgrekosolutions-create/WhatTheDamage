@@ -3,7 +3,11 @@
 Newest first. Changes go under `## Unreleased` as they are made. Every deploy builds `releases/next/` from it;
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
-## Unreleased
+## 1.12.1
+
+- Pressing another spell near the end of a cast (spell queue) no longer removes the cast's prediction before it lands.
+
+- Fixed "action blocked" errors in busy fights: the bars drawn on nameplates are no longer made part of Blizzard's nameplate frames.
 
 ## 1.12.0
 

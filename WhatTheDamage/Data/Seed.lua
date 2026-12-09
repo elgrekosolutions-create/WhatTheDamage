@@ -2,7 +2,7 @@
 -- Starter data for new users: added to WhatTheDamageDB only for keys the user has not learned yet.
 local _, ns = ...
 ns.Seed = {
-    version = 1796804983,
+    version = 1796806711,
     samples = {
         ["cast:name:Ados"] = { ring = { 200 }, name = "Enemy cast", src = "Ados", kind = "enemycast" },
         ["cast:name:Balgaras the Foul"] = { ring = { 175 }, name = "Enemy cast", src = "Balgaras the Foul", kind = "enemycast" },
@@ -131,7 +131,7 @@ ns.Seed = {
         ["melee:name:Bloodfen Scytheclaw"] = { ring = { 9, 36 }, name = "Melee", src = "Bloodfen Scytheclaw", kind = "melee", classification = "normal", zone = "Dustwallow Marsh", plevel = 32, armor = 1899, form = 10291 },
         ["melee:name:Bloodhound Runt"] = { ring = { 4, 31, 24, 37, 13, 3, 25 }, name = "Melee", src = "Bloodhound Runt", kind = "melee", classification = "normal", zone = "The Hall of Thanes", plevel = 15, armor = 434, form = 0 },
         ["melee:name:Bloodsail Mage"] = { ring = { 3, 3, 2 }, name = "Melee", src = "Bloodsail Mage", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 41, plevel = 38, armor = 921, form = 0 },
-        ["melee:name:Bloodsail Raider"] = { ring = { 2, 28, 3, 55, 13, 30, 12, 48, 21, 50 }, name = "Melee", src = "Bloodsail Raider", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 41, plevel = 39, armor = 894, form = 783 },
+        ["melee:name:Bloodsail Raider"] = { ring = { 2, 28, 3, 55, 13, 30, 12, 48, 21, 50 }, name = "Melee", src = "Bloodsail Raider", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 40, plevel = 44, armor = 995, form = 783 },
         ["melee:name:Bloodsail Swashbuckler"] = { ring = { 45, 81, 20, 44 }, name = "Melee", src = "Bloodsail Swashbuckler", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 42, plevel = 39, armor = 1142, form = 0 },
         ["melee:name:Bloodscalp Mystic"] = { ring = { 3, 74, 51, 132 }, name = "Melee", src = "Bloodscalp Mystic", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 35, plevel = 36, armor = 630, form = 0 },
         ["melee:name:Bloodscalp Scavenger"] = { ring = { 78, 69, 85 }, name = "Melee", src = "Bloodscalp Scavenger", kind = "melee", classification = "normal", zone = "Stranglethorn Vale", level = 33, plevel = 35, armor = 686, form = 0 },
@@ -1530,7 +1530,7 @@ ns.Seed = {
         [6127] = { n = 1, avg = 0.718 },
         [6222] = { n = 10, avg = 0.675 },
         [678] = { n = 3, avg = 0.000 },
-        [6780] = { n = 10, avg = 0.766 },
+        [6780] = { n = 10, avg = 0.698 },
         [6795] = { n = 1, avg = 1.057 },
         [6798] = { n = 10, avg = 0.620 },
         [696] = { n = 1, avg = 0.356 },

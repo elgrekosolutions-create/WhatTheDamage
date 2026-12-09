@@ -103,14 +103,16 @@ function Swing:Queued()
 end
 
 local fightSwings, fightOff, levelSum, levelN, pvp = 0, 0, 0, 0, false
+local fightMob -- the one mob name swung at this fight (false = several, nil = unknown)
 ns:On("PLAYER_REGEN_DISABLED", function()
     if ns.Util.combatResumed then return end -- same fight continues
     fightSwings, fightOff, levelSum, levelN, pvp = 0, 0, 0, 0, false
+    fightMob = nil
 end)
 --- This fight's auto swings counted (both hands), the average mob level swung at, whether a player was hit,
---- and how many of the swings were off-hand ones.
+--- how many of the swings were off-hand ones, and the mob's name when every swing hit mobs of one name.
 function Swing:FightSwings()
-    return fightSwings, levelN > 0 and math.floor(levelSum / levelN + 0.5) or nil, pvp, fightOff
+    return fightSwings, levelN > 0 and math.floor(levelSum / levelN + 0.5) or nil, pvp, fightOff, fightMob or nil
 end
 
 local function sawSwing(t, auto, hand)
@@ -123,6 +125,9 @@ local function sawSwing(t, auto, hand)
         if kind ~= "npc" and kind ~= "?" then pvp = true end
         local lvl = ns.Secret.Num(UnitLevel("target"))
         if lvl and lvl > 0 then levelSum, levelN = levelSum + lvl, levelN + 1 end
+        local mob = kind == "npc" and ns.Secret.Str(UnitName("target")) or nil
+        if fightMob == nil then fightMob = mob or false
+        elseif fightMob ~= mob then fightMob = false end
     end
     if ns.db.devMode then ns.Log:Debug("swing", hand == "off" and "off-hand swing" or "melee swing", string.format("%.2f", t)) end
 end

@@ -21,7 +21,7 @@ local cur, before, beforeT = {}, {}, {} -- [kind] = value now / value before the
 local fightCasts = {} -- finisher id -> summed prediction of this fight's casts
 
 local function desc(id)
-    return id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    return ns.Priors:DescriptionText(id)
 end
 F.Desc = desc
 

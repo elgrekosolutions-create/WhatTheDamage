@@ -26,7 +26,7 @@ P.PROFILE = {
 local maxHealth
 
 local function backlashPct(id)
-    local text = id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    local text = ns.Priors:DescriptionText(id)
     return text and tonumber(text:match("backlash damage equal to (%d+)%% of your maximum health"))
 end
 

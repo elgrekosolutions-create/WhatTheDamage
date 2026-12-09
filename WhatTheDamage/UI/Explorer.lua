@@ -84,11 +84,13 @@ describeBase = function(key, e)
         return e.name or ("Judgement (" .. tostring(p[2]) .. ")"), e.char or "(older data)", e.charClass
     elseif kind == "mypet" then
         return "Pet attack (per hit)", e.char or "(older data)", e.charClass
-    elseif kind == "myweappct" or kind == "myweapeff" then
+    elseif kind == "myweappct" or kind == "myweapeff" or kind == "myweapmob" then
         local band = tonumber(p[3])
         local wname = p[2] == "wand" and "Wand" or p[2] == "ranged" and "Ranged" or "Melee"
         if kind == "myweapeff" then
             return wname .. " weapon hit (% of expected after armor)", e.char or "(older data)", e.charClass
+        elseif kind == "myweapmob" then
+            return wname .. " weapon hit vs " .. tostring(e.mob or p[3]) .. " (% of sheet)", e.char or "(older data)", e.charClass
         end
         return wname .. " weapon hit (% of sheet"
             .. (band and (", mobs " .. band .. "-" .. (band + 4)) or "") .. ")", e.char or "(older data)", e.charClass

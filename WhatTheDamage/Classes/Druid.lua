@@ -28,13 +28,13 @@ D.TALENTS = { "Swiftmend" }
 
 local SWIFTMEND_HOTS = { Rejuvenation = true, Regrowth = true }
 
-local function isSwiftmend(id) return ns.Util.SpellName(id) == "Swiftmend" end
+local function isSwiftmend(id) return ns.Util.EnName(id) == "Swiftmend" end
 
 --- Our Rejuvenation / Regrowth on `unit` that Swiftmend heals from, or nil.
 function D:SwiftmendHot(unit)
     local best
     for _, h in ipairs(ns.OwnHots:On(unit)) do
-        if SWIFTMEND_HOTS[h.name or ns.Util.SpellName(h.spellID) or ""] and (not best or h.expires < best.expires) then best = h end
+        if SWIFTMEND_HOTS[ns.Util.EnName(h.spellID) or h.name or ""] and (not best or h.expires < best.expires) then best = h end
     end
     return best
 end

@@ -27,13 +27,7 @@ end)
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) hardcaster[unit], castStop[unit] = nil, nil end)
 ns:On("PLAYER_REGEN_ENABLED", function() wipe(hardcaster); wipe(castStop) end)
 
---- Within 10 yd of us? true / false / nil (can't tell: refused in combat). UNCONFIRMED readable on Forever.
-local function near(unit)
-    if not CheckInteractDistance then return nil end
-    local ok, v = pcall(CheckInteractDistance, unit, 3)
-    if not ok then return nil end
-    return ns.Secret.Bool(v)
-end
+local function near(unit) return ns.Range:Near(unit) end
 
 --- Is mob `unit` busy casting rather than swinging (now)?
 local function casterBusy(unit, casting)

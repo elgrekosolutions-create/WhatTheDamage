@@ -35,6 +35,13 @@ function Spec:Has(nameOrID)
     end
     local lname = nameOrID:lower()
     if self.seen[lname] then return true end
+    -- other client languages: the English name's IDs (GetSpellInfo by an English name finds nothing there)
+    local ids = ns.Util.EnIds(nameOrID)
+    if ids and IsPlayerSpell then
+        for _, id in ipairs(ids) do
+            if self.seen[id] or ns.Secret.Bool(IsPlayerSpell(id)) then return true end
+        end
+    end
     -- by-name lookup: only returns spells the client knows; guarded, some clients reject names
     local ok, info = pcall(function() return C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(nameOrID) end)
     if not ok then return nil end
@@ -221,7 +228,7 @@ function Spec:NoteUsage(p, who, amounts)
     if not trees then return nil end
     local fight, any = {}, false
     for id, amount in pairs(amounts) do
-        local n = not AUTOS[id] and C_Spell and C_Spell.GetSpellName and ns.Secret.Str(C_Spell.GetSpellName(id))
+        local n = not AUTOS[id] and ns.Util.EnName(id)
         local tree = n and trees[n]
         if tree and amount > 0 then fight[tree] = (fight[tree] or 0) + amount; any = true end
     end
@@ -330,6 +337,8 @@ ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
     Spec.seen[id] = true
     local name = C_Spell and C_Spell.GetSpellName and ns.Secret.Str(C_Spell.GetSpellName(id))
     if name then Spec.seen[name:lower()] = true end
+    local en = ns.Util.EnName(id)
+    if en then Spec.seen[en:lower()] = true end
     if not cur.token or cur.via and cur.via:find("^spell") then Spec:Detect() end
     ns:Fire("ID_SPELL_FIRST_SEEN", id, name)
 end)

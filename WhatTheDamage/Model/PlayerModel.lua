@@ -202,7 +202,7 @@ end
 local ownDuration, clearOwnDur = ns.Util.Memo(function(id)
     local _, class = UnitClass("player")
     local level = ns.Secret.Num(UnitLevel("player"))
-    return (PM:DurationBonus(ns.Util.SpellName(id), me(), ns.Secret.Str(class), level))
+    return (PM:DurationBonus(ns.Util.EnName(id), me(), ns.Secret.Str(class), level))
 end, 5)
 ns.Priors.DurationBonus = ownDuration
 
@@ -213,7 +213,7 @@ for _, ev in ipairs({ "ID_LOGIN", "PLAYER_TALENT_UPDATE", "ID_SPEC_CHANGED", "PL
 end
 
 local function spellName(id)
-    local n = ns.Util.SpellName(id)
+    local n = ns.Util.EnName(id)
     if n then return n end
     local r = ns.EnemyPower:Rank(id)
     if r then return r.family end

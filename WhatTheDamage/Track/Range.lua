@@ -65,6 +65,14 @@ function Range:Band()
     return answered and "far" or nil
 end
 
+--- Within 10 yd of us? true / false / nil (can't tell: refused in combat). UNCONFIRMED readable on Forever.
+function Range:Near(unit)
+    if not CheckInteractDistance then return nil end
+    local ok, v = pcall(CheckInteractDistance, unit, 3)
+    if not ok then return nil end
+    return ns.Secret.Bool(v)
+end
+
 --- Rough distance (yd) to use for band `band`: the middle between its range and the next shorter one.
 --- "far" = 10 yd past the longest known range. nil for an unknown band.
 function Range:Mid(band)

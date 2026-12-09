@@ -182,7 +182,7 @@ local function itemUseText(data, itemID)
     if not GetItemSpell then return nil end
     local _, rawID = GetItemSpell(itemID)
     local spellID = ns.Secret.Num(rawID)
-    return spellID and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
+    return ns.Priors:DescriptionText(spellID)
 end
 
 --- Preview of one use of an item: bandages on a friendly target (else us), potions always on us.

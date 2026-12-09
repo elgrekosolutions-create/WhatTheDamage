@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WhatTheDamage?
 ## Notes: Predicts incoming damage (casts + DoTs) as an overlay on your health bar.
-## Version: 1.11.0
+## Version: 1.12.0
 ## Author: elgrekosolutions-create
 ## Category: Combat
 ## X-License: CC BY-NC-SA 4.0
@@ -18,6 +18,9 @@ Util\Secret.lua
 Util\Log.lua
 Util\Perf.lua
 Data\Defaults.lua
+Data\SpellNames.lua
+Data\SpellText.lua
+Data\SpellTextParse.lua
 Data\Priors.lua
 Data\Seed.lua
 Data\SpellRanks.lua

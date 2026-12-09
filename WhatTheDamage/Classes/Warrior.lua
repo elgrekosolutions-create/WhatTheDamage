@@ -42,10 +42,18 @@ end
 -- mounted targets." Creature type from UnitCreatureType (English names; readability in combat UNCONFIRMED). Mounted
 -- targets: not detectable (enemy auras / mount state are unreadable), so only Giants and Dragonkin get the bonus.
 local SPEAR_EXTRA = 0.75
-local SPEAR_TYPES = { Giant = true, Dragonkin = true }
+-- UnitCreatureType is translated: the names in each client language (non-English ones UNCONFIRMED in game)
+local SPEAR_TYPES = { Giant = true, Dragonkin = true,
+    Riese = true, Drachkin = true,                    -- deDE
+    ["Géant"] = true, Draconien = true,               -- frFR
+    Gigante = true, ["Dragón"] = true, ["Dracônico"] = true, -- esES/esMX/ptBR
+    ["Великан"] = true, ["Дракон"] = true,            -- ruRU
+    ["거인"] = true, ["용족"] = true,                   -- koKR
+    ["巨人"] = true, ["龙类"] = true, ["龍類"] = true,  -- zhCN/zhTW
+}
 
 function W:SpellBonus(id, unit)
-    if ns.Util.SpellName(id) ~= "Spearing Strike" or not unit or unit == "player" then return 0 end
+    if ns.Util.EnName(id) ~= "Spearing Strike" or not unit or unit == "player" then return 0 end
     local ctype = UnitCreatureType and ns.Secret.Str(UnitCreatureType(unit))
     if not (ctype and SPEAR_TYPES[ctype]) then return 0 end
     local lvl = ns.Secret.Num(UnitLevel(unit))

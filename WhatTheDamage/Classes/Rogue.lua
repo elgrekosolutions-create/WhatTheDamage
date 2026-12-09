@@ -32,7 +32,7 @@ local DM_SECS = 6
 local mark            -- { t, ends, cp, guid, plate, stored, pct, cap }
 local dmPredicted = 0 -- this fight: summed predicted bursts
 
-function R:IsDeathMark(id) return id == R.DM_ID or (id ~= nil and ns.Util.SpellName(id) == "Death Mark") end
+function R:IsDeathMark(id) return id == R.DM_ID or (id ~= nil and ns.Util.EnName(id) == "Death Mark") end
 
 --- Stored % and damage cap for `cp` points: tooltip row, else the reference formula with our AP and crit.
 function R:DeathMarkRow(id, cp)

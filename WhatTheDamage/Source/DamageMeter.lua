@@ -247,7 +247,9 @@ end
 
 --- One fight's real weapon hit `hit` on mobs of `level`: learned as % of the character sheet, per level band
 --- (mob armor) and over all levels. (Player fights never get here.)
-function ns.DamageMeter:LearnWeapon(ranged, hit, level, what, wand)
+--- `mob` (one mob name, all hits on it): also learned per mob name (its own armor, log 12-09: spiders and
+--- ghosts took 75-80% of the sheet where the level curve said 56%).
+function ns.DamageMeter:LearnWeapon(ranged, hit, level, what, wand, mob)
     local sheet = ns.Priors:SheetWeaponHit(ranged)
     if not sheet or sheet <= 0 then return end
     local kind = wand and "wand" or ranged and "ranged" or "melee"
@@ -256,13 +258,17 @@ function ns.DamageMeter:LearnWeapon(ranged, hit, level, what, wand)
     local meta = { name = (wand and "Wand" or ranged and "Ranged" or "Melee") .. " weapon vs armor", kind = "myweap" }
     ns.Samples:Add("myweappct:" .. kind, pct, 1, meta)
     if band then ns.Samples:Add("myweappct:" .. kind .. ":" .. band, pct, 1, meta) end
+    if mob and not wand then
+        ns.Samples:Add("myweapmob:" .. kind .. ":" .. mob, pct, 1,
+            { name = (ranged and "Ranged" or "Melee") .. " weapon vs " .. mob, kind = "myweap", mob = mob })
+    end
     -- relative to the armor curve at this level: used at mob levels with no data of their own
     if level and level > 0 then
         local f = wand and 1 or ns.Mitigation:MobArmorFactor(level)
         if f > 0 then ns.Samples:Add("myweapeff:" .. kind, pct / f, 1, meta) end
     end
-    ns.Log:Info("learn", "myweappct:" .. kind, what or "?", string.format("hit=%.1f sheet=%.1f -> %d%% band=%s",
-        hit, sheet, pct, tostring(band)))
+    ns.Log:Info("learn", "myweappct:" .. kind, what or "?", string.format("hit=%.1f sheet=%.1f -> %d%% band=%s mob=%s",
+        hit, sheet, pct, tostring(band), tostring(mob)))
 end
 
 local function learnDone(sp, fightDuration)
@@ -287,7 +293,7 @@ local function learnDone(sp, fightDuration)
         -- listed under their own ID and not counted)
         -- dual wield: the meter's one "Attack" total is both hands; weight each hand's sheet by its swings,
         -- so what is learned is a MAIN-hand hit (the off-hand is predicted from it x its own sheet)
-        local swings, level, pvp, offSwings = ns.Swing:FightSwings()
+        local swings, level, pvp, offSwings, mob = ns.Swing:FightSwings()
         if swings > 0 and not pvp then
             local per = amount / swings
             local mainSheet, offSheet = ns.Priors:SheetWeaponHit(false), ns.Priors:SheetOffHand()
@@ -295,7 +301,7 @@ local function learnDone(sp, fightDuration)
                 local nMain = swings - offSwings
                 per = amount * mainSheet / (mainSheet * nMain + offSheet * offSwings)
             end
-            ns.DamageMeter:LearnWeapon(false, per, level, (offSwings or 0) > 0 and "Auto Attack (both hands)" or "Auto Attack")
+            ns.DamageMeter:LearnWeapon(false, per, level, (offSwings or 0) > 0 and "Auto Attack (both hands)" or "Auto Attack", nil, mob)
         end
         return
     end
@@ -316,8 +322,8 @@ local function learnDone(sp, fightDuration)
         return
     end
     local sname = (C_Spell.GetSpellInfo(id) or {}).name
-    -- class quirks (Classes/*): Paladin judgements / seal procs are learned by the Paladin module
-    if ns.Classes:Call("LearnMeter", sname, id, amount) then return end
+    -- class quirks (Classes/*): Paladin judgements / seal procs are learned by the Paladin module (English names)
+    if ns.Classes:Call("LearnMeter", ns.Util.EnName(id) or sname, id, amount) then return end
     local casts = ns.Casts:OwnCount(id)
     if casts <= 0 and sname then
         -- the meter lists some spells under an effect ID, not the one we cast (Consecration): match by name
@@ -404,7 +410,8 @@ local function learnDone(sp, fightDuration)
         local ranged = ns.Priors:IsRangedWeapon(id)
         -- (Holy Strike: bonus + 29% of a weapon hit -> divide the rest back up to a whole weapon hit)
         local w = (perCast - (ns.Priors.RANGED_AUTO[id] and 0 or (ns.Priors:ForOwnSpell(id) or 0))) / ns.Priors:WeaponMult(id)
-        if w > 0 then ns.DamageMeter:LearnWeapon(ranged, w, ns.Casts:OwnVictimLevel(id), info and info.name, ns.Priors:IsWand(id)) end
+        if w > 0 then ns.DamageMeter:LearnWeapon(ranged, w, ns.Casts:OwnVictimLevel(id), info and info.name, ns.Priors:IsWand(id),
+            ns.Casts:OwnVictimName(id)) end
     end
     -- also as % of the tooltip at cast time: the tooltip moves with buffs and mana, and real hits can be
     -- far off it (log22: Arcane Wrath did ~1.5x its tooltip)

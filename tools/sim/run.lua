@@ -1040,6 +1040,7 @@ scenarios["missiles: the channel's own measured flight beats a coarse band avera
     M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 92 Arcane damage each second for 2.5 sec."
     WhatTheDamageDB.travelBand[8419] = nil
     M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.grouped = true -- the foreign hit below comes from a party member
     M.setTarget("nameplate1")
     M.setCombat(true)
     local x = M.units.player
@@ -1081,6 +1082,33 @@ scenarios["missiles: the channel's own measured flight beats a coarse band avera
     M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
     M.advance(3)
     finish("medium missiles", M)
+end
+
+scenarios["missiles: solo lag burst, a late hit and the next right behind it both count (log 12-09)"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[8419] = { n = 200, avg = 0.19 } -- in game: a band median, one late flight barely moves it
+    WhatTheDamageDB.travelBand[8419] = nil
+    M.descriptions[8416] = "Launches Arcane Missiles at the enemy, causing 94 Arcane damage each second for 2.5 sec."
+    M.spellNames[8416], M.spellNames[8419] = "Arcane Missiles", "Arcane Missiles"
+    M.grouped = false
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    local x = M.units.player
+    x.target = "nameplate1"
+    x.cast = { spellID = 8416, name = "Arcane Missiles", icon = 1, channel = true,
+        startMs = M.now * 1000, endMs = (M.now + 2.5) * 1000 }
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 8416)
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419) -- missile 1
+    M.advance(0.5); M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 8419) -- missile 2
+    M.advance(0.33); M.fire("UNIT_HEALTH", "target") -- missile 1 lands at 0.83s (lag)
+    M.advance(0.19); M.fire("UNIT_HEALTH", "target")  -- missile 2 right behind it (0.19 s later) at 0.52s
+    local rec
+    for _, r in ns.Casts:Pending() do if r.childID == 8419 then rec = r end end
+    check(rec and rec.hitsSeen == 2, "both burst hits counted, hits=" .. tostring(rec and rec.hitsSeen))
+    x.cast = nil
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 8416)
+    M.advance(3)
+    finish("solo burst", M)
 end
 
 scenarios["missiles: mob closing in on a 5s channel, flights shrink fast, every hit still matched"] = function()
@@ -1159,6 +1187,42 @@ scenarios["missile flight bounds: point blank .. max range + blink, learned from
     finish("bounds", M)
 end
 
+scenarios["two of our hits, one health change: Fire Blast + a due bolt; a hit report with no health change (log 12-09)"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.travel[686] = { n = 10, avg = 0.8 }
+    WhatTheDamageDB.travel[8412] = { n = 10, avg = 0.02 } -- Fire Blast: learned instant hit
+    M.descriptions[686] = "Causes 89 to 105 Shadow damage to the target."
+    M.descriptions[8412] = "Blasts the enemy for 200 to 220 Fire damage."
+    M.spellNames[8412] = "Fire Blast"
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local function bolt()
+        M.startCast("player", 686, "Shadow Bolt", 2.0, "nameplate1")
+        M.advance(2.0); M.finishCast("player")
+        for _, p in ns.Casts:Pending() do if p.spellID == 686 and not p.hitT then return p end end
+    end
+    local rec = bolt()
+    M.advance(0.7)
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "fb", 8412)
+    M.fire("UNIT_HEALTH", "target") -- Fire Blast and the bolt in one change
+    check(rec and rec.hitT ~= nil, "bolt due now lands with Fire Blast's health change")
+    M.advance(5)
+    rec = bolt()
+    M.advance(0.8)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 0, 1) -- no UNIT_HEALTH follows
+    M.advance(0.1)
+    check(rec and rec.hitT ~= nil, "hit report without a health change lands the bolt (solo)")
+    M.advance(5)
+    M.grouped = true
+    rec = bolt()
+    M.advance(0.8)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 0, 1)
+    M.advance(0.1)
+    check(rec and rec.hitT == nil, "in a group a lone hit report is not taken as ours")
+    M.grouped = false
+    M.advance(5)
+    finish("two hits one change", M)
+end
+
 scenarios["our Fire Blast landing while missiles fly: its health change is not a missile"] = function()
     local M, ns = setup({ secret = true })
     WhatTheDamageDB.travel[8419] = { n = 20, avg = 1.0 }
@@ -1211,6 +1275,34 @@ scenarios["Counterspell (no damage) never takes our bolt's landing (log 12-08 Ar
         .. tostring(rec and rec.hitT))
     M.advance(5)
     finish("counterspell", M)
+end
+
+scenarios["bolt on a mob in melee lands at once: not refused as too early for the band (log 12-09)"] = function()
+    local M, ns = setup({ secret = true })
+    WhatTheDamageDB.rangeSpells = { [8412] = 20 }
+    ns:Fire("ID_READY")
+    local oldRange, oldCID = C_Spell.IsSpellInRange, CheckInteractDistance
+    C_Spell.IsSpellInRange = function() return true end -- band "20"
+    WhatTheDamageDB.travel[686] = { n = 10, avg = 0.8 }
+    WhatTheDamageDB.travelBand[686] = { ["20"] = { n = 10, avg = 0.8, med = 0.8,
+        r = { 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8 } } }
+    M.descriptions[686] = "Causes 89 to 105 Shadow damage to the target."
+    M.setTarget("nameplate1"); M.setCombat(true)
+    local function run(near)
+        CheckInteractDistance = function() return near end
+        M.startCast("player", 686, "Shadow Bolt", 2.0, "nameplate1")
+        M.advance(2.0); M.finishCast("player")
+        local rec
+        for _, p in ns.Casts:Pending() do if p.spellID == 686 and not p.hitT then rec = p end end
+        M.advance(0.08); M.fire("UNIT_HEALTH", "target")
+        local hit = rec and rec.hitT ~= nil
+        M.advance(5)
+        return hit
+    end
+    check(run(true), "within 10 yd: the 0.08 s hit is the bolt's")
+    check(not run(false), "farther: a 0.08 s hit is still someone else's")
+    C_Spell.IsSpellInRange, CheckInteractDistance = oldRange, oldCID
+    finish("near bolt", M)
 end
 
 scenarios["Arcane Wrath + a missile in ONE health change: the missile counts, the queue stays in step (log 12-08)"] = function()
@@ -2611,6 +2703,44 @@ scenarios["per hit from fight totals: casts capped by cooldown / GCD and fight l
     finish("per hit cap", M)
 end
 
+scenarios["other client languages: tooltips read by number order (user 12-09)"] = function()
+    local M, ns = setup()
+    local T = ns.SpellText
+    T.locale = "deDE"
+    check(T:Active(), "German client: number-order reading on")
+    M.descriptions[348] = "Verbrennt den Gegner und fügt ihm 25 Feuerschaden sowie im Verlauf von 15 Sek. insgesamt 1.040 zusätzlichen Feuerschaden zu."
+    M.advance(2)
+    local d = ns.Priors.ParseDescription(348)
+    check(d and d.direct == 25 and d.dot == 1040 and d.over == 15 and d.school == "Fire",
+        "German Immolate: 25 direct, 1040 over 15 sec, Fire")
+    check(ns.Priors:DirectShare(348) > 0 and ns.Priors:TooltipTotal(348) == 1065, "German tooltip total")
+    M.descriptions[99999] = "Irgendein Zauber verursacht 50 Schaden."
+    check(ns.Priors.ParseDescription(99999) == nil, "spell not in the generated table: nothing read (no guessing)")
+    M.descriptions[348] = "Verbrennt den Gegner für 25 Feuerschaden."
+    M.advance(2)
+    check(ns.Priors.ParseDescription(348) == nil, "number count differs from the template: nothing read")
+    -- English sentence readers get the English text with the German numbers (seal per hit: Paladin module)
+    M.descriptions[20163] = "Erfüllt den Paladin 30 Sek. lang mit heiligem Zorn, durch den Nahkampfangriffe zusätzlich 19 Heiligschaden verursachen. Während ein Schild ausgerüstet ist, gewährt jeder Angriff zudem einen Absorptionsschild in Höhe von 20% des verursachten Heiligschadens. Es kann immer nur jeweils ein Siegel auf dem Paladin aktiv sein. Wird die Energie dieses Siegels entfesselt, erleidet ein Gegner 33 bis 35 Heiligschaden. 10 Sek."
+    local en = ns.Priors:DescriptionText(20163)
+    check(en and en:find("additional 19 Holy damage") ~= nil, "German seal tooltip rebuilt in English, got " .. tostring(en))
+    M.spellNames[20163] = "Seal of Fury"
+    M.units.player.class = "PALADIN"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20163)
+    check(ns.Paladin:SealPerHit() == 19, "German client: Seal of Fury 19 per hit from its tooltip")
+    ns.Paladin:_Reset()
+    T.locale = "enUS"
+    M.advance(2)
+    -- class code compares ENGLISH names by spell ID (Data/SpellNames.lua)
+    M.spellNames[20231] = "Siegel der Wut"
+    ns.Util._SetEnglishClient(false)
+    check(ns.Util.EnName(20231) == "Seal of Fury", "German client: English name by ID")
+    local ids = ns.Util.EnIds("Seal of Fury")
+    check(ids and #ids >= 1, "English name -> IDs")
+    ns.Util._SetEnglishClient(true)
+    check(ns.Util.EnName(20231) == "Siegel der Wut", "English client: the client's own name")
+    finish("locale", M)
+end
+
 scenarios["paladin seals: per-hit damage (tooltip prior, then learned per seal)"] = function()
     local M, ns = setup()
     M.spellNames[20163] = "Seal of Fury"
@@ -2629,6 +2759,17 @@ scenarios["paladin seals: per-hit damage (tooltip prior, then learned per seal)"
     check(math.abs(ns.Classes:MeleeBonus("target") - 9) < 0.01, "paladin player: seal bonus through the hooks")
     M.advance(31)
     check(ns.Paladin:Seal() == nil, "seal expires after 30 s")
+    -- log 12-09: seal switched mid-fight -> each seal's meter total is divided by ITS hits only
+    M.setCombat(true); M.fire("PLAYER_REGEN_DISABLED")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20154)
+    for _ = 1, 4 do ns.Paladin:OnMeleeHit() end
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 20163)
+    for _ = 1, 6 do ns.Paladin:OnMeleeHit() end
+    ns.Paladin:LearnMeter("Seal of Fury", 20231, 60)
+    local e = ns.Samples:Get("myseal:Seal of Fury")
+    check(e and e.ring[e.idx] == 10, "Fury learned over its own 6 hits: 10, got " .. tostring(e and e.ring[e.idx]))
+    M.setCombat(false)
+    ns.Paladin:_Reset()
     finish("seals", M)
 end
 
@@ -3236,6 +3377,16 @@ scenarios["own autos: next Auto Shot from weapon speed, melee swing timer, Rapto
     -- wands: magic, no armor, learned apart from physical ranged weapons
     check(ns.Priors:WeaponSchool(5019) ~= "Physical" and ns.Priors:WeaponSchool(2764) == "Physical", "wand magic, thrown physical")
     M.units.target.level = 30
+    -- this mob's own armor (log 12-09: Black Widow Hatchlings took 74% where their level's band said 56%):
+    -- learned per mob name, used from 2 fights on our target
+    local tname = UnitName("target")
+    local before = ns.OwnSpellEstimate(2973, "target")
+    ns.DamageMeter:LearnWeapon(false, 36, 30, "test", nil, tname) -- 90%
+    check(near(ns.OwnSpellEstimate(2973, "target"), before) or ns.OwnSpellEstimate(2973, "target") ~= 20 + 40 * (90 + 100 * f30) / 200,
+        "one fight on this mob: level band still used")
+    ns.DamageMeter:LearnWeapon(false, 36, 30, "test", nil, tname)
+    check(near(ns.OwnSpellEstimate(2973, "target"), 20 + 40 * (2 * 90 + 100 * f30) / 300),
+        "two fights on this mob: its own 90% (blended with the prior), got " .. tostring(ns.OwnSpellEstimate(2973, "target")))
     M.fire("PLAYER_LEAVE_COMBAT")
     check(count("Auto Attack") == 0, "auto-attack off")
     UnitDamage = nil

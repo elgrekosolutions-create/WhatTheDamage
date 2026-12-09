@@ -199,7 +199,7 @@ local ownHitscan = {} -- our harmful hitscan spells on the target (hit at cast e
 -- does our spell deal damage at all? Counterspell / Polymorph / Fear are harmful but change no health:
 -- claiming a target health change for them stole Arcane Wrath's landing (log 12-08)
 local function dealsDamage(id)
-    local d = id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    local d = ns.Priors:DescriptionText(id)
     if not d or d == "" then return true end -- unknown: keep the old behaviour
     return d:find("[Dd]amage") ~= nil
 end
@@ -231,7 +231,8 @@ local function countOwnLanded(rec)
     ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = GetTime(),
         vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel,
         tip = ns.Priors:ForMySpell(rec.spellID),
-        mobLevel = onTarget and ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil }
+        mobLevel = onTarget and ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil,
+        mobName = onTarget and ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Str(UnitName("target")) or nil }
 end
 
 local fightEndT
@@ -263,6 +264,18 @@ function Casts:OwnDotCoverage(spellID)
 end
 
 --- Average level of the mobs our `spellID` casts hit this fight (nil: none known, or players among them).
+--- The mob name every landed cast of `spellID` this fight hit (nil if unknown or several names).
+function Casts:OwnVictimName(spellID)
+    local name
+    for _, c in ipairs(ownLanded) do
+        if c.id == spellID then
+            if not c.mobName or (name and name ~= c.mobName) then return nil end
+            name = c.mobName
+        end
+    end
+    return name
+end
+
 function Casts:OwnVictimLevel(spellID)
     local sum, n = 0, 0
     for _, c in ipairs(ownLanded) do
@@ -649,6 +662,12 @@ local function boundsOf(m)
     return Casts:FlightBounds(m.id, channelChild(m.id))
 end
 
+--- No group and no pet: every hit on our target is ours (other players tagging it aside).
+function Casts.Alone()
+    local S = ns.Secret
+    return IsInGroup ~= nil and S.Bool(IsInGroup()) == false and not (UnitExists and S.Bool(UnitExists("pet")))
+end
+
 --- Is a health change at `now` plausibly missile `m` landing? (else: someone else's damage)
 local function plausibleHit(m, now)
     local age, r = now - m.t, m.rec
@@ -661,7 +680,15 @@ local function plausibleHit(m, now)
         return false, "earlier than this channel's flight"
     end
     -- missiles land about as far apart as they were fired (spacing shrinks a bit if the mob closes in)
-    if r.lastHitT and now - r.lastHitT < interval * 0.4 then return false, "too close after the previous hit" end
+    -- ...unless we are alone (no group, no pet) and this missile is already overdue: a lag spike delays one
+    -- hit and the next lands right behind it (log 12-09 solo: hits at 0.83s and 0.49s, 0.1s apart, the 2nd
+    -- refused -> a phantom 5th missile drawn). In a group the same timing is usually someone else's hit.
+    if r.lastHitT and now - r.lastHitT < interval * 0.4 then
+        local usual = Casts:TravelOf(m.id, m.band)
+        if not (Casts.Alone() and usual and age > usual + interval * 0.4) then
+            return false, "too close after the previous hit"
+        end
+    end
     return true
 end
 
@@ -724,7 +751,17 @@ local function onHealth(unit)
                 -- far too early for its flight: someone else's hit right as ours left (log 12-01 05:31:
                 -- Auto Shot learned 0.00s at 35 yd)
                 -- (only with a known distance band: without one a spell may really have become instant)
-                if not (rec.band and learnedExp and learnedExp >= 0.2 and now - rec.landedT < learnedExp * 0.4) then
+                -- ...but within 10 yd a bolt lands almost at once: the 0-20 yd band's 0.78 s average refused
+                -- 0.06-0.13 s hits of Arcane Wrath on mobs in melee (log 12-09), the bolt stayed drawn until the cap
+                local tooEarly = rec.band and learnedExp and learnedExp >= 0.2 and now - rec.landedT < learnedExp * 0.4
+                if tooEarly and ns.Range:Near(unit) then
+                    tooEarly = false
+                    if ns.db.devMode then
+                        ns.Log:Info("travel", rec.name or "?", rec.spellID,
+                            string.format("hit at %.2fs taken: target within 10 yd", now - rec.landedT))
+                    end
+                end
+                if not tooEarly then
                     offer("cast", rec, math.abs(now - rec.landedT - exp))
                 end
             end
@@ -746,6 +783,24 @@ local function onHealth(unit)
             end
             if ns.db.devMode then
                 ns.Log:Info("hit", "same health change also lands", m.name or "?", string.format("age=%.2fs", now - m.t))
+            end
+        end
+    end
+    -- the same for our bolt in flight when a missile / instant takes the change and the bolt is due or overdue
+    -- (log 12-09: Arcane Blast and Arcane Wrath landed together, one health change, Wrath stayed until the cap)
+    local alsoBolt
+    if unit == "target" and (bestKind == "missile" or bestKind == "hitscan") then
+        for _, rec in ipairs(inflight) do
+            if rec.unit == "player" and rec.victim == unit and not rec.hitT then
+                local exp = Casts:TravelOf(rec.spellID, rec.band) or 0.5
+                if now - rec.landedT >= exp - SAME_FRAME_SLACK then
+                    alsoBolt = rec
+                    if ns.db.devMode then
+                        ns.Log:Info("hit", "same health change also lands", rec.name or "?",
+                            string.format("age=%.2fs", now - rec.landedT))
+                    end
+                    break
+                end
             end
         end
     end
@@ -785,7 +840,8 @@ local function onHealth(unit)
         local rec = inflight[i]
         -- our own casts on the target: only the one chosen above; others (allies, enemies at us): any change
         local mine = unit == "target" and rec.unit == "player"
-        if rec.victim == unit and not rec.hitT and (not mine or (bestKind == "cast" and best == rec)) then
+        if rec.victim == unit and not rec.hitT and (not mine or (bestKind == "cast" and best == rec)
+                or rec == alsoBolt) then
             -- hit seen: learn the delay now, but keep the segment hitLinger longer so the HP bar moves first
             local linger = ns.db.hitLinger or 0
             rec.hitT = now
@@ -794,11 +850,31 @@ local function onHealth(unit)
             else
                 table.remove(inflight, i)
             end
-            if rec.spellID and rec.friendly then learnTravel(rec.spellID, rec.name, now - rec.landedT, rec.band) end
+            if rec.spellID and rec.friendly and rec ~= alsoBolt then learnTravel(rec.spellID, rec.name, now - rec.landedT, rec.band) end
         end
     end
 end
-ns:On("UNIT_HEALTH", onHealth)
+local lastTargetHealth = 0
+ns:On("UNIT_HEALTH", function(unit)
+    if unit == "target" then lastTargetHealth = GetTime() end
+    onHealth(unit)
+end)
+
+-- A target hit report (UNIT_COMBAT WOUND) with no health change: two hits in one server update give one
+-- UNIT_HEALTH (log 12-09: Arcane Blast then Arcane Wrath 0.15-0.25 s apart, only the first changed health).
+-- Solo only: in a group the report is as likely a groupmate's. UNIT_COMBAT comes first in the frame, so wait.
+local WOUND_WAIT = 0.05
+ns:On("UNIT_COMBAT", function(unit, action)
+    if unit ~= "target" or ns.Secret.Str(action) ~= "WOUND" then return end
+    if #inflight == 0 and #missiles == 0 then return end
+    local t = GetTime()
+    C_Timer.After(WOUND_WAIT, function()
+        if lastTargetHealth >= t - 0.001 or not Casts.Alone() then return end
+        if ns.db.devMode then ns.Log:Info("hit", "target hit report without a health change: counted as one") end
+        lastTargetHealth = GetTime()
+        onHealth("target")
+    end)
+end)
 
 --- Is a shot of our spell `spellID` in the air (cast, not yet hit)?
 function Casts:OwnInFlight(spellID)

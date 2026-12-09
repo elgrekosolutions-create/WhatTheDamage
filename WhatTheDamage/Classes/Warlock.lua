@@ -48,7 +48,7 @@ local wrack -- { guid, plate, untilT }
 
 -- channels never reach OnCastLanded (Track/Casts handles their ticks): start on our channel start
 ns:On("UNIT_SPELLCAST_CHANNEL_START", function(unit, _, spellID)
-    if unit ~= "player" or ns.Util.SpellName(ns.Secret.Num(spellID)) ~= "Wrack" then return end
+    if unit ~= "player" or ns.Util.EnName(ns.Secret.Num(spellID)) ~= "Wrack" then return end
     wrack = { guid = ns.Secret.Str(UnitGUID("target")), plate = ns.Units:PlateOf("target"), untilT = GetTime() + WRACK_SECS }
 end)
 
@@ -63,7 +63,7 @@ local function wrackOn(d)
 end
 
 function L:DotBonus(d, ticksLeft)
-    if not ticksLeft or ticksLeft <= 0 or not WRACKED[ns.Util.SpellName(d.spellID) or ""] or not wrackOn(d) then return 1 end
+    if not ticksLeft or ticksLeft <= 0 or not WRACKED[ns.Util.EnName(d.spellID) or ""] or not wrackOn(d) then return 1 end
     local total = math.max(1, math.floor(d.over / d.interval))
     local inside = 0
     for k = total - ticksLeft + 1, total do
@@ -86,11 +86,11 @@ function L:SpellMult(id)
 end
 
 function L:OnCastLanded(rec)
-    local cname = ns.Util.SpellName(rec.spellID)
+    local cname = ns.Util.EnName(rec.spellID)
     if (cname == "Conflagrate" or cname == "Shadowburn") and ns.Classes:Talent("Shadow and Flame") > 0 then
         snf[cname == "Conflagrate" and "Shadow" or "Fire"] = GetTime() + SNF_SECS
     end
-    local eats = L.CONSUMES[ns.Util.SpellName(rec.spellID) or ""]
+    local eats = L.CONSUMES[ns.Util.EnName(rec.spellID) or ""]
     if not eats then return end
     -- a chance below 100% can't be predicted either way: keep the DoT unless it is surely consumed
     if self:KeepsImmolate() > 0 then return end

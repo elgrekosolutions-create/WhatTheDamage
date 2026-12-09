@@ -23,7 +23,7 @@ local lastHover = nil -- last hover logged
 local effects = {} -- name -> { untilT, mult } (Innervate)
 
 local function desc(id)
-    return id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    return ns.Priors:DescriptionText(id)
 end
 
 local castRegenCache
@@ -104,6 +104,10 @@ end
 local function secsOf(id, text)
     local secs = text and tonumber(text:match("Lasts (%d+%.?%d*) sec") or text:match("over (%d+%.?%d*) sec"))
     if secs then return secs end
+    -- cast time from the spell info (any client language)
+    local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
+    local ct = info and ns.Secret.Num(info.castTime)
+    if ct and ct > 0 then return ct / 1000 end
     local get = C_TooltipInfo and C_TooltipInfo.GetSpellByID
     local data = get and get(id)
     for _, line in ipairs(type(data) == "table" and data.lines or {}) do

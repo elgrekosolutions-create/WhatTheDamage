@@ -51,7 +51,7 @@ end
 
 --- Tooltip estimate of one melee hit's extra damage from imbue `name` (spell `id`).
 function S:Prior(name, id)
-    local text = id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    local text = ns.Priors:DescriptionText(id)
     text = text and text:gsub(",", "")
     if not text then return 0 end
     if name == "Flametongue" then
@@ -85,7 +85,7 @@ end
 
 function S:OnCastLanded(rec)
     noteBolt(rec)
-    local name = imbueOf(ns.Util.SpellName(rec.spellID))
+    local name = imbueOf(ns.Util.EnName(rec.spellID))
     if not name then return end
     local st = state()
     st.name, st.id, st.untilT = name, rec.spellID, time() + IMBUE_SECS
@@ -151,7 +151,7 @@ function S:OnTargetCombat(action, hand)
 end
 
 noteBolt = function(rec)
-    local name = ns.Util.SpellName(rec.spellID)
+    local name = ns.Util.EnName(rec.spellID)
     if not (name and OVERLOAD[name]) or overloadChance() <= 0 then return end
     -- an instant bolt of the same name while one is being watched = the proc's own cast
     if rec.instant then
@@ -184,7 +184,7 @@ function S:Collect(unit, _, out)
     local now = GetTime()
     for _, rec in ns.Casts:Pending() do
         if rec.unit == "player" and rec.spellID and rec.targetsTarget ~= false
-            and OVERLOAD[ns.Util.SpellName(rec.spellID) or ""] and not rec.landedT then
+            and OVERLOAD[ns.Util.EnName(rec.spellID) or ""] and not rec.landedT then
             overloadSeg(out, rec.spellID, chance)
         end
     end

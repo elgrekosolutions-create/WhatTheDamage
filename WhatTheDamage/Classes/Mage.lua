@@ -46,7 +46,7 @@ function M:Stacks(unit)
 end
 
 function M:OnCastLanded(rec)
-    local name = ns.Util.SpellName(rec.spellID)
+    local name = ns.Util.EnName(rec.spellID)
     local unit = rec.destTok or "target"
     local k = ns.Classes.UnitKey(unit)
     if not k then return end
@@ -60,7 +60,7 @@ end
 
 --- Cone of Cold on a chilled target: tooltip x learned ratio x the stacks' bonus. amount, conf | nil
 function M:CastEstimate(rec, unit)
-    if ns.Util.SpellName(rec.spellID) ~= "Cone of Cold" or unit == "player" then return nil end
+    if ns.Util.EnName(rec.spellID) ~= "Cone of Cold" or unit == "player" then return nil end
     local stacks = self:Stacks(unit)
     if stacks <= 0 then return nil end
     local tip = ns.Priors:ForOwnSpell(rec.spellID)

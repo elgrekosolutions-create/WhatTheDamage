@@ -276,9 +276,9 @@ end
 local LONG_CHANNELS = { Blizzard = true, Hurricane = true, ["Rain of Fire"] = true, Volley = true,
     ["Rain of Arrows"] = true, Tranquility = true }
 function Inspector.IsLongChannel(r)
-    local n = (r.name or ""):gsub("%s*%b()$", "")
-    if LONG_CHANNELS[n] then return true end
     local id = r.spellID or spellID(r)
+    local n = ((id and ns.Util.EnName(id)) or r.name or ""):gsub("%s*%b()$", "")
+    if LONG_CHANNELS[n] then return true end
     local d = id and ns.Priors.ParseDescription(id)
     return d ~= nil and d.every ~= nil and (d.over or 0) >= 4 and ns.Priors:IsArea(id) == true
 end
@@ -300,7 +300,8 @@ function Inspector.TreeOf(class, r)
     if not map then return nil end
     local id = r.spellID or spellID(r)
     if id == 6603 or (id and ns.Priors.RANGED_AUTO[id]) or (r.e and r.e.pet) then return nil end
-    local n = (r.name or ""):gsub("%s*%b()$", "")
+    -- English name (the map is English; other client languages show translated names)
+    local n = ((id and ns.Util.EnName(id)) or r.name or ""):gsub("%s*%b()$", "")
     return map[n] or map[n:match("^(.-) of ") or ""]
 end
 

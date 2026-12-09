@@ -216,6 +216,30 @@ ns.Util.SpellName = ns.Util.Memo(function(id)
     return ns.Secret.Str(n)
 end, 600)
 
+--- ENGLISH spell name by ID, whatever the client language (user 12-09): class code compares English names
+--- (Data/SpellNames.lua, generated from the client tables, tools/locale/names.py). English clients: SpellName.
+local ENGLISH_CLIENT = not GetLocale or GetLocale() == "enUS" or GetLocale() == "enGB"
+function ns.Util.EnName(id)
+    id = tonumber(id)
+    if not id then return nil end
+    if not ENGLISH_CLIENT and ns.EnglishNames and ns.EnglishNames[id] then return ns.EnglishNames[id] end
+    return ns.Util.SpellName(id)
+end
+--- Spell IDs with this English name (other client languages: name lookups like GetSpellInfo("Swiftmend") fail).
+local byEnName
+function ns.Util.EnIds(name)
+    if not byEnName then
+        byEnName = {}
+        for id, n in pairs(ns.EnglishNames or {}) do
+            local k = n:lower()
+            byEnName[k] = byEnName[k] or {}
+            table.insert(byEnName[k], id)
+        end
+    end
+    return name and byEnName[name:lower()] or nil
+end
+ns.Util._SetEnglishClient = function(v) ENGLISH_CLIENT = v end -- tests
+
 --- "Name-Surname" -> "Name" (Forever: the realm part is the character's surname).
 function ns.Util.BaseName(n) return n and (n:match("^([^%-]+)") or n) end
 

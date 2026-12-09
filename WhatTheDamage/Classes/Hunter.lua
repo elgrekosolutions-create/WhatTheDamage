@@ -57,7 +57,7 @@ ns:On("PLAYER_REGEN_ENABLED", function() fightEnd = GetTime() end)
 local LS_ID, LS_SHARE, LS_SECS, LS_TICK = 1310533, 0.4, 21, 3
 
 function H:OnCastLanded(rec)
-    local name = ns.Util.SpellName(rec.spellID)
+    local name = ns.Util.EnName(rec.spellID)
     if name == "Bestial Wrath" then wrathT[#wrathT + 1] = GetTime(); return end
     if name == "Mongoose Bite" and rec.targetsTarget and ns.Classes:Talent("Lacerating Strikes") > 0 then
         local bite = ns.OwnSpellEstimate(rec.spellID, "target")

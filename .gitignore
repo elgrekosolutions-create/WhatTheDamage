@@ -58,3 +58,4 @@ reference/forever/spells-wowhead-*.tsv
 reference/forever/classes-wowhead-*/
 reference/forever/client-diff.md
 __pycache__/
+tools/locale/slots.tsv

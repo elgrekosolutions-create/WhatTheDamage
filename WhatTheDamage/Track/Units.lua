@@ -272,7 +272,7 @@ local function enemySpec(unit, spellID)
     local full = (realm and realm ~= "") and (name .. "-" .. realm) or name
     local p = hostile and Units:Player(full) or (not hostile and Units:Ally(full))
     if not p or not p.class then return end
-    local sname = C_Spell and C_Spell.GetSpellName and S.Str(C_Spell.GetSpellName(id))
+    local sname = ns.Util.EnName(id) -- English: the signature lists are English names
     local tok = sname and ns.Spec:TokenForSpell(p.class, sname)
     if tok and tok ~= p.spec then
         ns.Log:Info("spec", "enemy spec:", name, p.class, tostring(p.spec), "->", tok, "(" .. sname .. ")")

@@ -44,13 +44,15 @@ local seal = { name = nil, id = nil, untilT = 0 }
 local crusader = { untilT = 0, bonus = 0, guid = nil }
 local judgeCasts = {}       -- seal name -> Judgement casts this fight
 local crusaderHits = 0      -- melee hits this fight while the Crusader judgement was on our target
+local sealHits = {}         -- seal name -> our melee hits this fight while that seal was up (log 12-09: a mid-fight
+                            -- seal switch divided each seal's total over every hit of the fight)
 
 local function now() return GetTime() end
-local function spellName(id) return ns.Util.SpellName(id) end
+local function spellName(id) return ns.Util.EnName(id) end
 local function setSeal(name, id, untilT) seal.name, seal.id, seal.untilT = name, id, untilT end
 
 local function desc(id)
-    return id and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(id))
+    return ns.Priors:DescriptionText(id)
 end
 
 local function targetGUID() return ns.Secret.Str(UnitGUID("target")) end
@@ -88,7 +90,8 @@ local function scanSeal()
     for i = 1, 40 do
         local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
         if not ok or not a then break end
-        local name = ns.Secret.Str(a.name)
+        local sid = ns.Secret.Num(a.spellId)
+        local name = (sid and ns.Util.EnName(sid)) or ns.Secret.Str(a.name)
         if name and name:find("^Seal of") then
             local exp = ns.Secret.Num(a.expirationTime)
             setSeal(name, ns.Secret.Num(a.spellId), exp and exp > 0 and exp or now() + SEAL_TIME)
@@ -163,6 +166,8 @@ end
 
 --- A melee hit of ours landed (auto swing or weapon strike): refreshes the Crusader judgement.
 function P:OnMeleeHit()
+    local s = InCombatLockdown() and self:Seal()
+    if s then sealHits[s] = (sealHits[s] or 0) + 1 end
     if crusader.untilT > now() then
         crusader.untilT = now() + CRUSADER_TIME
         if InCombatLockdown() then crusaderHits = crusaderHits + 1 end
@@ -190,7 +195,8 @@ function P:LearnMeter(sname, id, amount)
     if sname:find("^Seal of") then
         -- seal damage on our melee hits: per hit = total / (auto swings + weapon strikes)
         local swings, _, pvp = ns.Swing:FightSwings()
-        local hits = swings + ns.Casts:OwnMeleeStrikes()
+        local hits = sealHits[sname] or 0
+        if hits <= 0 then hits = swings + ns.Casts:OwnMeleeStrikes() end -- seal not seen (cast before /reload)
         -- without our Judgement of the Crusader's bonus (added back when it is up)
         local jHits, jBonus = self:FightCrusaderHits()
         local raw = amount
@@ -300,7 +306,7 @@ ns.Classes:Define("PALADIN", P)
 
 ns:On("PLAYER_REGEN_DISABLED", function()
     if ns.Util.combatResumed then return end -- same fight continues
-    wipe(judgeCasts); crusaderHits = 0
+    wipe(judgeCasts); wipe(sealHits); crusaderHits = 0
 end)
 ns:On("PLAYER_DEAD", function() crusader.untilT = 0; setSeal(nil, nil, 0) end)
 
@@ -330,7 +336,7 @@ end)
 -- tests
 function P:Reset()
     crusader.untilT, crusader.bonus, crusader.guid = 0, 0, nil
-    wipe(judgeCasts); crusaderHits = 0
+    wipe(judgeCasts); wipe(sealHits); crusaderHits = 0
     setSeal(nil, nil, 0)
 end
 P._Reset = P.Reset

@@ -127,7 +127,7 @@ end
 function Classes:Consume(tracker, unit, match, why)
     local out = {}
     for _, e in ipairs(tracker:On(unit or "target")) do
-        if e.key and match(e.name or ns.Util.SpellName(e.spellID), e) then
+        if e.key and match(ns.Util.EnName(e.spellID) or e.name, e) then
             tracker:Remove(e.key, why)
             out[#out + 1] = e
         end

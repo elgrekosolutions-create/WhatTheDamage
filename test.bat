@@ -23,6 +23,8 @@ if exist "data\WhatTheDamage-latest.lua" if exist "reference\forever\spells.tsv"
     "%BIN%\lua5.1.exe" tools\sim\validate.lua data\WhatTheDamage-latest.lua || set FAIL=1
 ) else echo skipped: no data\WhatTheDamage-latest.lua or reference\forever\spells.tsv
 
+echo == other client languages (Data/SpellText vs the English parser) ==
+"%BIN%\lua5.1.exe" tools\locale\check.lua || set FAIL=1
 echo == stress (years of data) ==
 "%BIN%\lua5.1.exe" tools\sim\stress.lua || set FAIL=1
 

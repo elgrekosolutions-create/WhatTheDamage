@@ -69,12 +69,10 @@ function Priors.ParseSchool(text)
     end
 end
 
-local function parseDescriptionRaw(spellID)
-    if not spellID or not (C_Spell and C_Spell.GetSpellDescription) then return nil end
-    -- Tooltips move with buffs and mana (Arcane Blast stacks, "% of max mana" bonuses), so a parse
-    -- is only reused for a second (log22: Arcane Wrath stayed at its first value all session).
-    local text = ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
-    local result = false
+--- English tooltip text -> the parsed parts (nil if nothing found). Pure: tools/locale/build.lua runs it on
+--- every English template to learn which number means what, for the other client languages (Data/SpellText).
+function Priors.ParseText(text)
+    local result
     if text and text ~= "" then
         text = text:gsub(",", "")
         -- seals: the per-hit effect only. "Unleashing this Seal's energy inflicts 32 to 34 ..." is the
@@ -138,8 +136,29 @@ local function parseDescriptionRaw(spellID)
                 -- Bane/Curse of Agony: "dealt slowly at first, and builds up" (ticks grow, dungeon 12-08)
                 ramp = text:find("slowly at first") ~= nil or text:find("builds up") ~= nil,
                 heal = isHeal, hot = tonumber(hotAmt), hotOver = tonumber(hotOver),
-                shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver) }
+                shield = tonumber(shieldAmt), shieldOver = tonumber(shieldOver),
+                area = Priors.AreaText(text), reactive = Priors.ReactiveText(text),
+                chanFor = tonumber(text:match("for (%d+%.?%d*) sec")), lasts = tonumber(text:match("[Ll]asts (%d+%.?%d*) sec")) }
         end
+    end
+    return result
+end
+
+local function parseDescriptionRaw(spellID)
+    if not spellID or not (C_Spell and C_Spell.GetSpellDescription) then return nil end
+    -- Tooltips move with buffs and mana (Arcane Blast stacks, "% of max mana" bonuses), so a parse
+    -- is only reused for a second (log22: Arcane Wrath stayed at its first value all session).
+    local text = ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
+    local result
+    if text and text ~= "" then
+        -- other client languages: the numbers in order, mapped by the generated table (no words read)
+        if ns.SpellText and ns.SpellText:Active() then
+            result = ns.SpellText:Parse(spellID, text)
+            if not result then
+                local en = ns.SpellText:English(spellID, text)
+                result = en and Priors.ParseText(en:gsub(",", "")) or nil
+            end
+        else result = Priors.ParseText(text) end
     end
     -- our talents that lengthen this DoT/HoT (Nature's Splendor, Blood Splatter...): extended amount and length,
     -- base ones kept for EnemyPower:Base and the tick interval
@@ -220,7 +239,10 @@ end
 --- True for area spells (Flamestrike, Arcane Explosion, Blizzard...): the meter's total is the sum over
 --- every enemy hit, so total / casts is not what one target takes.
 function Priors:IsArea(spellID)
-    local t = self:DescriptionText(spellID)
+    if ns.SpellText and ns.SpellText:Active() then local d = parseDescription(spellID); return d and d.area or false end
+    return Priors.AreaText(self:DescriptionText(spellID))
+end
+function Priors.AreaText(t)
     if not t then return false end
     t = t:lower()
     return (t:find("all enemies") or t:find("enemies within") or t:find("nearby enemies")
@@ -232,7 +254,10 @@ end
 --- attackers when hit", Lightning Shield, Fire Shield, Retribution Aura, Holy Shield, Earth Shield): the
 --- meter's total / casts is dozens of procs, never one hit (Thorns learned 417 per cast on a 17 tooltip).
 function Priors:IsReactive(spellID)
-    local t = self:DescriptionText(spellID)
+    if ns.SpellText and ns.SpellText:Active() then local d = parseDescription(spellID); return d and d.reactive or false end
+    return Priors.ReactiveText(self:DescriptionText(spellID))
+end
+function Priors.ReactiveText(t)
     if not t then return false end
     t = t:lower()
     -- ("strikes a " with the space: Hammer of Wrath "a hammer that strikes an enemy" is a normal spell)
@@ -256,7 +281,10 @@ function Priors:TooltipTotal(spellID)
 end
 
 function Priors:DescriptionText(spellID)
-    return spellID and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
+    local text = spellID and C_Spell and C_Spell.GetSpellDescription and ns.Secret.Str(C_Spell.GetSpellDescription(spellID))
+    -- other client languages: the English text with the live numbers (nil when it can't be rebuilt)
+    if text and ns.SpellText and ns.SpellText:Active() then return ns.SpellText:English(spellID, text) end
+    return text
 end
 
 --- Average tooltip damage of the spells a mob (by name) was seen casting; nil if none known.
@@ -289,8 +317,7 @@ Priors.CHANNEL_BASE = {
 --- Unhastened channel time of our spell `spellID`: table, longest seen, tooltip "for X sec" (max of them).
 function Priors:ChannelBase(spellID)
     local d = parseDescription(spellID)
-    local text = self:DescriptionText(spellID)
-    local tip = text and tonumber(text:match("for (%d+%.?%d*) sec") or (d and d.drain and text:match("[Ll]asts (%d+%.?%d*) sec")))
+    local tip = d and (d.chanFor or (d.drain and d.lasts))
     local seen = ns.store and ns.store.channelBase and ns.store.channelBase[spellID]
     local base = math.max(self.CHANNEL_BASE[spellID] or 0, seen or 0, tip or 0, d and d.over or 0)
     return base > 0 and base or nil
@@ -365,6 +392,8 @@ function Priors:OwnWeaponHit(ranged, level, sheetOnly, magic, wand)
     return hit, conf
 end
 
+Priors.WEAPON_MOB_MIN = 2 -- fights on one mob name before its own weapon % replaces the level band's
+
 function Priors:OwnWeaponHitPhys(ranged, level, sheetOnly, wand)
     local S, lo, hi = ns.Secret, nil, nil
     if ranged and UnitRangedDamage then
@@ -391,7 +420,14 @@ function Priors:OwnWeaponHitPhys(ranged, level, sheetOnly, wand)
     local factor = (not wand and level) and ns.Mitigation:MobArmorFactor(level) or 1
     local band = self.WeaponBand(level)
     local mean, n
-    if band then mean, n = ns.Samples:Mean("myweappct:" .. key .. ":" .. band, ns.db.sampleWindow) end
+    -- this mob's own armor (learned per name once it has 2 fights): our target only
+    if not wand and level and ns.Mitigation:VictimKind("target") == "npc" then
+        local mob = ns.Secret.Str(UnitName("target"))
+        local mm, mn = nil, 0
+        if mob then mm, mn = ns.Samples:Mean("myweapmob:" .. key .. ":" .. mob, ns.db.sampleWindow) end
+        if mm and mn >= self.WEAPON_MOB_MIN then mean, n = mm, mn end
+    end
+    if not mean and band then mean, n = ns.Samples:Mean("myweappct:" .. key .. ":" .. band, ns.db.sampleWindow) end
     if not mean and level then
         -- no data at this mob level: what real hits did RELATIVE to the armor curve at the levels they were
         -- learned at, x this level's armor (user 12-07: a hunter's hits on level 0-4 mobs, 107% of the sheet,

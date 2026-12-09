@@ -5,7 +5,7 @@
 --     (UNCONFIRMED): stacks counted per target from our Frostbolts / Ice Lances landing, used up by Cone of Cold,
 --     which is predicted x (1 + 20% x stacks) + 7% x stacks x Frost spell power. Stack lifetime 15 s (Classic,
 --     UNCONFIRMED).
---   Ignite: below (an Exceptions entry). Arcane Blast stacks and "% of max mana" bonuses: the tooltip moves with
+--   Ignite: below (OnCrit: our fire crits start it). Arcane Blast stacks and "% of max mana" bonuses: the tooltip moves with
 --   them (Priors re-reads it every second). Arcane Missiles procs: the channel logic (Track/Casts).
 local _, ns = ...
 
@@ -33,7 +33,7 @@ local APPLIERS = { Frostbolt = true, ["Ice Lance"] = true }
 local chill = {} -- [unit key] = { stacks, untilT }
 
 -- talents this module reads (Classes:Talent; checked against the talent trees below by the tests)
-M.TALENTS = { "Winter's Chill" }
+M.TALENTS = { "Winter's Chill", "Ignite" }
 
 local function hasWintersChill() return ns.Classes:Talent("Winter's Chill") > 0 end
 
@@ -74,34 +74,23 @@ ns:On("PLAYER_REGEN_ENABLED", function() wipe(chill) end)
 
 function M:Reset() wipe(chill) end
 
------------------------------------------------------------------- Ignite (talent effect: Model/Exceptions.lua runs it)
--- Ignite (fire mage talent, node 105794, spell 11119 for every rank): a fire spell crit adds a DoT for
--- rank x 8% of the spell's damage over 4 s (Wowhead Forever data, reference/forever/classes/Mage.md).
--- Rank from the talent node; when that can't be read, assume 5/5. Crits can't be seen before they happen, so while a fire spell is cast
--- or in flight at the target this shows the EXPECTED Ignite: hit x crit chance x 1.5 x rank x 8%.
+------------------------------------------------------------------ Ignite (Fire talent)
+-- "Your critical strikes from Fire damage spells cause the target to burn for an additional 8% (per rank) of your
+-- spell's damage over 4 sec." Our fire spell's crit is seen (Track/Crits: readable CRITICAL on the target at its
+-- landing) -> an Ignite DoT on the target = the crit (hit x 1.5) x rank x 8%, ticking every 2 s (Classic). A new
+-- crit while one burns adds to what is left and restarts it (Classic rolling Ignite, UNCONFIRMED on Forever).
 
-local PER_RANK, CRIT_MULT = 0.08, 1.5
+local IGNITE_ID, PER_RANK, SPELL_CRIT, IGNITE_SECS, IGNITE_TICK = 11119, 0.08, 1.5, 4, 2
 
-ns.Exceptions:Define({
-    id = "ignite", name = "Ignite", class = "MAGE",
-    node = 105794, maxRank = 5, tree = "Fire", level = 15,
-    spells = { 11119, "Ignite" },
-    Collect = function(_, unit, _, out, rank)
-        if unit ~= "target" then return end
-        local crit = ns.Exceptions:Stat("critFire", function() return GetSpellCritChance and GetSpellCritChance(3) end)
-        if not crit or crit <= 0 then return end
-        for _, rec in ns.Casts:Pending() do
-            if rec.unit == "player" and rec.spellID and rec.targetsTarget ~= false
-                and ns.Priors:SchoolOf(rec.spellID) == "Fire" then
-                local hit = ns.Samples:Expected("my:" .. rec.spellID, ns.Priors:ForOwnSpell(rec.spellID) or 0)
-                hit = hit * ns.Priors:DirectShare(rec.spellID) * ns.Mitigation:OwnHitFactor(rec.spellID, "target")
-                local amount = hit * (crit / 100) * CRIT_MULT * PER_RANK * rank
-                local c = ns.db.colors.myDot
-                ns.Estimator:Segment(out, amount, 0.3, "dot", "Ignite (expected)", c.r, c.g * 0.6, c.b, c.a * 0.7, nil, amount / 4)
-            end
-        end
-    end,
-})
+function M:OnCrit(kind, id)
+    if kind ~= "spell" or ns.Priors:SchoolOf(id) ~= "Fire" then return end
+    local rank = ns.Classes:Talent("Ignite")
+    if rank <= 0 then return end
+    local hit = ns.OwnSpellEstimate(id, "target")
+    if not hit or hit <= 0 then return end
+    local crit = hit * ns.Priors:DirectShare(id) * SPELL_CRIT
+    ns.OwnDots:AddEffect(IGNITE_ID, "Ignite", crit * PER_RANK * rank, IGNITE_SECS, IGNITE_TICK, true)
+end
 
 -- BEGIN GENERATED talent trees (tools/spec/talenttrees.lua from reference/forever, don't hand-edit)
 -- luacheck: push ignore 631

@@ -37,6 +37,7 @@ Track\OwnDots.lua
 Track\OwnHots.lua
 Track\Misses.lua
 Track\Swing.lua
+Track\Crits.lua
 Track\AuraDelta.lua
 Track\Ticks.lua
 Track\Inspect.lua

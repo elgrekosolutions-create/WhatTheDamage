@@ -2,7 +2,7 @@
 -- Starter data for new users: added to WhatTheDamageDB only for keys the user has not learned yet.
 local _, ns = ...
 ns.Seed = {
-    version = 1796772716,
+    version = 1796783706,
     samples = {
         ["cast:name:Ados"] = { ring = { 200 }, name = "Enemy cast", src = "Ados", kind = "enemycast" },
         ["cast:name:Balgaras the Foul"] = { ring = { 175 }, name = "Enemy cast", src = "Balgaras the Foul", kind = "enemycast" },

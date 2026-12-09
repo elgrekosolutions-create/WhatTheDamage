@@ -12,6 +12,7 @@
 local _, ns = ...
 
 local S = {}
+local noteBolt -- Lightning Overload (below)
 ns.Shaman = S
 
 -- What we assume about any player of this class (enemies, allies, us) when nothing better is known.
@@ -83,6 +84,7 @@ function S:MeleeBonus(unit)
 end
 
 function S:OnCastLanded(rec)
+    noteBolt(rec)
     local name = imbueOf(ns.Util.SpellName(rec.spellID))
     if not name then return end
     local st = state()
@@ -114,7 +116,92 @@ function S:LearnMeter(sname, _, amount)
     return true
 end
 
-function S:Reset() wipe(state()) end
+------------------------------------------------------------------ Lightning Overload (Elemental)
+-- "Gives your Lightning Bolt and Chain Lightning spells a 10% (per rank) chance to cast a second, similar spell on the
+-- same target at no additional cost that causes half damage." A second, faded bar ("Overload 30%") = half the bolt,
+-- drawn while the bolt is cast / flies. Once the bolt is due to land we watch the target for OVERLOAD_WAIT + the
+-- measured result window: a second target hit (UNIT_COMBAT), or an instant SUCCEEDED of the same spell (the proc's
+-- own cast, UNCONFIRMED whether Forever sends one) = it overloaded; none = the bar is deleted right then. Both
+-- outcomes are logged ("overload seen / none") so the window and proc rate can be checked in game logs.
+
+S.TALENTS = { "Lightning Overload" }
+
+local OVERLOAD = { ["Lightning Bolt"] = true, ["Chain Lightning"] = true }
+local OVERLOAD_PER_RANK, OVERLOAD_SHARE, OVERLOAD_WAIT, EARLY = 0.10, 0.5, 0.4, 0.3
+local watches = {} -- bolts that landed: { id, name, land, untilT, hits }
+
+local function overloadChance() return ns.Classes:Talent("Lightning Overload") * OVERLOAD_PER_RANK end
+
+local function confirm(i, why)
+    local w = table.remove(watches, i)
+    ns.Log:Info("cast", "overload seen", w.name, why, string.format("%+.2fs after landing", GetTime() - w.land))
+end
+
+function S:OnTargetCombat(action, hand)
+    if hand or not action then return end
+    local now = GetTime()
+    for i = #watches, 1, -1 do
+        local w = watches[i]
+        if now >= w.land - EARLY and now <= w.untilT then
+            w.hits = w.hits + 1
+            if w.hits >= 2 then confirm(i, "(second target hit)") end
+            return
+        end
+    end
+end
+
+noteBolt = function(rec)
+    local name = ns.Util.SpellName(rec.spellID)
+    if not (name and OVERLOAD[name]) or overloadChance() <= 0 then return end
+    -- an instant bolt of the same name while one is being watched = the proc's own cast
+    if rec.instant then
+        for i = #watches, 1, -1 do
+            if watches[i].name == name then confirm(i, "(its own cast)"); return end
+        end
+        return
+    end
+    if rec.targetsTarget ~= true then return end
+    local land = GetTime() + ns.Timing:Flight(rec)
+    watches[#watches + 1] = { id = rec.spellID, name = name, land = land, hits = 0,
+        untilT = land + OVERLOAD_WAIT + ns.Timing:Window("spell:result") }
+end
+
+local fake = { unit = "player", friendly = true }
+local function overloadSeg(out, id, chance)
+    local hit = ns.OwnSpellEstimate(id, "target")
+    if not hit or hit <= 0 then return end
+    fake.spellID = id
+    local r, g, b, a, icon = ns.Colors:ForCast(fake)
+    local seg = ns.Estimator:Segment(out, hit * OVERLOAD_SHARE, chance, "outgoing",
+        string.format("Overload (%d%%)", chance * 100 + 0.5), r, g, b, a * 0.45, icon)
+    if seg then seg.col = "casts" end
+end
+
+function S:Collect(unit, _, out)
+    if unit ~= "target" or not ns.Show("player", "casts") then return end
+    local chance = overloadChance()
+    if chance <= 0 then return end
+    local now = GetTime()
+    for _, rec in ns.Casts:Pending() do
+        if rec.unit == "player" and rec.spellID and rec.targetsTarget ~= false
+            and OVERLOAD[ns.Util.SpellName(rec.spellID) or ""] and not rec.landedT then
+            overloadSeg(out, rec.spellID, chance)
+        end
+    end
+    for i = #watches, 1, -1 do
+        local w = watches[i]
+        if now > w.untilT then
+            table.remove(watches, i)
+            ns.Log:Info("cast", "overload none", w.name, "hits=" .. w.hits)
+        else
+            overloadSeg(out, w.id, chance)
+        end
+    end
+end
+
+ns:On("PLAYER_TARGET_CHANGED", function() wipe(watches) end)
+
+function S:Reset() wipe(state()); wipe(watches) end
 
 -- BEGIN GENERATED talent trees (tools/spec/talenttrees.lua from reference/forever, don't hand-edit)
 -- luacheck: push ignore 631
@@ -193,7 +280,7 @@ ns.Classes:SetData("SHAMAN", "talentMods", {
     { talent = "Trial by Fire", node = 104764, tree = 1, level = 25, max = 2, mods = { { k = "dmg", pct = 20, spells = { "Fire Nova" } } } },
     { talent = "Call of Thunder", node = 104760, tree = 1, level = 30, max = 1, mods = { { k = "crit", pct = 5, spells = { "Lightning Bolt", "Chain Lightning" } } } },
     { talent = "Ancestral Knowledge", node = 104756, tree = 2, level = 10, max = 5, mods = { { k = "stat", stat = "int", pct = 10 } } },
-    { talent = "Mental Dexterity", node = 104755, tree = 2, level = 15, max = 3, mods = { { k = "power", power = "ap", from = "int", pct = 150 } } },
+    { talent = "Mental Dexterity", node = 104755, tree = 2, level = 15, max = 3, mods = { { k = "power", power = "ap", from = "int", pct = 100 } } },
     { talent = "Improved Lightning Shield", node = 104751, tree = 2, level = 15, max = 3, mods = { { k = "dmg", pct = 15, spells = { "Lightning Shield orbs" } } } },
     { talent = "Elemental Weapons", node = 104750, tree = 2, level = 20, max = 3, mods = { { k = "dmg", pct = 15, spells = { "Flametongue Weapon", "Frostbrand Weapon" } } } },
     { talent = "Toughness", node = 104746, tree = 2, level = 25, max = 5, mods = { { k = "stat", stat = "sta", pct = 10 } } },

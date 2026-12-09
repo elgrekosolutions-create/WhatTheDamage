@@ -275,6 +275,8 @@ local function learnDone(sp, fightDuration)
         local speed = ns.Swing:PetSpeed()
         if speed and fightDuration and fightDuration > 3 then
             local hits = fightDuration / speed
+            -- boosted stretches of the fight (Bestial Wrath) learned as the plain hit
+            amount = amount / (ns.Classes:Call("PetFightMult", fightDuration) or 1)
             ns.Samples:Add("mypet:melee", amount / hits, 1, { name = "Pet attack", kind = "mycast" })
             ns.Log:Info("learn", "mypet:melee", from, string.format("perHit=%.1f total=%d hits~%.1f", amount / hits, amount, hits))
         end

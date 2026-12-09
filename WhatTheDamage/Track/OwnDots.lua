@@ -224,6 +224,30 @@ local function checkSilence()
 end
 ns:On("ID_LOGIN", function() ns.Util.Ticker("owndots:silence", 0.1, checkSilence) end)
 
+--- A DoT a talent puts on our target without a cast of its own (Ignite, Deep Wounds, Lacerating Strikes):
+--- `total` damage over `over` s, a tick every `interval` s. roll = true: an active one keeps its unticked damage
+--- and restarts with the sum (Classic Ignite style), else the new one replaces it.
+function OwnDots:AddEffect(spellID, name, total, over, interval, roll)
+    if not (total and total > 0 and over and over > 0) or not UnitExists("target") then return end
+    local guid = targetGUID()
+    local plate = ns.Units:PlateOf("target")
+    local key = keyOf(guid, spellID, plate)
+    local now = GetTime()
+    local old = dots[key]
+    if roll and old and old.expires > now and old.total then
+        local n = math.max(1, math.floor(old.over / old.interval))
+        total = total + old.total * ns.Util.RemainingTicks(old.applied, old.interval, n, now) / n
+    end
+    local icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID) or nil
+    dots[key] = {
+        key = key, spellID = spellID, name = name, icon = icon, origin = "mine", effect = true,
+        castT = now, applied = now, applied0 = now, expires = now + over, over = over, total = total,
+        interval = interval or 3, landAt = now, guid = guid, plate = plate,
+    }
+    ns.Log:Debug("owndot", "effect", name, string.format("%.0f over %ds", total, over))
+    return dots[key]
+end
+
 --- Our DoT was removed early (seen by AuraDelta: dispel / purge / death of the effect).
 function OwnDots:Remove(key, why) store:Remove(key, why) end
 

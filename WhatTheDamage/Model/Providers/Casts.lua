@@ -178,6 +178,8 @@ local function estimate(rec, unit)
         -- time). Once it lands the DoT segment (OwnDots) takes over, so only the direct part stays in flight.
         -- direct part only, also while casting: the DoT segment (OwnDots) appears when it lands
         -- (user 12-06: Immolate's cast showed direct + DoT and looked like far too much direct damage)
+        -- class buffs on our damage for a while (Warlock: Shadow and Flame after Conflagrate)
+        perCast = perCast * ns.Classes:SpellMult(rec.spellID, unit)
         return perCast * ns.Priors:DirectShare(rec.spellID), conf
     end
     -- Prior, best first:

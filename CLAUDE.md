@@ -294,7 +294,8 @@ directory. CurseForge/Wago pick it automatically.
   rage/energy into N" excess, resource read before the drop, `myfin:<id>`; Rogue/Druid/Warrior modules inherit it
   via `setmetatable(__index = ns.Finishers)`), `Classes:Consume(tracker, unit, match)` (drop our DoTs/HoTs a spell
   eats), `Classes.UnitKey`, `Classes.SpellPower(school)`, hooks `OnCastLanded(rec)` (ID_CAST_LANDED) and
-  `HealEstimate(id, unit)` (AbilityTooltip Tip:Heal). Druid: Swiftmend (heal = the HoT's whole total; does NOT consume it on Forever despite the tooltip, user 12-08).
+  `HealEstimate(id, unit)` (AbilityTooltip Tip:Heal). Warlock: Shadow and Flame +4%/rank Shadow (after Conflagrate) / Fire (after Shadowburn) for 20 s via the
+  `SpellMult(id, unit)` hook (own direct estimates + DoT ticks). Druid: Swiftmend (heal = the HoT's whole total; does NOT consume it on Forever despite the tooltip, user 12-08).
   Warrior: Execute. Warlock: Conflagrate eats Immolate unless Shadow and Flame.
   Talents in class modules: each lists the ones it reads in `mod.TALENTS` (tests: `Classes:CheckTalents` against the talent trees block: `talents[name] = { node, max, level }`); rank via `Classes:Talent(name)`: saved node
   ranks (`chars[me].talents`, ALL nodes, PlayerModel:ReadOwnTalents; read but absent = 0), else live node, else full
@@ -326,6 +327,20 @@ directory. CurseForge/Wago pick it automatically.
   "N% stored, M damage cap", else the reference formula with AP/crit), our hits on the marked target stored (direct
   casts, melee hits, own DoTs x2 as they tick), drawn as one "Death Mark" hit until the 6 s burst. Learned `mydm` =
   meter total % of predicted. Rendered tooltip wording UNCONFIRMED.
+- Crits (user 12-09): target UNIT_COMBAT flag "CRITICAL" IS readable in combat (SV 12-09: 272 lines). `Track/Crits.lua` ->
+  ID_OWN_CRIT(kind, id, hand): our swing (Swing:TargetCombat now returns the hand) or our cast due to land then
+  (cast end + Timing:Flight, result window). Class hooks OnCrit / OnTargetCombat / DotBonus / PetBonus / PetFightMult.
+  `OwnDots:AddEffect` = talent DoTs without a cast (Ignite rolls, Deep Wounds, Lacerating Strikes). Wrack = 2x tick
+  speed of Corruption/Siphon Life/Bane of Agony while channeled (channels never reach OnCastLanded: CHANNEL_START).
+  Overload: faded half bar, kept until a 2nd target hit / instant same-name cast after landing, else deleted (logs
+  "overload seen/none"). Spearing Strike mounted targets: not detectable.
+- spells.tsv + classes/*.md descriptions are built from the LIVE CLIENT tables since 12-09 (user: Wowhead's 11-03 text
+  was outdated, Wrack). `python tools/reference/apply-client.py <wago csv dir>` (tables in tools/reference/clientdata.py,
+  https://wago.tools/db2/<Table>/csv?build=<wowf build>) renders the templates: talents per rank from the rank curves
+  (TraitDefinitionEffectPoints -> CurvePoint; no curve = template x rank), abilities at level 60 (MaxLevel cap,
+  whole numbers). Originals kept as spells-wowhead-2026-11-03.tsv / classes-wowhead-2026-11-03/. Then re-run
+  tools/spec/talentmods|talenttrees|spelltrees.lua. `diff-client.py` -> client-diff.md (what changed);
+  `check-coefs.py` = SpellRanks coefficients vs client (12-09: 588 match). Re-do all of it after a client patch.
 - Our DoTs/HoTs share one store (`Track/OwnEffects.lua`): trackers only define who an effect is on (`isOn`).
 
 ## Timing (user 12-07: measured, never guessed)

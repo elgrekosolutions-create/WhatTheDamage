@@ -10,7 +10,8 @@ local SCHOOLS = { "Holy", "Fire", "Nature", "Frost", "Shadow", "Arcane" }
 -- damage abilities no talent names (checked by hand against the trees; tree index in the reference's order)
 local MANUAL = {
     Druid = { Rip = 2, Ravage = 2, ["Tiger's Fury"] = 2, Cower = 2, Prowl = 2, Dash = 2, Hurricane = 1, ["Faerie Fire"] = 1 },
-    Hunter = { ["Raptor Strike"] = 3, Lacerate = 3, Disengage = 3, ["Frost Trap"] = 3 },
+    Hunter = { ["Raptor Strike"] = 3, Lacerate = 3, Disengage = 3, ["Frost Trap"] = 3,
+        ["Aimed Shot"] = 2, ["Multi-Shot"] = 2 }, -- Survival's Strider Kick text names them too (client 12-09),
     Warlock = { ["Soul Fire"] = 3, ["Create Firestone"] = 3, ["Create Spellstone"] = 3, ["Curse of the Elements"] = 1,
         ["Curse of Recklessness"] = 1, ["Curse of Tongues"] = 1 },
     Priest = { Starshards = 1 },

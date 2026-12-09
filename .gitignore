@@ -54,3 +54,7 @@ reference/forever/raw/sshillyer-*
 reference/forever/classes/
 reference/forever/spells.tsv
 reference/forever/spell-speeds.tsv
+reference/forever/spells-wowhead-*.tsv
+reference/forever/classes-wowhead-*/
+reference/forever/client-diff.md
+__pycache__/

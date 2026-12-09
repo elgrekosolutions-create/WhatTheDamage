@@ -29,7 +29,10 @@ ns.Estimator:Register({
             local ticks = ns.Util.RemainingTicks(d.applied, interval, totalTicks, ctx.now)
             -- perTick = the average tick; ramping DoTs (Agony) weigh the ticks left (Priors tick shape)
             local amount = perTick * totalTicks * ns.Priors:RemainingShare(d.spellID, ticks, totalTicks)
-            local rate = perTick / interval
+            -- class effects on the ticks still to come (Warlock: Wrack makes Shadow DoTs hit 10% harder)
+            local bonus = ns.Classes:DotBonus(d, ticks) * ns.Classes:SpellMult(d.spellID, unit)
+            amount = amount * bonus
+            local rate = perTick / interval * bonus
             if ticks > 0 then rate = rate * ns.Priors:TickWeight(d.spellID, totalTicks - ticks + 1, totalTicks) end
             local r, g, b, a, icon = ns.Colors:ForDot(d)
             local seg = ns.Estimator:Segment(out, amount, conf, "dot:mine", d.name, r, g, b, a, icon, rate)

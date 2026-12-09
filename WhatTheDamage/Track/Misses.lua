@@ -34,7 +34,12 @@ local function onCombat(unit, action, flagText, amount)
             "amount=" .. S.Describe(amount), "combat=" .. tostring(InCombatLockdown()))
     end
     action = S.Str(action)
-    if unit == "target" and ns.Swing then ns.Swing:TargetCombat(action) end
+    if unit == "target" then
+        -- the hand of ours this hit was (nil = not our swing); a readable CRITICAL -> Track/Crits (Ignite, Deep Wounds)
+        local hand = ns.Swing and ns.Swing:TargetCombat(action)
+        if action == "WOUND" and S.Str(flagText) == "CRITICAL" then ns.Crits:Target(hand) end
+        ns:Fire("ID_TARGET_COMBAT", action, hand) -- class modules (Shaman: Overload's second hit)
+    end
     if unit == "player" and InCombatLockdown() then
         local f = Misses.fight
         if not action then f.unreadable = f.unreadable + 1

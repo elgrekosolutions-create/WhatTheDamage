@@ -13,6 +13,12 @@
 --   Collect(unit, ctx, out)                          draw class effects on `unit` like a provider (Rogue: Death Mark)
 --   OnCastLanded(rec)                                our cast landed (Track/Casts ID_CAST_LANDED): consume effects...
 --   HealEstimate(id, unit) -> amount, conf | nil     our heal `id` on `unit` when the tooltip can't say (Swiftmend)
+--   OnCrit(kind, id, hand)                           one of our hits on the target crit (Track/Crits; kind melee|spell)
+--   OnTargetCombat(action, hand)                     any target UNIT_COMBAT (hand = our swing it was, else nil)
+--   DotBonus(d, ticksLeft) -> multiplier             our DoT `d`'s remaining ticks (Warlock: Wrack +10% Shadow)
+--   SpellMult(id, unit) -> multiplier                our spell `id`'s damage now (Warlock: Shadow and Flame); also DoT ticks
+--   PetBonus() -> multiplier                         our pet's hits now (Hunter: Bestial Wrath)
+--   PetFightMult(fightSecs) -> multiplier            average pet multiplier over the last fight (pet learning)
 --   Refresh()                                      out of combat: re-read state (buffs) while readable
 --   Reset()                                          tests
 local _, ns = ...
@@ -147,6 +153,12 @@ end)
 -- tracking layer events (Track/Swing fires them; it doesn't know the class modules)
 ns:On("ID_STATE_READABLE", function() Classes:Call("Refresh") end)
 ns:On("ID_MELEE_HIT", function() Classes:Call("OnMeleeHit") end)
+ns:On("ID_OWN_CRIT", function(kind, id, hand) Classes:Call("OnCrit", kind, id, hand) end)
+ns:On("ID_TARGET_COMBAT", function(action, hand) Classes:Call("OnTargetCombat", action, hand) end)
+
+function Classes:DotBonus(d, ticksLeft) return self:Call("DotBonus", d, ticksLeft) or 1 end
+function Classes:SpellMult(id, unit) return self:Call("SpellMult", id, unit) or 1 end
+function Classes:PetBonus() return self:Call("PetBonus") or 1 end
 
 -- class effects drawn on bars (Rogue: Death Mark's burst)
 ns.Estimator:Register({

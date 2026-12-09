@@ -21,6 +21,38 @@ W.PROFILE = {
     },
 }
 
+-- talents this module reads (Classes:Talent; checked against the talent trees below by the tests)
+W.TALENTS = { "Deep Wounds", "Spearing Strike" }
+
+-- Deep Wounds (Arms): "Your critical strikes cause your opponent to Bleed, dealing 20% (per rank) of your melee
+-- weapon's average damage over 12 sec." Any melee crit of ours (auto swing or weapon strike, Track/Crits) starts it:
+-- the character-sheet weapon hit x rank x 20%, ticking every 3 s (Classic). A new crit restarts it with a fresh
+-- total (Classic: no stacking; UNCONFIRMED on Forever). Bleeds ignore armor: the sheet hit, not the armored one.
+local DW_ID, DW_PER_RANK, DW_SECS, DW_TICK = 12834, 0.2, 12, 3
+
+function W:OnCrit(kind)
+    if kind ~= "melee" then return end
+    local rank = ns.Classes:Talent("Deep Wounds")
+    if rank <= 0 then return end
+    local avg = ns.Priors:SheetWeaponHit(false)
+    if avg and avg > 0 then ns.OwnDots:AddEffect(DW_ID, "Deep Wounds", avg * DW_PER_RANK * rank, DW_SECS, DW_TICK) end
+end
+
+-- Spearing Strike (Arms): "75% weapon damage. Deals an additional 75% weapon damage against Giants, Dragonkin, and
+-- mounted targets." Creature type from UnitCreatureType (English names; readability in combat UNCONFIRMED). Mounted
+-- targets: not detectable (enemy auras / mount state are unreadable), so only Giants and Dragonkin get the bonus.
+local SPEAR_EXTRA = 0.75
+local SPEAR_TYPES = { Giant = true, Dragonkin = true }
+
+function W:SpellBonus(id, unit)
+    if ns.Util.SpellName(id) ~= "Spearing Strike" or not unit or unit == "player" then return 0 end
+    local ctype = UnitCreatureType and ns.Secret.Str(UnitCreatureType(unit))
+    if not (ctype and SPEAR_TYPES[ctype]) then return 0 end
+    local lvl = ns.Secret.Num(UnitLevel(unit))
+    local w = ns.Priors:OwnWeaponHit(false, lvl)
+    return w and w * SPEAR_EXTRA * ns.Mitigation:OwnHitFactor(id, unit) or 0
+end
+
 -- BEGIN GENERATED talent trees (tools/spec/talenttrees.lua from reference/forever, don't hand-edit)
 -- luacheck: push ignore 631
 -- Talent trees in the game's order: { name, role, nodes = { nodeID... }, talents = { [name] = { node, max,

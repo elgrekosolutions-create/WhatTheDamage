@@ -417,6 +417,146 @@ scenarios["class modules: Execute rage, Swiftmend, Conflagrate, Stings, imbues, 
     finish("classmods", M)
 end
 
+scenarios["talent mechanics: Ignite, Deep Wounds, Bestial Wrath, Lacerating Strikes, Wrack, Overload, Spearing Strike (user 12-09)"] = function()
+    local M, ns = setup()
+    local me = ns.Util.FullName("player")
+    local function talents(cls, list)
+        M.units.player.class = cls
+        local t = {}
+        for name, rank in pairs(list) do t[select(3, ns.Classes.FindTalent(cls, name)).node] = rank end
+        ns.store.chars[me] = { talents = t }
+    end
+    local function dot(name)
+        for _, d in ipairs(ns.OwnDots:On("target")) do if d.name == name then return d end end
+    end
+    local function clearDots() for _, d in ipairs(ns.OwnDots:On("target")) do ns.OwnDots:Remove(d.key, "test") end end
+    local oldDamage = UnitDamage
+    UnitDamage = function() return 90, 110, 0, 0, 0, 0, 1 end
+    M.setTarget("nameplate1"); M.units.player.target = "nameplate1"; M.setCombat(true)
+    -- Mage: a Fire Blast crit (readable CRITICAL on the target as it lands) starts Ignite = crit x 5 ranks x 8%
+    talents("MAGE", { Ignite = 5 })
+    M.spellNames[2136] = "Fire Blast"; M.harmfulSpells = M.harmfulSpells or {}
+    M.descriptions[2136] = "Blasts the enemy for 100 Fire damage."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 2136); M.advance(0.05)
+    check(not dot("Ignite"), "no crit, no Ignite")
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 100); M.advance(0.5)
+    check(not dot("Ignite"), "a plain hit starts no Ignite")
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 2136); M.advance(0.05)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "CRITICAL", 150); M.advance(0.05)
+    local ig = dot("Ignite")
+    local hit = ns.OwnSpellEstimate(2136, "target")
+    check(ig and math.abs(ig.total - hit * 1.5 * 0.4) < 1 and ig.over == 4,
+        string.format("Ignite = %.0f x 1.5 x 40%%, got %s", hit or 0, tostring(ig and ig.total)))
+    local before = ig and ig.total or 0
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 2136); M.advance(0.05)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "CRITICAL", 150); M.advance(0.05)
+    check(dot("Ignite") and dot("Ignite").total > before * 1.5, "a second crit rolls into the burning Ignite")
+    local seg
+    for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Ignite" then seg = s end end
+    check(seg and seg.amount > 0, "Ignite drawn on the target")
+    clearDots()
+    talents("MAGE", {})
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 2136); M.advance(0.05)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "CRITICAL", 150); M.advance(0.05)
+    check(not dot("Ignite"), "no Ignite talent: crits start nothing")
+    -- Warrior: our auto swing crits -> Deep Wounds = sheet weapon hit (100) x 3 ranks x 20% over 12 s
+    talents("WARRIOR", { ["Deep Wounds"] = 3 })
+    ns.Swing:_Reset()
+    M.fire("PLAYER_ENTER_COMBAT"); M.advance(0.1)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "CRITICAL", 150); M.advance(0.05)
+    local dw = dot("Deep Wounds")
+    check(dw and math.abs(dw.total - 60) < 1 and dw.over == 12, "Deep Wounds 60 over 12 s, got " .. tostring(dw and dw.total))
+    clearDots()
+    -- Spearing Strike: +75% weapon damage on Giants / Dragonkin only
+    M.spellNames[1310222] = "Spearing Strike"
+    M.descriptions[1310222] = "A brutal attack that deals 75% weapon damage. Deals an additional 75% weapon damage against Giants, Dragonkin, and mounted targets."
+    local oldType = UnitCreatureType
+    UnitCreatureType = function() return "Beast" end
+    local beast = ns.OwnSpellEstimate(1310222, "target")
+    UnitCreatureType = function() return "Giant" end
+    local giant = ns.OwnSpellEstimate(1310222, "target")
+    local extra = ns.Priors:OwnWeaponHit(false, ns.Secret.Num(UnitLevel("target"))) * 0.75 * ns.Mitigation:OwnHitFactor(1310222, "target")
+    check(beast and giant and math.abs(giant - beast - extra) < 0.5, string.format("Spearing Strike vs Giant: +75%% weapon: %s -> %s", tostring(beast), tostring(giant)))
+    UnitCreatureType = oldType
+    -- Hunter: Bestial Wrath = pet hits x1.5 for 18 s; the pet's learned hit divides the boosted share out
+    talents("HUNTER", { ["Lacerating Strikes"] = 1, ["Bestial Wrath"] = 1 })
+    M.spellNames[19574] = "Bestial Wrath"
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 19574); M.advance(0.1)
+    check(ns.Classes:PetBonus() == 1.5, "Bestial Wrath: pet x1.5")
+    M.advance(18)
+    check(ns.Classes:PetBonus() == 1, "Bestial Wrath over after 18 s")
+    M.setCombat(false)
+    local mult = ns.Classes:Call("PetFightMult", 36)
+    check(mult and math.abs(mult - 1.25) < 0.01, "18 of 36 s boosted: pet total / 1.25, got " .. tostring(mult))
+    M.advance(6); M.setCombat(true)
+    check(ns.Classes:Call("PetFightMult", 36) == 1, "new fight: no Bestial Wrath yet")
+    -- Lacerating Strikes: Mongoose Bite adds a bleed of 40% of the bite over 21 s
+    M.spellNames[1495] = "Mongoose Bite"
+    M.descriptions[1495] = "Attack the enemy for 100 damage."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 1495); M.advance(0.1)
+    local ls = dot("Lacerating Strikes")
+    local bite = ns.OwnSpellEstimate(1495, "target")
+    check(ls and math.abs(ls.total - bite * 0.4) < 1 and ls.over == 21, "Lacerating Strikes = 40% of the bite, got " .. tostring(ls and ls.total))
+    clearDots()
+    -- Warlock: Wrack makes our Corruption's ticks inside its 6 s hit 10% harder
+    talents("WARLOCK", { Wrack = 1 })
+    M.spellNames[172] = "Corruption"; M.spellNames[1316697] = "Wrack"
+    M.descriptions[172] = "Corrupts the target, causing 180 Shadow damage over 18 sec."
+    M.descriptions[1316697] = "Tears the target apart from within, inflicting 86 Shadow damage every 1 sec and increasing the damage they take from your other Shadow damage over time effects by 10% for 6 sec."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 172); M.advance(0.5)
+    local function corr()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label == "Corruption" then return s.amount end end
+    end
+    local plainC = corr()
+    M.fire("UNIT_SPELLCAST_CHANNEL_START", "player", "g", 1316697); M.advance(0.1)
+    local wracked = corr()
+    -- the ticks still to come inside Wrack's 6 s tick twice
+    local cd = dot("Corruption")
+    local n = math.floor(cd.over / cd.interval)
+    local left = ns.Util.RemainingTicks(cd.applied, cd.interval, n, GetTime())
+    local inside = 0
+    for k = n - left + 1, n do if cd.applied + k * cd.interval <= GetTime() + 5.9 then inside = inside + 1 end end
+    check(inside > 0 and plainC and wracked and math.abs(wracked / plainC - (left + inside) / left) < 0.01,
+        string.format("Wrack: Corruption %s -> %s", tostring(plainC), tostring(wracked)))
+    M.fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "g", 1316697); M.advance(0.1)
+    check(math.abs(corr() / plainC - 1) < 0.001, "Wrack channel stopped: no bonus")
+    -- Shadow and Flame 5/5: a Conflagrate hit = Shadow damage +20% for 20 s (Corruption's ticks too)
+    talents("WARLOCK", { Wrack = 1, ["Shadow and Flame"] = 5 })
+    M.spellNames[17962] = "Conflagrate"
+    M.descriptions[17962] = "Ignites a target that is already afflicted by your Immolate spell, dealing 113 to 142 Fire damage and consuming your Immolate effect."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 17962); M.advance(0.1)
+    check(math.abs(corr() / plainC - 1.2) < 0.01, "Shadow and Flame: Corruption x1.2 after Conflagrate, got " .. corr() / plainC)
+    M.advance(20)
+    check(not corr() or math.abs(corr() / plainC - 1.2) > 0.01, "Shadow and Flame over after 20 s")
+    clearDots()
+    -- Shaman: Lightning Overload = a faded half bolt; kept if a second target hit follows the landing, else deleted
+    talents("SHAMAN", { ["Lightning Overload"] = 3 })
+    M.fire("PLAYER_LEAVE_COMBAT") -- no auto-attack: target hits aren't our swings
+    M.spellNames[403] = "Lightning Bolt"
+    M.descriptions[403] = "Casts a bolt of lightning at the target for 100 Nature damage."
+    local function overload()
+        for _, s in ipairs(ns.Estimator:Predict("target")) do if s.label and s.label:find("^Overload") then return s end end
+    end
+    M.startCast("player", 403, "Lightning Bolt", 2.0, "nameplate1"); M.advance(0.5)
+    local ov = overload()
+    local bolt = ns.OwnSpellEstimate(403, "target")
+    check(ov and math.abs(ov.amount - bolt * 0.5) < 1 and ov.label == "Overload (30%)", "Overload bar = half the bolt while casting")
+    M.advance(1.5); M.finishCast("player")
+    check(overload(), "Overload bar while the bolt flies")
+    M.advance(3)
+    check(not overload(), "no second hit after the landing: Overload bar deleted")
+    M.startCast("player", 403, "Lightning Bolt", 2.0, "nameplate1"); M.advance(2); M.finishCast("player")
+    local land = ns.Timing:Flight({ unit = "player", spellID = 403 })
+    M.advance(land)
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 100); M.advance(0.05)
+    check(overload(), "one hit = the bolt: Overload still pending")
+    M.fire("UNIT_COMBAT", "target", "WOUND", "", 50); M.advance(0.05)
+    check(not overload(), "second target hit: overload seen, bar used up")
+    UnitDamage = oldDamage
+    ns.store.chars[me] = nil
+    finish("talentmech", M)
+end
+
 scenarios["players: ally next hit on their mob, enemy player next hit on the groupmate they target"] = function()
     local M, ns = setup({ secret = true })
     M.grouped, M.groupSize = true, 2

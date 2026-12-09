@@ -26,7 +26,7 @@ L.PROFILE = {
 }
 
 -- talents this module reads (Classes:Talent; checked against the talent trees below by the tests)
-L.TALENTS = { "Conflagrate", "Shadow and Flame" }
+L.TALENTS = { "Conflagrate", "Shadow and Flame", "Wrack" }
 
 -- spell that consumes -> our DoT it consumes (names: Forever has several ranks of each)
 L.CONSUMES = { Conflagrate = "Immolate" }
@@ -38,7 +38,58 @@ function L:KeepsImmolate()
     return rank > 0 and rank / (t and t.max or 1) or 0
 end
 
+-- Wrack (Affliction channel, 6 s): while we channel it, our Corruption, Siphon Life and Bane of Agony on that target
+-- tick 100% faster without getting shorter, so every tick slot inside the channel deals two ticks (Wowhead /
+-- Mobalytics Forever guides 12-09; spells.tsv's "+10% damage taken" text is OUTDATED, user 12-09). Drawn as more
+-- damage left on those DoTs (DotBonus); their tick times on the bar are not halved. Wrack's own damage: generic.
+local WRACK_SPEED, WRACK_SECS = 2, 6
+local WRACKED = { Corruption = true, ["Siphon Life"] = true, ["Bane of Agony"] = true, ["Curse of Agony"] = true }
+local wrack -- { guid, plate, untilT }
+
+-- channels never reach OnCastLanded (Track/Casts handles their ticks): start on our channel start
+ns:On("UNIT_SPELLCAST_CHANNEL_START", function(unit, _, spellID)
+    if unit ~= "player" or ns.Util.SpellName(ns.Secret.Num(spellID)) ~= "Wrack" then return end
+    wrack = { guid = ns.Secret.Str(UnitGUID("target")), plate = ns.Units:PlateOf("target"), untilT = GetTime() + WRACK_SECS }
+end)
+
+ns:On("UNIT_SPELLCAST_CHANNEL_STOP", function(unit)
+    if unit == "player" and wrack then wrack.untilT = math.min(wrack.untilT, GetTime()) end
+end)
+
+local function wrackOn(d)
+    if not wrack or wrack.untilT <= GetTime() then return false end
+    if wrack.guid and d.guid then return wrack.guid == d.guid end
+    return wrack.plate ~= nil and wrack.plate == d.plate
+end
+
+function L:DotBonus(d, ticksLeft)
+    if not ticksLeft or ticksLeft <= 0 or not WRACKED[ns.Util.SpellName(d.spellID) or ""] or not wrackOn(d) then return 1 end
+    local total = math.max(1, math.floor(d.over / d.interval))
+    local inside = 0
+    for k = total - ticksLeft + 1, total do
+        if d.applied + k * d.interval <= wrack.untilT then inside = inside + 1 end
+    end
+    return 1 + (WRACK_SPEED - 1) * inside / ticksLeft
+end
+
+-- Shadow and Flame (Destruction, client 12-09): "Hitting an enemy with Conflagrate increases all Shadow damage you
+-- deal by 4% (per rank) for 20 sec, and hitting an enemy with Shadowburn increases all Fire damage you deal by 4% for
+-- 20 sec." Started when our cast lands (a miss still starts it: rare, UNCONFIRMED). Whether the game's tooltips
+-- already include the buff is UNCONFIRMED (if they do, this counts it twice: check myratio learning).
+local SNF_PER_RANK, SNF_SECS = 0.04, 20
+local snf = { Shadow = 0, Fire = 0 } -- buff end time per school
+
+function L:SpellMult(id)
+    local school = ns.Priors:SchoolOf(id)
+    if not (school and snf[school] and snf[school] > GetTime()) then return 1 end
+    return 1 + SNF_PER_RANK * ns.Classes:Talent("Shadow and Flame")
+end
+
 function L:OnCastLanded(rec)
+    local cname = ns.Util.SpellName(rec.spellID)
+    if (cname == "Conflagrate" or cname == "Shadowburn") and ns.Classes:Talent("Shadow and Flame") > 0 then
+        snf[cname == "Conflagrate" and "Shadow" or "Fire"] = GetTime() + SNF_SECS
+    end
     local eats = L.CONSUMES[ns.Util.SpellName(rec.spellID) or ""]
     if not eats then return end
     -- a chance below 100% can't be predicted either way: keep the DoT unless it is surely consumed

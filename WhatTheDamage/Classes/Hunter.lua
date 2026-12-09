@@ -24,10 +24,49 @@ H.PROFILE = {
 
 local function isSting(name) return name ~= nil and name:find("Sting$") ~= nil end
 
+-- talents this module reads (Classes:Talent; checked against the talent trees below by the tests)
+H.TALENTS = { "Bestial Wrath", "Lacerating Strikes" }
+
+-- Bestial Wrath (Beast Mastery): "Send your pet into a rage causing 50% additional damage for 18 sec." Our cast ->
+-- the pet's predicted hits x1.5 until it ends; the pet's learned hit (meter total / its swings) divides the boosted
+-- share of the fight back out (PetFightMult).
+local BW_MULT, BW_SECS = 1.5, 18
+local wrathT = {}   -- this fight's Bestial Wrath cast times
+local fightEnd
+
+function H:PetBonus()
+    local t = wrathT[#wrathT]
+    return (t and GetTime() < t + BW_SECS) and BW_MULT or 1
+end
+
+function H:PetFightMult(secs)
+    if #wrathT == 0 or not secs or secs <= 0 then return 1 end
+    local stop = fightEnd or GetTime()
+    local start, boosted = stop - secs, 0
+    for _, t in ipairs(wrathT) do
+        boosted = boosted + math.max(0, math.min(stop, t + BW_SECS) - math.max(start, t))
+    end
+    return 1 + (BW_MULT - 1) * math.min(1, boosted / secs)
+end
+
+ns:On("PLAYER_REGEN_DISABLED", function() if not ns.Util.combatResumed then wipe(wrathT); fightEnd = nil end end)
+ns:On("PLAYER_REGEN_ENABLED", function() fightEnd = GetTime() end)
+
+-- Lacerating Strikes (Survival): "Your Mongoose Bite also causes the target to Bleed for damage equal to 40% of the
+-- damage done by Mongoose Bite over 21 sec" -> a DoT of 40% of the predicted bite, a tick every 3 s (UNCONFIRMED).
+local LS_ID, LS_SHARE, LS_SECS, LS_TICK = 1310533, 0.4, 21, 3
+
 function H:OnCastLanded(rec)
-    if not isSting(ns.Util.SpellName(rec.spellID)) then return end
-    ns.Classes:Consume(ns.OwnDots, rec.destTok or "target", function(name, d)
-        return isSting(name) and d.spellID ~= rec.spellID
+    local name = ns.Util.SpellName(rec.spellID)
+    if name == "Bestial Wrath" then wrathT[#wrathT + 1] = GetTime(); return end
+    if name == "Mongoose Bite" and rec.targetsTarget and ns.Classes:Talent("Lacerating Strikes") > 0 then
+        local bite = ns.OwnSpellEstimate(rec.spellID, "target")
+        if bite and bite > 0 then ns.OwnDots:AddEffect(LS_ID, "Lacerating Strikes", bite * LS_SHARE, LS_SECS, LS_TICK) end
+        return
+    end
+    if not isSting(name) then return end
+    ns.Classes:Consume(ns.OwnDots, rec.destTok or "target", function(dname, d)
+        return isSting(dname) and d.spellID ~= rec.spellID
     end, "replaced by " .. tostring(rec.name))
 end
 

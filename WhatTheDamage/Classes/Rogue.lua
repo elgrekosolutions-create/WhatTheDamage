@@ -252,7 +252,7 @@ ns.Classes:SetData("ROGUE", "talentMods", {
     { talent = "Lethality", node = 105716, tree = 1, level = 20, max = 2, mods = { { k = "critbonus", pct = 20, spells = { "Sinister Strike", "Gouge", "Backstab", "Mutilate", "Ghostly Strike", "Hemorrhage" } } } },
     { talent = "Coup de Grace", node = 105708, tree = 2, level = 10, max = 3, mods = { { k = "dmg", pct = 20, spells = { "Eviscerate" } }, { k = "dmg", pct = 20, spells = { "Death Mark" } } } },
     { talent = "Puncturing Wounds", node = 105719, tree = 2, level = 15, max = 3, mods = { { k = "crit", pct = 30, spells = { "Backstab" } } } },
-    { talent = "Aggression", node = 105730, tree = 2, level = 25, max = 3, mods = { { k = "dmg", pct = 15, spells = { "Sinister Strike", "Eviscerate" } } } },
+    { talent = "Aggression", node = 105730, tree = 2, level = 25, max = 3, mods = { { k = "dmg", pct = 30, spells = { "Sinister Strike", "Eviscerate" } } } },
     { talent = "Hack and Slash", node = 105727, tree = 2, level = 30, max = 5, mods = { { k = "crit", pct = 5, all = true } } },
     { talent = "Opportunity", node = 105760, tree = 3, level = 10, max = 5, mods = { { k = "dmg", pct = 20, spells = { "Backstab", "Garrote", "Ambush", "Mutilate" } } } },
     { talent = "Improved Ambush", node = 105749, tree = 3, level = 15, max = 3, mods = { { k = "crit", pct = 45, spells = { "Ambush" } } } },

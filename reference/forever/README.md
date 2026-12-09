@@ -3,6 +3,13 @@
 Local lookup data for designing around Forever's classes: talent trees, abilities and spell IDs.
 Rebuild the derived files with `node tools/reference/build-forever.js`.
 
+## Live client text (since 2026-12-09)
+`spells.tsv` text and the `classes/*.md` descriptions now come from the live client tables (wago.tools, product `wowf`,
+build 1.60.1.71346): `python tools/reference/apply-client.py <folder with the CSVs>` (list in
+tools/reference/clientdata.py). The Wowhead-based originals are kept as `spells-wowhead-2026-11-03.tsv` and
+`classes-wowhead-2026-11-03/`; `client-diff.md` lists what changed. Tree layout, node IDs and the Wowhead ability
+prefixes (cost, range, cast) still come from the sshillyer data.
+
 ## What's here
 - `classes/<Class>.md`: each class's three talent trees, with grid position, max rank, talent node ID, spell ID, prerequisites, level and description. Also the trained abilities, with every spell ID that has that name (the ranks), the levels they're learned at, cost, cast time, cooldown, range and roles.
 - `spells.tsv`: one row per spell ID (`id, name, class, tree, kind, rank, level, text`), about 3000 rows. Search it with grep, for example `grep -P "\tBloom\t" spells.tsv`.

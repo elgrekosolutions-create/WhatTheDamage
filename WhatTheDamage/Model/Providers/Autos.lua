@@ -36,6 +36,8 @@ ns.Estimator:Register({
         -- our pet's next hit (no swing timer for it: shown while it fights)
         if ns.Show("pet", "autos") and UnitExists("pet") and ns.Secret.Bool(UnitAffectingCombat("pet")) == true then
             local hit, n = ns.Samples:Mean("mypet:melee", ns.db.sampleWindow)
+            -- class effects on the pet's hits (Hunter: Bestial Wrath +50%)
+            hit = hit and hit * ns.Classes:PetBonus()
             if hit and n > 0 then segment(out, hit * ns.Mitigation:OwnHitFactor(6603, "target"), n / (n + 1), "Pet attack", 6603) end
         end
         if not ns.Show("player", "autos") then return end

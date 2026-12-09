@@ -173,14 +173,14 @@ function Swing:TargetCombat(action)
     if not melee.last then
         -- opening swing (auto-attack started from afar: the first hit once we reach the mob)
         sawSwing(t, true, "main")
-        return
+        return "main"
     end
     local sp = self:MeleeSpeed()
     if not sp then return end
     if osp and not off.last then
         -- the off-hand's first swing: the first hit that isn't the main hand's
         local dm = deviation(melee.last, sp, t)
-        if not dm or dm > MELEE_SYNC then sawSwing(t, true, "off") end
+        if not dm or dm > MELEE_SYNC then sawSwing(t, true, "off"); return "off" end
         return
     end
     local dm, overM = deviation(melee.last, sp, t)
@@ -190,6 +190,7 @@ function Swing:TargetCombat(action)
     if dof and dof <= MELEE_SYNC and (not bestDev or dof < bestDev) then best = "off" end
     if not best then best = overM and "main" or overO and "off" or nil end
     if best then sawSwing(t, true, best) end
+    return best
 end
 
 --- Is the target in melee range? true / false / nil (can't tell). Our on-next-swing ability's range, else Auto Attack's

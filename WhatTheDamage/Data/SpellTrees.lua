@@ -77,6 +77,7 @@ ns.SpellTrees = {
         ["Swiftmend"] = 3,
         ["Swipe"] = 2,
         ["Thick Hide"] = 2,
+        ["Thorns"] = 1,
         ["Tiger's Fury"] = 2,
         ["Tranquil Spirit"] = 3,
         ["Tranquility"] = 3,

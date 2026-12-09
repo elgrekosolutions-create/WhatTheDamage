@@ -3,6 +3,8 @@
 Newest first. Changes go under `## Unreleased` as they are made. Every deploy builds `releases/next/` from it;
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
+## Unreleased
+
 ## 1.12.0
 
 - A bolt (Arcane Wrath, Shadow Bolt...) landing together with Fire Blast, Arcane Blast or a missile is no longer left on the bar after it hit.

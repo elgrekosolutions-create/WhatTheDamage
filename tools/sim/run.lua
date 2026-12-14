@@ -1302,19 +1302,21 @@ scenarios["bolt on a mob in melee lands at once: not refused as too early for th
         r = { 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8 } } }
     M.descriptions[686] = "Causes 89 to 105 Shadow damage to the target."
     M.setTarget("nameplate1"); M.setCombat(true)
-    local function run(near)
+    local function run(near, after)
         CheckInteractDistance = function() return near end
         M.startCast("player", 686, "Shadow Bolt", 2.0, "nameplate1")
         M.advance(2.0); M.finishCast("player")
         local rec
         for _, p in ns.Casts:Pending() do if p.spellID == 686 and not p.hitT then rec = p end end
-        M.advance(0.08); M.fire("UNIT_HEALTH", "target")
+        if (after or 0.08) > 0 then M.advance(after or 0.08) end
+        M.fire("UNIT_HEALTH", "target")
         local hit = rec and rec.hitT ~= nil
         M.advance(5)
         return hit
     end
     check(run(true), "within 10 yd: the 0.08 s hit is the bolt's")
     check(not run(false), "farther: a 0.08 s hit is still someone else's")
+    check(not run(true, 0), "within 10 yd but in the same instant the cast ended: someone else's (log 12-14)")
     C_Spell.IsSpellInRange, CheckInteractDistance = oldRange, oldCID
     finish("near bolt", M)
 end
@@ -1739,6 +1741,22 @@ scenarios["devMode: a drawn bar going invisible is logged on that frame, repeats
     M.setCombat(false); M.advance(0.1)
     check(blanks("BLANK repeated: 3 times") == 1, "combat end: one summary line with the count")
     finish("blank watch", M)
+end
+
+scenarios["another nameplate leaving keeps the target's plate overlay shown (log 12-14 BLANK ghost hidden)"] = function()
+    local M, ns = setup({ secret = true })
+    M.unit("nameplate2", { name = "Other Mob", guid = "Creature-0-2", level = 20 })
+    M.descriptions[686] = "Causes 89 to 105 Shadow damage to the target."
+    M.setTarget("nameplate1"); M.setCombat(true)
+    M.startCast("player", 686, "Shadow Bolt", 3.0, "nameplate1")
+    M.advance(1)
+    local o = ns.Overlay:Get("plate:target")
+    check(o and o.ghost:IsShown(), "target plate overlay shown")
+    M.fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+    check(o.ghost:IsShown(), "another plate removed: still shown")
+    M.fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+    check(not o.ghost:IsShown(), "the target's own plate removed: hidden")
+    finish("plate removed", M)
 end
 
 scenarios["finished cast stays during projectile flight (no flicker)"] = function()

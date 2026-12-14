@@ -200,6 +200,7 @@ local tails = {}
 -- Not about cast time: hitscan spells may have a cast bar. "instant" stays reserved for 0 cast time
 -- (rec.instant = a cast with no START event). Data/SpellSpeed.lua lists them as `hitscan[id]` (user 12-07).
 local SAME_FRAME_SLACK = 0.25 -- a missile this close to its expected landing shares a cast's health change
+local NEAR_MIN_FLIGHT = 0.04 -- s: shortest believable bolt flight at point blank (measured 0.06+, log 12-09)
 local ownHitscan = {} -- our harmful hitscan spells on the target (hit at cast end): { t, name }
 
 -- does our spell deal damage at all? Counterspell / Polymorph / Fear are harmful but change no health:
@@ -785,7 +786,10 @@ local function onHealth(unit)
                 -- ...but within 10 yd a bolt lands almost at once: the 0-20 yd band's 0.78 s average refused
                 -- 0.06-0.13 s hits of Arcane Wrath on mobs in melee (log 12-09), the bolt stayed drawn until the cap
                 local tooEarly = rec.band and learnedExp and learnedExp >= 0.2 and now - rec.landedT < learnedExp * 0.4
-                if tooEarly and ns.Range:Near(unit) then
+                -- ...but not in the SAME instant the cast ended (log 12-14 12:36:40: a pet/DoT health change at
+                -- +0.00 s took a Shadow Bolt within 10 yd, its segment dropped before the bolt hit). The real
+                -- point-blank landings measured 0.06 s and more.
+                if tooEarly and ns.Range:Near(unit) and now - rec.landedT >= NEAR_MIN_FLIGHT then
                     tooEarly = false
                     if ns.db.devMode then
                         ns.Log:Info("travel", rec.name or "?", rec.spellID,

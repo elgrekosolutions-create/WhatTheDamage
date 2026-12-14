@@ -2,7 +2,7 @@
 -- Starter data for new users: added to WhatTheDamageDB only for keys the user has not learned yet.
 local _, ns = ...
 ns.Seed = {
-    version = 1797247742,
+    version = 1797248395,
     samples = {
         ["cast:name:Black Dragon Whelp"] = { ring = { 94, 100, 187, 48, 84, 63, 84, 80, 77, 138 }, name = "Enemy cast", src = "Black Dragon Whelp", kind = "enemycast" },
         ["cast:name:Blackrock Summoner"] = { ring = { 113, 257 }, name = "Enemy cast", src = "Blackrock Summoner", kind = "enemycast" },
@@ -303,6 +303,7 @@ ns.Seed = {
         ["melee:name:Putridus Shadowstalker"] = { ring = { 191 }, name = "Melee", src = "Putridus Shadowstalker", kind = "melee", classification = "elite", zone = "Maraudon", plevel = 48, armor = 1325, form = 0 },
         ["melee:name:Quilguard Champion"] = { ring = { 75, 15, 3, 7 }, name = "Melee", src = "Quilguard Champion", kind = "melee", classification = "elite", zone = "Razorfen Kraul", plevel = 32, armor = 184, form = 10298 },
         ["melee:name:Rabid Blisterpaw"] = { ring = { 86, 84 }, name = "Melee", src = "Rabid Blisterpaw", kind = "melee", classification = "normal", zone = "Tanaris", level = 48, plevel = 47, armor = 1321, form = 0 },
+        ["melee:name:Rabid Dire Wolf"] = { ring = { 23, 45, 32, 30 }, name = "Melee", src = "Rabid Dire Wolf", kind = "melee", classification = "normal", zone = "Duskwood", level = 21, plevel = 22, armor = 491, form = 0 },
         ["melee:name:Rabid Shadowhide Gnoll"] = { ring = { 51, 34 }, name = "Melee", src = "Rabid Shadowhide Gnoll", kind = "melee", classification = "normal", zone = "Redridge Mountains", level = 22, plevel = 21, armor = 306, form = 0 },
         ["melee:name:Ragged Ghoul"] = { ring = { 49, 11, 38, 6 }, name = "Melee", src = "Ragged Ghoul", kind = "melee", classification = "elite", zone = "Ruins of Lordaeron", plevel = 33, armor = 1385, form = 10291 },
         ["melee:name:Raging Agam'ar"] = { ring = { 61 }, name = "Melee", src = "Raging Agam'ar", kind = "melee", classification = "elite", zone = "Razorfen Kraul", plevel = 32, armor = 617, form = 10298 },
@@ -495,7 +496,7 @@ ns.Seed = {
         ["melee:zone:Dalaran:normal"] = { ring = { 36, 22, 22, 24, 23 }, name = "Melee", src = "Elder Gray Bear", kind = "melee", classification = "normal", zone = "Dalaran", level = 26, plevel = 34, armor = 1459, form = 10291 },
         ["melee:zone:Desolace:normal"] = { ring = { 50 }, name = "Melee", src = "Scorpashi Venomlash", kind = "melee", classification = "normal", zone = "Desolace", level = 39, plevel = 48, armor = 1325, form = 0 },
         ["melee:zone:Dun Morogh:normal"] = { ring = { 3, 6, 5, 3, 4, 4, 3, 3, 2, 3 }, name = "Melee", src = "Young Black Bear", kind = "melee", classification = "normal", zone = "Dun Morogh", level = 6, plevel = 31, armor = 359, form = 10291 },
-        ["melee:zone:Duskwood:normal"] = { ring = { 36, 25, 41, 44, 49, 49, 48, 46, 48, 48 }, name = "Melee", src = "Defias Enchanter", kind = "melee", classification = "normal", zone = "Duskwood", level = 26, plevel = 45, armor = 1048, form = 0 },
+        ["melee:zone:Duskwood:normal"] = { ring = { 36, 25, 41, 44, 49, 49, 48, 46, 48, 48 }, name = "Melee", src = "Rabid Dire Wolf", kind = "melee", classification = "normal", zone = "Duskwood", level = 21, plevel = 22, armor = 720, form = 0 },
         ["melee:zone:Dustwallow Marsh:normal"] = { ring = { 22, 75, 55, 119, 96, 49, 70, 52, 99, 13 }, name = "Melee", src = "Murk Thresher", kind = "melee", classification = "normal", zone = "Dustwallow Marsh", level = 41, plevel = 47, armor = 1232, form = 1066 },
         ["melee:zone:Elwynn Forest:elite"] = { ring = { 2713, 34 }, name = "Melee", src = "Hogger", kind = "melee", classification = "elite", zone = "Elwynn Forest", level = 11, plevel = 11, armor = 604, form = 0 },
         ["melee:zone:Elwynn Forest:normal"] = { ring = { 11, 8, 6, 1, 6, 6, 9, 8, 8, 8 }, name = "Melee", src = "Defias Cutpurse", kind = "melee", classification = "normal", zone = "Elwynn Forest", level = 6, plevel = 18, armor = 467, form = 0 },
@@ -670,6 +671,7 @@ ns.Seed = {
         ["rate:name:Lesser Stone Golem:5568"] = { ring = { 6, 2, 3, 3, 2, 4, 3, 2, 3, 3 }, name = "Lesser Stone Golem", src = "Lesser Stone Golem", kind = "rate", classification = "elite", zone = "The Hall of Thanes" },
         ["rate:name:Living Monstrosity:14099"] = { ring = { 2 }, name = "Living Monstrosity", src = "Living Monstrosity", kind = "rate", classification = "elite", zone = "Ruins of Lordaeron" },
         ["rate:name:Lost Defender:5532"] = { ring = { 4 }, name = "Lost Defender", src = "Lost Defender", kind = "rate", classification = "normal", zone = "Duskwood" },
+        ["rate:name:Lost Watcher:6660"] = { ring = { 1 }, name = "Lost Watcher", src = "Lost Watcher", kind = "rate", classification = "normal", zone = "Duskwood" },
         ["rate:name:Lost Whelp:11839"] = { ring = { 3, 7 }, name = "Lost Whelp", src = "Lost Whelp", kind = "rate", classification = "normal", zone = "Wetlands" },
         ["rate:name:Magmatus:11970"] = { ring = { 11, 17, 4, 8, 13, 8, 6, 11 }, name = "Magmatus", src = "Magmatus", kind = "rate", classification = "elite", zone = "The Hall of Thanes" },
         ["rate:name:Magosh:9532"] = { ring = { 1 }, name = "Magosh", src = "Magosh", kind = "rate", classification = "rare", zone = "Loch Modan" },
@@ -816,7 +818,7 @@ ns.Seed = {
     },
     meleeCurve = {
         ["elite"] = { perLevel = 3.531, n = 82, mobs = 36 },
-        ["normal"] = { perLevel = 1.883, n = 919, mobs = 219 },
+        ["normal"] = { perLevel = 1.883, n = 923, mobs = 220 },
     },
     npcSpells = {
     },
@@ -1307,7 +1309,7 @@ ns.Seed = {
     travel = {
         [1066] = { n = 1, avg = 1.053 },
         [1082] = { n = 3, avg = 0.946 },
-        [1088] = { n = 10, avg = 0.196 },
+        [1088] = { n = 10, avg = 0.186 },
         [1108] = { n = 10, avg = 0.644 },
         [1120] = { n = 4, avg = 0.453 },
         [1133] = { n = 5, avg = 0.879 },
@@ -1356,7 +1358,7 @@ ns.Seed = {
         [432] = { n = 3, avg = 0.722 },
         [438273] = { n = 6, avg = 0.515 },
         [440212] = { n = 1, avg = 0.523 },
-        [5019] = { n = 10, avg = 0.156 },
+        [5019] = { n = 10, avg = 0.200 },
         [5196] = { n = 10, avg = 0.636 },
         [5215] = { n = 7, avg = 0.474 },
         [5221] = { n = 3, avg = 0.000 },
@@ -1384,7 +1386,7 @@ ns.Seed = {
         [769] = { n = 4, avg = 1.436 },
         [774] = { n = 7, avg = 0.743 },
         [778] = { n = 10, avg = 0.683 },
-        [7809] = { n = 10, avg = 0.464 },
+        [7809] = { n = 10, avg = 0.406 },
         [7812] = { n = 10, avg = 0.597 },
         [783] = { n = 10, avg = 0.668 },
         [8331] = { n = 3, avg = 0.404 },

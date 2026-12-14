@@ -3,7 +3,9 @@
 Newest first. Changes go under `## Unreleased` as they are made. Every deploy builds `releases/next/` from it;
 `release.bat bump` turns it into the new version's section when uploading to CurseForge.
 
-## Unreleased
+## 1.13.1
+- Predictions on your target's nameplate no longer blink off when another nameplate leaves the screen
+- A Shadow Bolt (or other projectile) at point blank no longer drops off before it actually hits
 
 ## 1.13.0
 - Lighter on the game: the bars redraw at a third of the rate out of combat when nothing is being cast, and they create about half as much throwaway memory.

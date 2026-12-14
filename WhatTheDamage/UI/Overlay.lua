@@ -951,7 +951,16 @@ end
 -- Detach at once, before Blizzard reuses the plate (the next tick would re-anchor a still-valid one).
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit)
     for _, o in pairs(attached) do
-        if o.plate and (o.unit == unit or o.unit == "target") then detachPlate(o) end
+        -- plate:target only when the plate going away is the one it follows: ANY other plate leaving (a mob
+        -- dying or walking off screen) hid the target's plate overlay until the next redraw (log 12-14 BLANK
+        -- "ghost hidden" 50-140 ms, 6 times in 15 min). Unknown plate -> detach (safe: recycled plates).
+        if o.plate and o.unit == unit then
+            detachPlate(o)
+        elseif o.plate and o.unit == "target" and o.source then
+            local gone = C_NamePlate and C_NamePlate.GetNamePlateForUnit and C_NamePlate.GetNamePlateForUnit(unit)
+            local hb = gone and plateHealthBar(gone)
+            if not hb or hb == o.source then detachPlate(o) end
+        end
     end
 end)
 

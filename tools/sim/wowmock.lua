@@ -238,6 +238,11 @@ function Frame:GetStatusBarTexture()
 end
 function Frame:SetAlpha(a) self._alpha = a end
 function Frame:GetAlpha() return self._alpha or 1 end
+function Frame:GetEffectiveAlpha()
+    local a, f = 1, self
+    while f do a = a * (rawget(f, "_alpha") or 1); f = rawget(f, "_parent") end
+    return a
+end
 -- animation groups: enough for an Alpha fade (records what was asked; no real playback)
 function Frame:CreateAnimationGroup()
     local g = { _anims = {}, _playing = false }
@@ -393,6 +398,9 @@ end
 LE_PARTY_CATEGORY_HOME, LE_PARTY_CATEGORY_INSTANCE = 1, 2
 M.raid, M.guild, M.channels = false, false, {}
 function IsInRaid() return M.raid end
+function UnitInRange(u) local x = M.units[u]; if not x then return false, false end return not x.outOfRange, true end
+function UnitInRaid(u) local n = type(u) == "string" and u:match("^raid(%d+)$"); return n and tonumber(n) or nil end
+function GetRaidRosterInfo(i) local x = M.units["raid" .. i]; if not x then return nil end return x.name, 0, x.subgroup or 1 end
 M.groupSize = 0
 function GetNumGroupMembers() return M.groupSize end
 function IsInGuild() return M.guild end

@@ -6,8 +6,6 @@ local _, ns = ...
 
 local SWING = 2.0
 
-local plates = {} -- reused: nameplate tokens in a stable order (pairs order shuffles segments)
-
 -- Caster mobs (user 12-09; Deadmines log: a Defias Evoker casting every ~10 s from range showed melee between its
 -- casts). A mob that HARDCASTS (cast bar or channel: UNIT_SPELLCAST_START) is a caster for the rest of the fight:
 -- its melee shows only while it is within 10 yd of us (CheckInteractDistance; unreadable = assumed at range), and
@@ -28,6 +26,21 @@ ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) hardcaster[unit], castStop[unit]
 ns:On("PLAYER_REGEN_ENABLED", function() wipe(hardcaster); wipe(castStop) end)
 
 local function near(unit) return ns.Range:Near(unit) end
+
+-- Hold (log 12-13 BG, druid): an attacker's next swing blinked on/off every ~0.3 s on our bar as its target/plate
+-- read flipped. Once seen attacking, a unit keeps its row for HOLD s unless it is dead or gone.
+local HOLD = 1.0
+local lastAttack = {} -- [victim][unit token] = time last seen attacking
+ns:On("PLAYER_REGEN_ENABLED", function() for _, m in pairs(lastAttack) do wipe(m) end end)
+local function attacksHeld(unit, victim, attacking)
+    local m = lastAttack[victim]
+    if not m then m = {}; lastAttack[victim] = m end
+    if attacking then m[unit] = GetTime(); return true end
+    local t = m[unit]
+    if not t then return false end
+    if GetTime() - t > HOLD or ns.Secret.Bool(UnitIsDeadOrGhost(unit)) == true then m[unit] = nil; return false end
+    return true
+end
 
 --- Is mob `unit` busy casting rather than swinging (now)?
 local function casterBusy(unit, casting)
@@ -57,12 +70,9 @@ ns.Estimator:Register({
         local isPet = ns.Units:IsPet(unit)
         if (unit ~= "player" and not isPet) or not ns.Show("enemies", "autos") then return end
         local casting = ns.Casts:Active()
-        wipe(plates)
-        for np in pairs(ns.Units:Nameplates()) do plates[#plates + 1] = np end
-        table.sort(plates)
-        for _, np in ipairs(plates) do
+        for _, np in ipairs(ns.Units:AttackerUnits()) do
             local caster = casterBusy(np, casting)
-            local src = not caster and ns.Units:IsEnemySource(np) and attacks(np, unit) and ns.Units:Describe(np)
+            local src = not caster and ns.Units:IsEnemySource(np) and attacksHeld(np, unit, attacks(np, unit)) and ns.Units:Describe(np)
             -- enemy players with learned data: their next hit comes from Providers/Players (not mob melee)
             if src and src.isPlayer and ns.Show("enemies", "casts") and ns.PlayerHits
                 and ns.PlayerHits:Next("enemy", ns.Util.FullName(np) or src.name, src.class, src.level) then

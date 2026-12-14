@@ -200,11 +200,16 @@ function Units:ResolveName(name)
     local S = ns.Secret
     name = baseName(name)
     if not name or name == "" then return nil, false end
+    -- Forever writes players as "Name Surname" (the surname is the realm part, log 12-13 BG: Regrowth on a groupmate
+    -- resolved to nobody and followed the next target). Only players have that form; mobs keep their full name.
+    local first = name:match("^([^ ]+) [^ ]+$")
     local targetDiffers = false
     for _, tok in ipairs(NAME_TOKENS) do
         if UnitExists(tok) then
             local n = baseName(S.Str(UnitName(tok)))
-            if n == name then return tok, S.Str(UnitGUID(tok)) end
+            if n == name or (first and n == first and S.Bool(UnitIsPlayer(tok)) == true) then
+                return tok, S.Str(UnitGUID(tok))
+            end
             if tok == "target" and n then targetDiffers = true end
         end
     end
@@ -399,6 +404,22 @@ ns:On("NAME_PLATE_UNIT_ADDED", function(unit) nameplates[unit] = true; remember(
 ns:On("NAME_PLATE_UNIT_REMOVED", function(unit) nameplates[unit] = nil end)
 function Units:Nameplates()
     return nameplates
+end
+
+--- Hostile units that can hit us, in a stable order (reused table): every nameplate, plus target and focus
+--- while they have no plate (log 12-10: a plate leaving the screen for 0.2-1.5 s took its attacker's next hit
+--- off our bar with it).
+local sources, PLATELESS = {}, { "target", "focus" }
+function Units:AttackerUnits()
+    wipe(sources)
+    for np in pairs(nameplates) do sources[#sources + 1] = np end
+    table.sort(sources)
+    for _, u in ipairs(PLATELESS) do
+        if UnitExists(u) and not self:PlateOf(u) and not (u == "focus" and ns.Secret.Bool(UnitIsUnit("focus", "target")) == true) then
+            sources[#sources + 1] = u
+        end
+    end
+    return sources
 end
 
 --- Pet units (ours, party members', raid members'): they get the full incoming-damage prediction.

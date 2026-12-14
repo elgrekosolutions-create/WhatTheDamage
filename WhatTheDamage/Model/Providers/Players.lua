@@ -195,7 +195,7 @@ ns.Estimator:Register({
                 end
             end
         elseif isGroupVictim(unit) and ns.Show("enemies", "casts") then
-            for np in pairs(ns.Units:Nameplates()) do
+            for _, np in ipairs(ns.Units:AttackerUnits()) do
                 if not casting[np] and S.Bool(UnitIsPlayer(np)) == true and S.Bool(UnitCanAttack("player", np)) == true
                     and S.Bool(UnitIsUnit(np .. "target", unit)) == true
                     and (ns.db.enemyHitsAll or same(np, "target") or same(np, "focus")) then

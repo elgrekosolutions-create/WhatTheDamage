@@ -24,6 +24,23 @@ local attached = {}  -- [key] = { unit, ghost, source, segs = {statusbars}, text
 -- One prediction per unit per tick, shared by every bar showing that unit (frame + nameplate).
 local tickCache = {}
 
+local TICK = 0.15      -- redraw interval in combat or while something of ours is happening
+local IDLE_EVERY = 3   -- otherwise every 3rd tick (0.45 s)
+local idleSkip = 0
+
+--- Full redraw rate needed: in combat, any cast or projectile in flight, a spell or item hovered (preview), or a
+--- target change / config change asked for a prompt redraw.
+local wakeUntil = 0
+function Overlay:Busy()
+    if InCombatLockdown() or UnitAffectingCombat("player") then return true end
+    if UnitCastingInfo("player") or UnitChannelInfo("player") then return true end
+    if ns.Casts and ns.Casts:Busy() then return true end -- casts/projectiles: the HP pin is taken on a redraw
+    if ns.AbilityTooltip and ns.AbilityTooltip:HoverState() then return true end
+    return GetTime() < wakeUntil
+end
+--- Redraw at the full rate for a moment (target change, settings).
+function Overlay:Wake(secs) wakeUntil = math.max(wakeUntil, GetTime() + (secs or 1)); idleSkip = IDLE_EVERY end
+
 local ICON_CROP = { 0.35, 0.65, 0.35, 0.65 } -- zoomed icon center ~ its dominant color
 
 --- Heal segment: normal (left-to-right) fill starting at the HP edge; overheal is clipped by the ghost.
@@ -301,7 +318,134 @@ function Overlay:Fade(bar, s)
     bar.fadeGroup:Play()
 end
 
-local function hideAll(o)
+--- devMode: a bar that showed segments and goes empty is logged at once (no 1 s throttle) with the
+--- reason, and again when it comes back, so brief flickers (user 12-09, druid) can be traced.
+local targetChangedT = 0
+ns:On("PLAYER_TARGET_CHANGED", function() targetChangedT = GetTime(); Overlay:Wake(1) end)
+local function noteDrop(o, unit, reason)
+    if not o.hadSegs then return end
+    o.hadSegs = false
+    if not (ns.db and ns.db.devMode) or o.power then return end
+    o.dropT, o.dropWhy = GetTime(), reason
+    ns.Log:Info("flicker", tostring(o.key or unit), "dropped:", reason, "combat=" .. tostring(InCombatLockdown()),
+        GetTime() - targetChangedT < 0.25 and "(target changed)" or "")
+end
+
+local function noteShown(o, unit)
+    if o.hadSegs then return end
+    o.hadSegs = true
+    if o.dropT and ns.db.devMode and GetTime() - o.dropT < 2 then
+        ns.Log:Info("flicker", tostring(o.key or unit), string.format("back after %d ms (was %s)",
+            (GetTime() - o.dropT) * 1000, tostring(o.dropWhy)))
+    end
+    o.dropT = nil
+end
+
+--- devMode (user 12-14: "all predictions vanished for at least 1 frame"; the log only sees 0.15 s redraws):
+--- every FRAME, each bar we drew segments on is checked for something the player could actually see. A bar
+--- with drawn segments but none visible is logged on the exact frame, with why (ghost hidden, alpha, no
+--- width, off the bar), the last pin/snapshot event and the time since the redraw; and again when it is back.
+--- The overlay record for a key (tests, diagnostics).
+function Overlay:Get(key) return attached[key] end
+
+function Overlay:NoteEvt(o, what)
+    if not ns.db.devMode then return end
+    o.evt, o.evtT = what, GetTime()
+end
+
+local frameNo = 0
+local function sideOf(f, fn)
+    local ok, v = pcall(f[fn], f)
+    return ok and ns.Secret.Num(v) or nil
+end
+local function barState(o, bar)
+    -- why this segment can't be seen, or nil when it can (unknown geometry counts as visible)
+    if not bar:IsVisible() then return "hidden" end
+    if bar:GetEffectiveAlpha() < 0.05 then return string.format("alpha=%.2f", bar:GetEffectiveAlpha()) end
+    local tex = bar:GetStatusBarTexture()
+    local w = tex and sideOf(tex, "GetWidth")
+    if w and w < 0.5 then return "width=" .. string.format("%.1f", w) end
+    if not o.plate then
+        local l, r = tex and sideOf(tex, "GetLeft"), tex and sideOf(tex, "GetRight")
+        local gl, gr = sideOf(o.ghost, "GetLeft"), sideOf(o.ghost, "GetRight")
+        if l and r and gl and gr and (r <= gl + 0.5 or l >= gr - 0.5) then
+            return string.format("off bar x=%.0f-%.0f bar=%.0f-%.0f", l, r, gl, gr)
+        end
+    end
+    return nil
+end
+
+-- repeats of a logged blank: one summary line per kind at combat end (and every 30 s)
+local blankSeen = {} -- [sig] = { n, logged (n already summarized), frames (total blank frames), maxF }
+local function flushBlanks()
+    for sig, d in pairs(blankSeen) do
+        if d.n > d.logged and d.n > 1 then
+            ns.Log:Info("flicker", string.format("BLANK repeated: %d times total, %d frames blank in all, longest %d | %s",
+                d.n, d.frames, d.maxF, sig))
+            d.logged = d.n
+        end
+    end
+end
+ns:On("PLAYER_REGEN_ENABLED", flushBlanks)
+ns:On("ID_LOGIN", function() ns.Util.Ticker("blankflush", 30, flushBlanks) end)
+
+local watcher = CreateFrame("Frame")
+local why = {}
+watcher:SetScript("OnUpdate", function()
+    if not (ns.db and ns.db.devMode) then return end
+    frameNo = frameNo + 1
+    local now = GetTime()
+    for key, o in pairs(attached) do
+        local n = o.drawn or 0
+        if n > 0 and not o.power then
+            local visible, real = 0, 0
+            wipe(why)
+            local ghostWhy = not o.ghost:IsVisible() and "ghost hidden"
+                or (o.ghost:GetEffectiveAlpha() < 0.05 and "ghost alpha") or nil
+            for i = 1, n do
+                local bar = o.segs[i]
+                if bar and not bar.isSpacer and not bar.fadingOut then
+                    real = real + 1
+                    local w = ghostWhy or barState(o, bar)
+                    if not w then visible = visible + 1
+                    elseif #why < 4 then why[#why + 1] = tostring(bar.segLabel) .. ":" .. w end
+                end
+            end
+            if real > 0 and visible == 0 then
+                if not o.blankFrame then
+                    o.blankFrame, o.blankT = frameNo, now
+                    -- same bar + same reasons + same last event = the same blank again: counted, not logged
+                    o.blankSig = tostring(key) .. "|" .. table.concat(why, ", ") .. "|" .. tostring(o.evt)
+                    local d = blankSeen[o.blankSig]
+                    if d then
+                        d.n = d.n + 1
+                    else
+                        blankSeen[o.blankSig] = { n = 1, logged = 0, frames = 0, maxF = 0 }
+                        ns.Log:Info("flicker", tostring(key), "BLANK frame", frameNo,
+                            string.format("redraw %d ms ago, pinned=%s, last %s %d ms ago |", (now - (o.drawnT or now)) * 1000,
+                                tostring(o.anchorLock), tostring(o.evt), (now - (o.evtT or 0)) * 1000),
+                            table.concat(why, ", "))
+                    end
+                end
+            elseif o.blankFrame then
+                local frames = frameNo - o.blankFrame
+                local d = blankSeen[o.blankSig]
+                if d and d.n == 1 and d.frames == 0 then
+                    ns.Log:Info("flicker", tostring(key), string.format("visible again after %d frames (%d ms)",
+                        frames, (now - o.blankT) * 1000))
+                end
+                if d then d.frames = d.frames + frames; if frames > d.maxF then d.maxF = frames end end
+                o.blankFrame = nil
+            end
+        elseif o.blankFrame then
+            o.blankFrame = nil
+        end
+    end
+end)
+
+local function hideAll(o, reason)
+    if reason then noteDrop(o, o.unit, reason) end
+    o.drawn = 0
     o.locked = false
     if o.netText then o.netText:SetText("") end
     for _, s in ipairs(o.segs) do s:Hide() end
@@ -317,21 +461,27 @@ function Overlay:Update(key)
         -- IsVisible, not IsShown: in a raid Blizzard keeps both layouts (CompactRaidFrameN and
         -- CompactRaidGroupXMemberY); the unused one's container is hidden but its frames still say
         -- "shown", with stale positions -> segments drawn in the wrong cells
-        if not o.frameRef:IsVisible() then o.hiddenRef = true; o.ghost:Hide(); return hideAll(o) end
+        if not o.frameRef:IsVisible() then o.hiddenRef = true; o.ghost:Hide(); return hideAll(o, "frame hidden") end
         if o.hiddenRef then o.hiddenRef = false; syncRect(o) end -- layout switched: its position now
         o.ghost:Show()
         o.unit = o.frameRef.displayedUnit or o.frameRef.unit or o.defaultUnit
-        if not o.unit then return hideAll(o) end
+        if not o.unit then return hideAll(o, "no unit") end
     end
     local unit = o.unit
-    if o.plate and not Overlay:SyncPlate(o) then return hideAll(o) end
+    if o.plate and not Overlay:SyncPlate(o) then return hideAll(o, "plate gone") end
     local group = o.plate and "nameplates" or (ns.Units:GroupOf(unit) or unit)
-    if not ns.db.enabled or not ns.db.units[group] or not UnitExists(unit) then return hideAll(o) end
+    if not ns.db.enabled or not ns.db.units[group] then return hideAll(o, "disabled") end
+    if not UnitExists(unit) then return hideAll(o, "unit missing") end
     if not o.own then syncValues(o, unit) end
 
     local fill = o.ghost:GetStatusBarTexture()
     local width = ns.Secret.Num(o.ghost:GetWidth())
-    if not fill or not width or width <= 0 then return hideAll(o) end
+    if not fill or not width or width <= 0 then
+        -- just (re)anchored: the size resolves next frame. Keep what is drawn for a moment instead of a blink.
+        if o.lastWidthOK and GetTime() - o.lastWidthOK < 0.5 then return end
+        return hideAll(o, "width " .. tostring(width))
+    end
+    o.lastWidthOK = GetTime()
     if o.power then return Overlay:UpdatePower(o, unit, fill, width) end
     local maxHP = UnitHealthMax(unit) -- may be secret: passed straight to the widget
 
@@ -374,6 +524,7 @@ function Overlay:Update(key)
     local landed = false
     for k in pairs(prev) do if not pins[k] then landed = true; break end end
     if landed and anyLock and o.locked then
+        Overlay:NoteEvt(o, "pin landed")
         o.locked = false
         Overlay.lockSince[unit] = nil -- fresh snapshot: missiles landed before it are in its HP
     end
@@ -392,6 +543,7 @@ function Overlay:Update(key)
             lb:SetMinMaxValues(0, maxHP)
             lb:SetValue(UnitHealth(unit))
             o.locked = true
+            Overlay:NoteEvt(o, "HP snapshot")
             if not Overlay.lockSince[unit] then Overlay.lockSince[unit] = GetTime() end
             if unit == "target" and not o.plate and ns.db.devMode then
                 -- draw order at each HP snapshot (user 12-07: ran ahead with a bolt in flight + Drain Soul)
@@ -489,6 +641,7 @@ function Overlay:Update(key)
             bar.iconTex:Hide()
         end
         bar.sep:SetShown(ns.db.separators and not s.spacer)
+        bar.isSpacer, bar.fadingOut, bar.segLabel = s.spacer, s.fadeTo == 0, s.label
         Overlay:Fade(bar, s)
         bar:Show()
         anchor = bar:GetStatusBarTexture()
@@ -497,7 +650,10 @@ function Overlay:Update(key)
     end
     for i = shown + 1, #o.segs do o.segs[i]:Hide() end
     for i = healShown + 1, #o.healSegs do o.healSegs[i]:Hide() end
+    o.drawn, o.drawnT, o.anchorLock = shown, GetTime(), anyLock
     if not o.plate and not o.healOnly then Overlay:LogChange(unit, o, segs, total) end
+    if shown + healShown > 0 then noteShown(o, unit)
+    else noteDrop(o, unit, #segs == 0 and "prediction empty" or "all filtered (" .. #segs .. " segs)") end
     -- "+24" / "-60": HoTs + shields - DoTs (hardcasts and autos excluded); they cancel out
     -- (player/target bars only: on party/raid cells it covers the name)
     local net = ns.db.showNet and not o.plate and not o.frameRef and ns.Estimator:Net(segs) or 0
@@ -581,12 +737,13 @@ end
 --- Log what the bar shows whenever its composition changes, so a stuck or wrong segment can be
 --- traced to its provider from a pasted log.
 function Overlay:LogChange(unit, o, segs, total)
+    if not ns.db.devMode then return end -- before building the line: released installs never log it
     local parts = {}
     for _, seg in ipairs(segs) do
         parts[#parts + 1] = string.format("%s:%s=%d", seg.kind, tostring(seg.label), seg.amount)
     end
     local sig = table.concat(parts, " | ")
-    if not ns.db.devMode or sig == o.lastSig then return end
+    if sig == o.lastSig then return end
     -- at most one line per second per unit (debug mode logs every change)
     local now = GetTime()
     if not ns.db.debug and o.lastLogT and now - o.lastLogT < 1 then return end
@@ -826,8 +983,13 @@ ns:On("ID_LOGIN", function()
     -- without a unit errored here and no bar updated at all)
     local ok, err = pcall(Overlay.AttachGroupFrames, Overlay)
     if not ok then ns.Log:ErrorOnce("overlay", "group frames: " .. tostring(err)) end
-    ns.Util.Ticker("overlay", 0.15, function()
+    ns.Util.Ticker("overlay", TICK, function()
+        -- out of combat with nothing of ours going on: redraw at a third of the rate (user 12-14)
+        idleSkip = idleSkip + 1
+        if idleSkip < IDLE_EVERY and not Overlay:Busy() then return end
+        idleSkip = 0
         wipe(tickCache)
+        ns.Estimator:Recycle() -- last tick's segments are no longer drawn from: back to the pool
         ensureFriendlyPlates()
         for key in pairs(attached) do Overlay:SafeUpdate(key) end
     end)
@@ -836,6 +998,7 @@ ns:On("ID_LOGIN", function()
 end)
 
 ns:On("ID_CONFIG_CHANGED", function(path)
+    Overlay:Wake(1)
     if path[1] == "barInset" then resyncAll() return end
     if path[1] ~= "textOffsetX" then return end
     for _, o in pairs(attached) do
@@ -859,7 +1022,7 @@ end)
 -- target HP changed by something that isn't one of our hits: pinned segments re-anchor to the new HP
 ns:On("ID_FOREIGN_HEALTH", function(unit)
     for _, o in pairs(attached) do
-        if o.locked and o.unit == unit then o.locked = false end
+        if o.locked and o.unit == unit then o.locked = false; Overlay:NoteEvt(o, "foreign health") end
     end
     Overlay.lockSince[unit] = nil
 end)

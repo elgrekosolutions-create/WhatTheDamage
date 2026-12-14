@@ -66,6 +66,11 @@ Observed in game logs unless marked UNCONFIRMED. Details are in the feature sect
 | Absorb shields: `UnitGetTotalAbsorbs` is secret in combat | Overlay: a hidden StatusBar holding the absorb extends right from the HP edge; the damage chain starts at its end, so only damage past the shield reaches HP (log 12-07 Sacrifice) |
 | Caster mobs (Deadmines 12-09: Evoker casting every ~10 s at range showed melee between casts, learned 5 x 35 hits) | `Providers/Melee`: a mob that HARDCASTS (UNIT_SPELLCAST_START/CHANNEL_START on its plate) is a caster for the fight: melee only within 10 yd (CheckInteractDistance 3; unreadable = at range, UNCONFIRMED in combat), never while casting or SWING/2 after (replaced the 6 s grace; instants change nothing). Learning: a mob whose spells are on the meter this fight (`fctx.spellsBy`, names secret at cast time) is a caster too, melee not learned |
 | Mob heals go to the lowest-health mob (user 12-07), enemy health secret in combat | Enemy heal (tooltip "Heals ... N to M") drawn on the caster only when it is the only hostile plate in combat, else nothing (`enemyHeal`, Providers/Casts) |
+| A mob's nameplate leaves the screen for 0.2-1.5 s mid-fight (log 12-10): incoming melee/enemy-player hits were read from plates only, so they vanished from our bar | `Units:AttackerUnits()` = nameplates + target/focus while plateless (Providers/Melee, Players) |
+| Same DoT on several targets (BG, log 12-13): the next cast was taken as a refresh, "39% done" scaled per cast x2.5 | `Casts:OwnDotCoverage`: a later cast cuts an earlier one short only on the same known victim (`ownLanded.victim` = destGUID / destPlate) |
+| Enemy melee row on our bar blinked every ~0.3 s (BG 12-13, target/plate reads flipping) | `Providers/Melee` holds an attacker 1 s after last seen attacking (`attacksHeld`), dropped on death. Flicker log lines say "(target changed)" when the drop followed PLAYER_TARGET_CHANGED |
+| Group heals (Wild Growth "the target and their party") drew only on the target (user 12-13) | `OwnHots`: tooltip "and their party" -> the HoT also on the recipient's party (raid: its subgroup via UnitInRaid/GetRaidRosterInfo; UnitInRange readable false skipped). "Within N yd of target" not checkable; front-loaded tick shape not modelled; in-game UNCONFIRMED |
+| SENT names players "Name Surname" (Forever surname = realm), ResolveName stripped only "-Realm": heals resolved to nobody and went to the target at LANDING (BG 12-13 Regrowth) | `Units:ResolveName` also matches the first word for PLAYER units. `ownDest` pins the friendly target at cast start (`rec.startFriendTok/GUID`); OwnHots uses it before self-cast/live target, and a GUID-less "target" pin is void once the target changed (drawn nowhere). Tests cover friendly<->enemy switches with secret names/GUIDs |
 | Player frame rect misreported after a character switch | `Overlay` learns the move (`db.rectFix`) + dev `nudge` settings |
 
 Rule of thumb: never assume a value is readable; find an EVENT (timing) or an out-of-combat cache, and prefer
@@ -478,7 +483,7 @@ directory. CurseForge/Wago pick it automatically.
 - `Log.KEEP` categories (learn, fight, cast, spec, share, prune, exception, core) are logged at the default level 2
   so released users' logs are debuggable. Keep those to a few lines per cast/fight.
 - Log levels: `logLevel` (1 errors, 2 + warnings = default, 3 everything) and 1000 lines for released installs;
-  devMode logs everything and keeps 3000. `Log:Note` is always kept (session header).
+  devMode logs everything and keeps `logLines` (Developer "Log size", default 60000 = ~3 h of BG, ~300 lines/min in combat) ONLY on deploy.bat installs (`ns.devInstall`); a release with devMode ticked keeps 3000 and hides the slider. `Log:Note` is always kept (session header).
 - Mock frames are 1/30 s: `M.advance` steps shorter than that run no OnUpdate (no queued jobs).
 
 ## Options / developer mode
@@ -519,6 +524,15 @@ directory. CurseForge/Wago pick it automatically.
   and a `perf ---- fight + post-combat` summary is logged 12s after each fight. `/wtd perf` reports on demand.
 - UI windows are timed too: `Perf:WrapModule` wraps every function of Inspector/Explorer/Options at login
   (`ui:inspector:<fn>` etc.), so spikes while using them are logged. Never wrap modules on the combat path.
+- Blank watch (devMode, user 12-14: "all predictions vanished for 1 frame", below the 0.15 s redraw the log sees):
+  `Overlay` OnUpdate checks every FRAME that a bar with drawn segments (`o.drawn`) has one visible (IsVisible,
+  GetEffectiveAlpha, texture width/position when readable; spacers and hit fade-outs excluded). `flicker ... BLANK
+  frame N` = reasons + last pin event (`Overlay:NoteEvt`: HP snapshot / pin landed / foreign health) + redraw age.
+  Same bar+reasons+event again is only counted: `BLANK repeated: N times` at combat end / every 30 s.
+- Overlay tick (user 12-14): 0.15 s in combat or while `Overlay:Busy()` (casting, `Casts:Busy()` = any cast/projectile:
+  the HP pin is taken on a redraw, hover preview, `Overlay:Wake` after target/config change), else every 3rd tick.
+  Segments + Predict lists are POOLED: `Estimator:Recycle()` at each tick start reuses last tick's tables, so nothing
+  may keep a segment past its tick. `LogChange` returns before building strings unless devMode.
 - Never scan `store.samples` from a redraw/provider path: use an index (`PlayerHits` per-person index, kept by `Samples:Add` -> `NoteKey`, rebuilt on `ClearCache`) or rebuild out of combat (`EP:OwnTooltipRatio`). Log 12-06: these scans were 9-18 ms overlay spikes every ~5 s.
 - Rules: use `ns.Util.Ticker` (not raw C_Timer.NewTicker), do post-combat work via `ns.Util.Queue`, and don't
   build strings or tables per event or tick in hot paths.

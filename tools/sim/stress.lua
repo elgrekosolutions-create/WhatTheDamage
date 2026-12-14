@@ -120,7 +120,7 @@ collectgarbage("collect"); collectgarbage("stop")
 local kb0 = collectgarbage("count")
 t0 = os.clock()
 local N = 2000
-for _ = 1, N do ns.Estimator:Predict("player"); ns.Estimator:Predict("target") end
+for _ = 1, N do ns.Estimator:Recycle(); ns.Estimator:Predict("player"); ns.Estimator:Predict("target") end
 local per = ms(t0) / N
 local garbage = (collectgarbage("count") - kb0) / N
 collectgarbage("restart")
@@ -130,7 +130,11 @@ check(per < 1, "predict under 1 ms per tick")
 -- log: a long session must not grow the saved log past its cap
 for i = 1, 20000 do ns.Log:Info("stress", "line", i) end
 print(string.format("log lines kept: %d", #WhatTheDamageDB.log))
-check(#WhatTheDamageDB.log <= 3500, "log capped")
+check(#WhatTheDamageDB.log <= 3500, "log capped (release build, devMode on: 3000)")
+ns.devInstall = true; ns.db.logLines = 5000
+for i = 1, 20000 do ns.Log:Info("stress", "line", i) end
+check(#WhatTheDamageDB.log <= 5900, "developer install: log capped at its setting")
+ns.devInstall = nil
 
 for _, e in ipairs(M.errors) do print("  ERROR: " .. e) end
 check(#M.errors == 0, "no Lua errors")

@@ -71,6 +71,12 @@ local function ownDest(rec)
     local s = ownSent
     local tok, guid
     local S = ns.Secret
+    -- the friendly target when the cast started: where a heal with an unresolved destination goes (OwnHots), so a
+    -- target switch before it lands doesn't move it (user 12-13: Regrowth showed on the next target)
+    if UnitExists("target") and S.Bool(UnitCanAssist("player", "target")) == true then
+        rec.startFriendTok, rec.startFriendGUID = "target", S.Str(UnitGUID("target"))
+        rec.startFriendPlate = ns.Units:PlateOf("target")
+    end
     local fresh = s and GetTime() - s.t <= SENT_WINDOW
     local harmful = rec.spellID and C_Spell.IsSpellHarmful and S.Bool(C_Spell.IsSpellHarmful(rec.spellID))
     if harmful == false and Casts.SelfCast(fresh and s or nil) then
@@ -229,6 +235,7 @@ local function countOwnLanded(rec)
     local vsClass, vsLevel
     if onTarget then vsClass, vsLevel = ns.Mitigation:VictimClass("target") end
     ownLanded[#ownLanded + 1] = { id = rec.spellID, name = rec.name, t = GetTime(),
+        victim = rec.destGUID or rec.destPlate, -- who it hit (GUID, or plate frame when GUIDs are secret)
         vs = onTarget and ns.Mitigation:VictimKind("target") or "?", vsClass = vsClass or "?", vsLevel = vsLevel,
         tip = ns.Priors:ForMySpell(rec.spellID),
         mobLevel = onTarget and ns.Mitigation:VictimKind("target") == "npc" and ns.Secret.Num(UnitLevel("target")) or nil,
@@ -251,11 +258,16 @@ function Casts:OwnDotCoverage(spellID)
     local direct = d.direct or 0
     local endT = fightEndT or GetTime()
     local casts = {}
-    for _, c in ipairs(ownLanded) do if c.id == spellID then casts[#casts + 1] = c.t end end
+    for _, c in ipairs(ownLanded) do if c.id == spellID then casts[#casts + 1] = c end end
     if #casts == 0 then return 1 end
     local full, got = 0, 0
-    for i, t in ipairs(casts) do
-        local stop = math.min(casts[i + 1] or endT, endT)
+    -- a later cast cuts an earlier one short only when it went on the SAME known target (log 12-13 BG: Moonfire /
+    -- Insect Swarm spread over several players were counted as refreshes -> 39% "done", per cast x2.5)
+    for i, c in ipairs(casts) do
+        local t, stop = c.t, endT
+        for j = i + 1, #casts do
+            if c.victim ~= nil and casts[j].victim == c.victim then stop = math.min(casts[j].t, endT); break end
+        end
         local k = math.max(0, math.min(total, math.floor((stop - t) / interval + 0.05)))
         full = full + direct + d.dot
         got = got + direct + d.dot * (1 - P:RemainingShare(spellID, total - k, total))
@@ -592,6 +604,11 @@ end
 --- True while `rec` is still being cast (not yet finished / in flight).
 function Casts:IsCasting(rec)
     return rec ~= nil and active[rec.unit] == rec
+end
+
+--- Anything being cast or in flight (cheap: the overlay asks every tick to pick its redraw rate).
+function Casts:Busy()
+    return next(active) ~= nil or #inflight > 0
 end
 
 function Casts:Active()

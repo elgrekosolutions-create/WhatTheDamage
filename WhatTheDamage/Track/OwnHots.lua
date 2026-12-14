@@ -33,11 +33,23 @@ end
 local function recipient(rec)
     local S = ns.Secret
     -- best: resolved when the cast STARTED (Track/Casts ownDest), so changing target mid-cast doesn't move it
-    if rec.destKnown and (rec.destGUID or rec.destTok) then return rec.destGUID, rec.destTok end
-    if ns.Casts.SelfCast(nil) then return S.Str(UnitGUID("player")), "player" end
+    if rec.destKnown and (rec.destGUID or rec.destTok) then
+        -- pinned to "target" without a GUID: only while that is still our target
+        if not rec.destGUID and rec.destTok == "target" and rec.targetChanged then return nil, nil end
+        return rec.destGUID, rec.destTok
+    end
+    -- a friendly target at cast start beats self-cast decided now (a hostile target by landing = "auto self-cast")
+    if not rec.startFriendTok and ns.Casts.SelfCast(nil) then return S.Str(UnitGUID("player")), "player" end
     if lastSent and GetTime() - lastSent.t <= SENT_WINDOW and lastSent.name then
         local guid, tok = resolveName(lastSent.name)
         if guid or tok then return guid, tok end
+    end
+    -- pinned at cast start: the friendly target then (a switch before landing must not move the heal)
+    if rec.startFriendTok then
+        if rec.startFriendGUID then return rec.startFriendGUID, rec.startFriendTok end
+        -- GUID secret: only while that is still our target
+        if not rec.targetChanged then return nil, "target" end
+        return nil, nil
     end
     for _, tok in ipairs({ "target", "mouseover" }) do
         if friendly(tok) then return S.Str(UnitGUID(tok)), tok end
@@ -49,6 +61,52 @@ ns:On("UNIT_SPELLCAST_SENT", function(unit, target)
     if unit ~= "player" then return end
     lastSent = { name = ns.Secret.Str(target), t = GetTime() }
 end)
+
+--- Party heals (Wild Growth: "Heals the target and their party", user 12-13: only the target got it): the tooltip
+--- says so. Memoized per spell ID.
+local partyHeal = ns.Util.Memo(function(id)
+    local text = ns.Priors:DescriptionText(id)
+    return type(text) == "string" and text:find("and their party") ~= nil
+end, 3600)
+
+--- The recipient's party: in a raid (battlegrounds too) its subgroup, else player + party1-4. Members out of our
+--- range (UnitInRange readable false) are left out; the "within N yards of the target" check can't be done.
+local members = {}
+local function partyOf(tok)
+    wipe(members)
+    local S = ns.Secret
+    local function add(u)
+        if UnitExists(u) and S.Bool(UnitIsDeadOrGhost(u)) ~= true and (u == "player" or S.Bool(UnitInRange(u)) ~= false) then
+            members[#members + 1] = u
+        end
+    end
+    if IsInRaid() then
+        local idx = tok and S.Num(UnitInRaid(tok)) or S.Num(UnitInRaid("player"))
+        local sub = idx and select(3, GetRaidRosterInfo(idx)) -- UnitInRaid is 1-based (raidN)
+        sub = S.Num(sub)
+        if not sub then return members end
+        for i = 1, 40 do
+            local _, _, g = GetRaidRosterInfo(i)
+            if S.Num(g) == sub then add("raid" .. i) end
+        end
+    else
+        add("player")
+        for i = 1, 4 do add("party" .. i) end
+    end
+    return members
+end
+
+local function applyHot(rec, guid, tok, shield, over)
+    local applied = GetTime() + ns.Util.Latency()
+    -- no readable GUID: remember the token (only reliable until it changes meaning)
+    local who = guid or ("token:" .. tostring(tok))
+    store:Set(who .. ":" .. rec.spellID, {
+        key = who .. ":" .. rec.spellID, spellID = rec.spellID, name = rec.name, icon = rec.icon, guid = guid, token = tok, shield = shield,
+        applied = applied, expires = applied + over, over = over, interval = ns.Priors:TickInterval(rec.spellID),
+    })
+    ns.Log:Debug("ownhot", "applied", rec.name, rec.spellID, "on", tostring(tok), tostring(guid), "for", over)
+    ns:Fire("ID_OWN_AURA_APPLIED", ns.OwnHots, who .. ":" .. rec.spellID, rec.spellID, tok, guid)
+end
 
 ns:On("ID_CAST_LANDED", function(rec)
     if rec.unit ~= "player" or not rec.spellID then return end
@@ -64,15 +122,17 @@ ns:On("ID_CAST_LANDED", function(rec)
     if not total then return end
     local guid, tok = recipient(rec)
     lastSent = nil
-    local applied = GetTime() + ns.Util.Latency()
-    -- no readable GUID: remember the token (only reliable until it changes meaning)
-    local who = guid or ("token:" .. tostring(tok))
-    store:Set(who .. ":" .. rec.spellID, {
-        key = who .. ":" .. rec.spellID, spellID = rec.spellID, name = rec.name, icon = rec.icon, guid = guid, token = tok, shield = shield,
-        applied = applied, expires = applied + over, over = over, interval = ns.Priors:TickInterval(rec.spellID),
-    })
-    ns.Log:Debug("ownhot", "applied", rec.name, rec.spellID, "on", tostring(tok), tostring(guid), "for", over)
-    ns:Fire("ID_OWN_AURA_APPLIED", ns.OwnHots, who .. ":" .. rec.spellID, rec.spellID, tok, guid)
+    if not guid and not tok then return end -- its friendly target can't be found any more (secret GUID, switched)
+    applyHot(rec, guid, tok, shield, over)
+    if not partyHeal(rec.spellID) then return end
+    local n = 0
+    for _, u in ipairs(partyOf(tok)) do
+        local g = ns.Secret.Str(UnitGUID(u))
+        -- the target itself is already done (same GUID; without GUIDs the token can't be compared, so it may repeat
+        -- under another token: drawn once per bar anyway, since a bar shows one unit)
+        if not (g and g == guid) and u ~= tok then applyHot(rec, g, u, shield, over); n = n + 1 end
+    end
+    ns.Log:Info("ownhot", rec.name, "party heal: also on", n, "group members")
 end)
 
 -- token-only HoTs on "target" lose their meaning when the target changes

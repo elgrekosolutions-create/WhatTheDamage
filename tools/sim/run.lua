@@ -380,6 +380,20 @@ scenarios["class modules: Execute rage, Swiftmend, Conflagrate, Stings, imbues, 
     check(ns.AbilityTooltip:Heal(18562, "player") == 32, "Swiftmend heals for Rejuvenation's 32, got " .. tostring(ns.AbilityTooltip:Heal(18562, "player")))
     M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 18562); M.advance(0.5)
     check(hotsOn("player") == 1, "Swiftmend leaves Rejuvenation ticking (Forever, user 12-08)")
+    -- Wild Growth: "the target and their party" -> a HoT on every party member in range (user 12-13)
+    M.grouped, M.groupSize = true, 3
+    M.unit("party1", { name = "Pa", guid = "Player-1-0011", level = 60, health = 3000, max = 3000, isPlayer = true, class = "MAGE" })
+    M.unit("party2", { name = "Pb", guid = "Player-1-0012", level = 60, health = 3000, max = 3000, isPlayer = true, class = "MAGE" })
+    M.unit("party3", { name = "Pc", guid = "Player-1-0013", level = 60, health = 3000, max = 3000, isPlayer = true, class = "MAGE", outOfRange = true })
+    M.spellNames[1238215] = "Wild Growth"; M.helpfulSpells[1238215] = true
+    M.descriptions[1238215] = "Heals the target and their party for 679 over 7 sec. Party members must be within 30 yds of target. The amount healed is applied quickly at first, and slows down as Wild Growth reaches its full duration."
+    M.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "g", 1238215); M.advance(0.5)
+    check(hotsOn("party1") == 1 and hotsOn("party2") == 1, "Wild Growth on both party members in range")
+    check(hotsOn("party3") == 0, "Wild Growth skips the party member out of range")
+    local wgOnUs = false; for _, h in ipairs(ns.OwnHots:On("player")) do if h.spellID == 1238215 then wgOnUs = true end end
+    check(wgOnUs, "Wild Growth on us too")
+    M.grouped, M.groupSize = false, 0
+    M.units.party1, M.units.party2, M.units.party3 = nil, nil, nil
     -- Shaman: Flametongue Weapon adds its fire damage to each melee hit
     M.units.player.class = "SHAMAN"
     M.spellNames[8024] = "Flametongue Weapon"
@@ -1673,6 +1687,58 @@ scenarios["perf: idle report every minute out of combat"] = function()
     for _, l in ipairs(WhatTheDamageDB.log) do if l:find("perf   idle") then n = n + 1 end end
     check(n == 2, "two idle reports in ~2 minutes, got " .. n)
     finish("idle", M)
+end
+
+scenarios["overlay: idle out of combat redraws at a third of the rate, pooled segments (user 12-14)"] = function()
+    local M, ns = setup({ secret = true })
+    M.setTarget("nameplate1")
+    M.advance(2)
+    local calls = 0
+    local orig = ns.Estimator.Predict
+    ns.Estimator.Predict = function(self, unit) if unit == "player" then calls = calls + 1 end return orig(self, unit) end
+    M.advance(3)
+    local idle = calls
+    calls = 0
+    M.setCombat(true)
+    M.advance(3)
+    local fight = calls
+    ns.Estimator.Predict = orig
+    check(idle >= 5 and idle <= 8, "idle: ~7 redraws in 3 s, got " .. idle)
+    check(fight >= 18, "combat: ~20 redraws in 3 s, got " .. fight)
+    -- a segment table handed out last tick is reused after Recycle, and comes back clean
+    local out = {}
+    local a = ns.Estimator:Segment(out, 10, 1, "melee", "x", 1, 0, 0, 1)
+    a.lock = true
+    ns.Estimator:Recycle()
+    local b = ns.Estimator:Segment({}, 5, 1, "melee", "y", 1, 0, 0, 1)
+    check(a == b and b.lock == nil and b.amount == 5, "recycled segment reused without old fields")
+    finish("overlay idle", M)
+end
+
+scenarios["devMode: a drawn bar going invisible is logged on that frame, repeats summarized (user 12-14)"] = function()
+    local M, ns = setup({ secret = true })
+    ns.db.devMode = true
+    M.descriptions[686] = "Causes 89 to 105 Arcane damage to the target."
+    M.setTarget("nameplate1")
+    M.setCombat(true)
+    M.startCast("player", 686, "Shadow Bolt", 3.0, "nameplate1")
+    M.advance(1)
+    local o = ns.Overlay:Get("target")
+    check(o and (o.drawn or 0) > 0, "target bar has drawn segments")
+    local function blanks(pat)
+        local n = 0
+        for _, l in ipairs(WhatTheDamageDB.log) do if l:find(pat, 1, true) then n = n + 1 end end
+        return n
+    end
+    for _ = 1, 3 do
+        o.ghost:SetAlpha(0); M.advance(0.1)
+        o.ghost:SetAlpha(1); M.advance(0.1)
+    end
+    check(blanks("BLANK frame") == 1, "the same blank logged once, got " .. blanks("BLANK frame"))
+    check(blanks("visible again after") == 1, "comeback logged once")
+    M.setCombat(false); M.advance(0.1)
+    check(blanks("BLANK repeated: 3 times") == 1, "combat end: one summary line with the count")
+    finish("blank watch", M)
 end
 
 scenarios["finished cast stays during projectile flight (no flicker)"] = function()
@@ -3549,6 +3615,51 @@ scenarios["own casts go where SENT says: mouseover enemy, target switch mid-cast
     M.setTarget("nameplate2")
     M.advance(0.3)
     check(not kinds("target")["dot:mine"], "dropped after its plate went away")
+    -- battleground (user 12-13): SENT names players "Name Surname"; Regrowth on Ally, switch to the Wolf mid-cast
+    M.setTarget("party1")
+    M.fire("UNIT_SPELLCAST_SENT", "player", "Ally Wildwhisker", "cg7", 8936)
+    M.startCast("player", 8936, "Regrowth", 2, "party1")
+    M.advance(0.5)
+    M.setTarget("nameplate2")
+    M.advance(1.6)
+    M.finishCast("player")
+    M.advance(0.3)
+    check(ns.OwnHots:On("party1")[1] ~= nil, "'Name Surname' SENT: Regrowth on Ally")
+    check(not kinds("target").hot, "not on the target we switched to")
+    -- secret everything (BG): Starfire on an enemy player, switch to a friendly player with no plate mid-cast
+    M.units.party1.guid = M.secret()
+    M.unit("nameplate3", { name = "Foe", guid = M.secret(), level = 60, health = 3000, max = 3000, hostile = true, isPlayer = true })
+    M.setTarget("nameplate3")
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg8", 133)
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate3")
+    M.advance(0.3)
+    check(kinds("target").outgoing, "BG: Fireball on the enemy target")
+    M.setTarget("party1")
+    M.advance(0.3)
+    check(not kinds("target").outgoing, "BG: switching to a friendly player mid-cast doesn't move it there")
+    M.finishCast("player")
+    M.advance(0.5)
+    check(not kinds("target").outgoing, "BG: nor after the cast finished (in flight)")
+    -- secret everything, friendly -> enemy: Regrowth on Ally (secret name and GUID), switch to the enemy mid-cast
+    M.advance(3)
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg9", 8936)
+    M.startCast("player", 8936, "Regrowth", 2, "party1")
+    M.advance(0.5)
+    M.setTarget("nameplate3")
+    M.advance(1.6)
+    M.finishCast("player")
+    M.advance(0.3)
+    check(not kinds("target").hot, "BG: Regrowth not drawn on the enemy we switched to")
+    check(not kinds("player").hot, "BG: nor on us")
+    -- and enemy -> friendly -> back to the enemy: the cast shows on the enemy again
+    M.fire("UNIT_SPELLCAST_SENT", "player", M.secret(), "cg10", 133)
+    M.startCast("player", 133, "Fireball", 2.5, "nameplate3")
+    M.advance(0.3)
+    M.setTarget("party1"); M.advance(0.3)
+    check(not kinds("target").outgoing and not kinds("party1").outgoing, "BG: enemy cast not on the friendly target")
+    M.setTarget("nameplate3"); M.advance(0.3)
+    check(kinds("target").outgoing, "BG: back on the enemy: shown again")
+    M.finishCast("player")
     finish("own dest", M)
 end
 

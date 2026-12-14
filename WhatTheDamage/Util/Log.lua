@@ -7,11 +7,19 @@ ns.Log = Log
 
 -- Levels: 1 errors, 2 warnings, 3 info, 4 debug. Released installs keep errors + warnings + the KEEP
 -- info categories below and a short log (logLevel, Options > General); devMode logs everything and keeps the long one.
-local DEV_LINES, USER_LINES = 3000, 1000
+-- devMode size: Developer > "Log size" (logLines, user 12-14: 3000 lines held ~10 min of a battleground)
+local DEV_LINES, USER_LINES = 60000, 1000
 local early = {}     -- lines produced before SavedVariables load
 local store          -- table of lines once DB is ready
 
-local function maxLines() return (ns.db and not ns.db.devMode) and USER_LINES or DEV_LINES end
+-- the long log only on the developer's own install (deploy.bat sets ns.devInstall): a released copy with developer
+-- mode ticked keeps the old 3000 lines, so no player ends up with a huge SavedVariables file
+local PUBLIC_DEV_LINES = 3000
+local function maxLines()
+    if ns.db and not ns.db.devMode then return USER_LINES end
+    if not ns.devInstall then return PUBLIC_DEV_LINES end
+    return (ns.db and tonumber(ns.db.logLines)) or DEV_LINES
+end
 
 --- is a line of this level kept? (before the profile loads: everything, the early lines are few)
 local function wanted(level)

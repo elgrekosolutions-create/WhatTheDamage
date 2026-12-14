@@ -244,6 +244,14 @@ function Options:DeveloperTable()
                 .. "Shift-click the icon or /wtd log opens the log."),
             hDiag = header("Diagnostics"),
             devMode = check("Developer mode", { "devMode" }, "Log access, automatic API probes, bar/performance log lines."),
+            logLines = { type = "range", name = "Log size (developer mode)", order = nextOrder(), width = 1.5,
+                desc = "Lines the log keeps in developer mode. "
+                    .. "About 18000 per hour of battleground or dungeon play; "
+                    .. "100000 lines is about 20 MB of saved variables (slower /reload and logout).",
+                min = 3000, max = 200000, step = 1000, bigStep = 5000,
+                hidden = function() return not ns.devInstall end,
+                get = function() return ns.db.logLines or 60000 end,
+                set = function(_, v) ns.Config:Set({ "logLines" }, v) end },
             debug = check("Verbose debug logging", { "debug" }),
             probe = check("Auto-probe secret values on combat start", { "autoProbe" }),
             logLevel = { type = "select", name = "Log detail", order = nextOrder(), width = 1.5,

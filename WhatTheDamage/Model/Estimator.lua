@@ -23,15 +23,41 @@ function Estimator:Amount(key, prior)
     return amount * ns.Samples:HitChance(key), conf
 end
 
+-- Pools (user 12-14: ~2.5 MB/min of garbage from rebuilding every bar ~7x/s). Segments and segment lists
+-- live for ONE overlay tick: the overlay calls Estimator:Recycle() at the start of each tick, which hands
+-- every table given out since the previous tick back to the pool. Nothing may keep a segment past its tick.
+local segPool, segUsed, nSegPool, nSegUsed = {}, {}, 0, 0
+local listPool, listUsed, nListPool, nListUsed = {}, {}, 0, 0
+local ctx = {}
+
+local function newList()
+    local t
+    if nListPool > 0 then t = listPool[nListPool]; listPool[nListPool] = nil; nListPool = nListPool - 1 else t = {} end
+    nListUsed = nListUsed + 1; listUsed[nListUsed] = t
+    return t
+end
+
+function Estimator:Recycle()
+    for i = 1, nSegUsed do
+        local t = segUsed[i]; segUsed[i] = nil
+        wipe(t); nSegPool = nSegPool + 1; segPool[nSegPool] = t
+    end
+    nSegUsed = 0
+    for i = 1, nListUsed do
+        local t = listUsed[i]; listUsed[i] = nil
+        wipe(t); nListPool = nListPool + 1; listPool[nListPool] = t
+    end
+    nListUsed = 0
+end
+
 function Estimator:Predict(unit)
     -- options page open: example segments that follow the settings live (UI/Preview.lua)
     if ns.Preview and ns.Preview:Active(unit) then return ns.Preview:Segments(unit) end
-    local segs = {}
+    local segs = newList()
     if not UnitExists(unit) or ns.Secret.Bool(UnitIsDeadOrGhost(unit)) then return segs end
-    local ctx = {
-        now = GetTime(),
-        factor = ns.Mitigation:Factor(unit),
-    }
+    wipe(ctx)
+    ctx.now = GetTime()
+    ctx.factor = ns.Mitigation:Factor(unit)
     local onRow = ns.Units:SourceRow(unit) -- receiver row of the incoming grid (ns.ShowOn)
     for _, p in ipairs(providers) do
         -- one broken provider must not freeze the bar or hide the others
@@ -80,8 +106,11 @@ function Estimator:Segment(out, amount, conf, kind, label, r, g, b, a, icon, rat
     -- damage is whole numbers; fractions only come from averaging and mean nothing to the player
     amount = amount and math.floor(amount + 0.5)
     if amount and amount > 0 then
-        local seg = { amount = amount, confidence = conf, kind = kind, label = label,
-            r = r, g = g, b = b, a = a, icon = icon, rate = rate or 0 }
+        local seg
+        if nSegPool > 0 then seg = segPool[nSegPool]; segPool[nSegPool] = nil; nSegPool = nSegPool - 1 else seg = {} end
+        nSegUsed = nSegUsed + 1; segUsed[nSegUsed] = seg
+        seg.amount, seg.confidence, seg.kind, seg.label = amount, conf, kind, label
+        seg.r, seg.g, seg.b, seg.a, seg.icon, seg.rate = r, g, b, a, icon, rate or 0
         out[#out + 1] = seg
         return seg
     end
